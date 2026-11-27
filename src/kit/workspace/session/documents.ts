@@ -136,12 +136,6 @@ export class Documents {
   }
 
   /**
-   * A doc by slug, by original path, or by a unique original basename. A
-   * bundle's folder (with or without a trailing `/`) names its main file, and
-   * a bundle's main file also answers to its alias (`docAlias`): the slug of
-   * the name its bundle has now, when it was renamed since it was opened.
-   */
-  /**
    * The documents the session holds, by their original's path (as opened):
    * one pass, no file-system calls. For an app that asks of many paths
    * whether the session holds each, where `findDoc` on a miss would try every
@@ -151,6 +145,12 @@ export class Documents {
     return new Map(this.core.m.docs.map((d) => [d.original, d.slug]));
   }
 
+  /**
+   * A doc by slug, by original path, or by a unique original basename. A
+   * bundle's folder (with or without a trailing `/`) names its main file, and
+   * a bundle's main file also answers to its alias (`docAlias`): the slug of
+   * the name its bundle has now, when it was renamed since it was opened.
+   */
   findDoc(key: string): Doc | undefined {
     const bySlug = this.core.m.docs.find((d) => d.slug === key);
     if (bySlug) return bySlug;
@@ -475,18 +475,6 @@ export class Documents {
     return { slug: d.slug, version: { ...rec, path: this.core.versionPath(d, n) } };
   }
 
-  /**
-   * Remove a version and its file.
-   *
-   * The active version cannot be deleted, and refusing is better than picking a
-   * replacement: choosing one for the human would silently move where their
-   * edits and Save are pointed, which is the one thing the write rules exist to
-   * keep explicit. Because exactly one version is always active, this also means
-   * the last version can never be deleted.
-   *
-   * `fromVersion` pointers on other versions are left as they are: "made from
-   * v2" stays true after v2 is gone.
-   */
   /** The refusals a version delete would meet, without deleting: returns the slug. */
   checkDeletable(opts: { doc?: string; version: number }): string {
     const d = this.docOrDie(opts.doc);
@@ -499,6 +487,18 @@ export class Documents {
     return d.slug;
   }
 
+  /**
+   * Remove a version and its file.
+   *
+   * The active version cannot be deleted, and refusing is better than picking a
+   * replacement: choosing one for the human would silently move where their
+   * edits and Save are pointed, which is the one thing the write rules exist to
+   * keep explicit. Because exactly one version is always active, this also means
+   * the last version can never be deleted.
+   *
+   * `fromVersion` pointers on other versions are left as they are: "made from
+   * v2" stays true after v2 is gone.
+   */
   deleteVersion(opts: { doc?: string; version: number }): {
     slug: string;
     version: number;
