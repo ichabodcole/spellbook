@@ -32,12 +32,12 @@
 // own files), which checks each path at the syscall. The ward
 // `grimoire/kit-disk-write-ward.test.ts` holds this file to it.
 import { closeSync, existsSync, fstatSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { isImageName, sniffImage } from "../lib/docFormat.ts";
 import type { JsonProblem } from "../lib/json.ts";
 import type { ImageDescription, ImageSource } from "../lib/sidecar.ts";
 import type { Disk } from "./disk";
-import { type Finding, findings, type Overlap } from "./doctor";
+import type { Finding, Overlap } from "./doctor";
 import type { ClosedBy } from "./events";
 import { openNoFollow, readHeadFd, stampOf } from "./images";
 import type { LinkSlot } from "./linkEdges";
@@ -104,7 +104,7 @@ import { Media } from "./session/media.ts";
 import { MovePlanner } from "./session/movePlan.ts";
 import { checkSessionId, contentHash, newSessionId, nowIso, randHex } from "./session/names.ts";
 import { Notes } from "./session/notes.ts";
-import { overlapOf, realOr, shownOverlap } from "./session/paths.ts";
+import { overlapOf, realOr } from "./session/paths.ts";
 import { Places } from "./session/places.ts";
 import { Placing } from "./session/placing.ts";
 import { Profiles } from "./session/profiles.ts";
@@ -129,9 +129,10 @@ import {
   type RestoreReport,
 } from "./session/types.ts";
 import { Viewer } from "./session/viewer.ts";
+import { Views } from "./session/views.ts";
 import { Workspace } from "./session/workspace.ts";
 import { Writes } from "./session/writes.ts";
-import { docPaths, entryForPath } from "./tree";
+import { entryForPath } from "./tree";
 
 // Tier 0 of the session parts (docs/architecture/workspace-session.md): every
 // name this module exported before the split, still exported from here.
@@ -182,59 +183,61 @@ export {
 export class WorkspaceSession {
   readonly dir: string;
   /** Tier 1 (docs/architecture/workspace-session.md): the core every part takes, built first. */
-  private readonly core: State;
-  private readonly places: Places;
-  private readonly writes: Writes;
+  readonly core: State;
+  readonly places: Places;
+  readonly writes: Writes;
   /** Tier 2: the chat. */
-  private readonly chats: Chats;
+  readonly chats: Chats;
   /** Tier 2: the context and its scan filter (`contextPart`, since `context` is a public getter). */
-  private readonly contextPart: Context;
+  readonly contextPart: Context;
   /** Tier 2: our own workspace and no home (`workspacePart`, since `workspace` is a public getter). */
-  private readonly workspacePart: Workspace;
+  readonly workspacePart: Workspace;
   /** Tier 2: what is on screen, the only writer of `openDoc`, `openImage` and `docAside`. */
-  private readonly viewer: Viewer;
+  readonly viewer: Viewer;
   /** Tier 2: the images the session shows, as files. */
-  private readonly media: Media;
+  readonly media: Media;
   /** Tier 2: an image's description, its sidecar. */
-  private readonly sidecars: Sidecars;
+  readonly sidecars: Sidecars;
   /** Tier 2: placing a new thing on disk (free names, adopting what landed). */
-  private readonly placing: Placing;
+  readonly placing: Placing;
   /** Tier 3: the documents the session holds, and their versions. */
-  private readonly documents: Documents;
+  readonly documents: Documents;
   /** Tier 3: following a move, and the moves this daemon made. */
-  private readonly follow: Follow;
+  readonly follow: Follow;
   /** Tier 3: the task list (`taskList`, since `tasks()` is a public verb). */
-  private readonly taskList: Tasks;
+  readonly taskList: Tasks;
   /** Tier 4: comparing and merging (`comparePart`, since `compare()` is a public verb). */
-  private readonly comparePart: Compare;
+  readonly comparePart: Compare;
   /** Tier 4: the watcher's question, whose write was that (reconcile). */
-  private readonly reconcile: Reconcile;
+  readonly reconcile: Reconcile;
   /** Tier 4: saving, the one write to an original. */
-  private readonly saving: Saving;
+  readonly saving: Saving;
   /** Tier 4: the notes on a document. */
-  private readonly notes: Notes;
+  readonly notes: Notes;
   /** Tier 4: the read side (S5): the read index, resolving, profiles, relations, search. */
-  private readonly readIndex: ReadIndex;
-  private readonly linkResolve: LinkResolve;
+  readonly readIndex: ReadIndex;
+  readonly linkResolve: LinkResolve;
   /** `profilesPart`, `relationsPart`, `searchPart`: `profiles()`, `relations()` and `search()` are public verbs. */
-  private readonly profilesPart: Profiles;
-  private readonly relationsPart: Relations;
-  private readonly searchPart: Search;
+  readonly profilesPart: Profiles;
+  readonly relationsPart: Relations;
+  readonly searchPart: Search;
   /** Tier 5: the link check (`linkCheckPart`, since `linkCheck()` is a public verb) and the link reports. */
-  private readonly linkCheckPart: LinkChecker;
-  private readonly linkReports: LinkReports;
+  readonly linkCheckPart: LinkChecker;
+  readonly linkReports: LinkReports;
   /** Tier 4: the Trash, the human's delete. */
-  private readonly trash: Trash;
+  readonly trash: Trash;
   /** Tier 5: links that follow a rename or move, and undoing a creation. */
-  private readonly relinkOnMove: RelinkOnMove;
+  readonly relinkOnMove: RelinkOnMove;
   /** Tier 5: images coming in, and a description kept with its image. */
-  private readonly imageImport: ImageImport;
+  readonly imageImport: ImageImport;
   /** Tier 5: the move preview (`movePlanPart`, since `movePlan()` is a public verb). */
-  private readonly movePlanPart: MovePlanner;
+  readonly movePlanPart: MovePlanner;
   /** Tier 5: structure, real changes on disk. */
-  private readonly structure: Structure;
+  readonly structure: Structure;
   /** Tier 5: set promotion, and a folder where the caller names. */
-  private readonly sets: Sets;
+  readonly sets: Sets;
+  /** Tier 5: the whole view, the snapshot's half and the findings. */
+  readonly views: Views;
   /** What a restore found changed while no daemon was watching. */
   restoreReport: RestoreReport = { outside: [], tasks: [] };
 
@@ -401,6 +404,18 @@ export class WorkspaceSession {
       this.relinkOnMove,
       this.structure,
       { persist: () => this.persist() },
+    );
+    this.views = new Views(
+      this.core,
+      this.places,
+      this.workspacePart,
+      this.documents,
+      this.taskList,
+      this.notes,
+      this.profilesPart,
+      this.relationsPart,
+      this.linkCheckPart,
+      { imageView: () => this.imageView() },
     );
   }
 
@@ -1959,37 +1974,12 @@ export class WorkspaceSession {
   // ── views ──────────────────────────────────────────────────────────────
 
   docView(d: Doc): DocView {
-    let hash = "";
-    try {
-      hash = contentHash(readFileSync(this.core.versionPath(d, d.active), "utf8"));
-    } catch {
-      hash = "";
-    }
-    const alias = this.documents.docAlias(d);
-    return {
-      slug: d.slug,
-      ...(alias !== undefined ? { alias } : {}),
-      // A bundle's main file is shown as its bundle: by its title, never as
-      // the name every main file of its type shares.
-      name: this.documents.docName(d),
-      original: d.original,
-      entryId: d.entryId,
-      rel: d.rel,
-      ext: d.ext,
-      versions: d.versions.map((v) => ({ ...v, path: this.core.versionPath(d, v.n) })),
-      active: d.active,
-      hash,
-      dirty: !d.missing && this.documents.isDirty(d),
-      outsideChanged: d.outsideChanged,
-      ...(d.outsideChanged && d.outsideHash ? { outsideHash: d.outsideHash } : {}),
-      ...(d.missing ? { missing: existsSync(dirname(d.original)) ? "file" : "folder" } : {}),
-      notes: this.notes.placedNotes(d),
-    };
+    return this.views.docView(d);
   }
 
   /** `takesPath`: as `docOrDie`'s, for a verb that takes an absolute path (`show`). */
   doc(slug: string, opts: { takesPath?: boolean } = {}): DocView {
-    return this.docView(this.documents.docOrDie(slug, opts));
+    return this.views.doc(slug, opts);
   }
 
   /**
@@ -2260,17 +2250,7 @@ export class WorkspaceSession {
    * and shown by the status bar mark.
    */
   reportedFindings(): Finding[] {
-    const profiles = this.profileCheck();
-    return findings({
-      docs: [],
-      nodes: [],
-      profiles: {
-        warnings: profiles.warnings.count,
-        documents: profiles.warnings.documents,
-        broken: profiles.broken.count,
-      },
-      relations: this.relationsPart.vocabularyHealth(this.places.contextIndex()),
-    });
+    return this.views.reportedFindings();
   }
 
   /**
@@ -2279,39 +2259,7 @@ export class WorkspaceSession {
    * versions held for a vanished file are not worth saving.
    */
   checkup(): Finding[] {
-    const nodes: { entry: string; path: string; shown: string; exists: boolean }[] = [];
-    for (const e of this.core.m.context)
-      for (const p of docPaths(e))
-        nodes.push({ entry: e.id, path: p, shown: this.display(p), exists: existsSync(p) });
-    const check = this.linkCheck();
-    const profiles = this.profileCheck();
-    const overlap = this.workspaceOverlap();
-    return findings({
-      ...(overlap ? { overlap: shownOverlap(overlap, this.workspace) } : {}),
-      profiles: {
-        warnings: profiles.warnings.count,
-        documents: profiles.warnings.documents,
-        broken: profiles.broken.count,
-      },
-      relations: this.relationsPart.vocabularyHealth(this.places.contextIndex()),
-      links: {
-        // A bundle's broken references (a board's cards) are broken links too.
-        dangling: check.dangling.count + check.references.count,
-        unsupported: check.unsupported.count,
-        schemes: check.unsupported.schemes,
-        duplicates: check.duplicates.count,
-        headings: check.headings.count,
-        proposed: check.proposed?.count ?? 0,
-      },
-      docs: this.core.m.docs.map((d) => ({
-        slug: d.slug,
-        name: d.name,
-        original: d.original,
-        exists: existsSync(d.original),
-        versions: d.versions.length,
-      })),
-      nodes,
-    });
+    return this.views.checkup();
   }
 
   /**
@@ -2330,16 +2278,6 @@ export class WorkspaceSession {
     chat: Message[];
     tasks: Task[];
   } {
-    return {
-      sessionId: this.core.m.sessionId,
-      dir: this.dir,
-      workspace: this.workspace,
-      context: this.core.m.context,
-      docs: this.core.m.docs.map((d) => this.docView(d)),
-      openDoc: this.core.m.openDoc,
-      openImage: this.imageView(),
-      chat: this.core.m.chat,
-      tasks: this.tasks(),
-    };
+    return this.views.view();
   }
 }
