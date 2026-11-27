@@ -16259,7 +16259,7 @@ var init_projection = __esm(() => {
 });
 
 // src/scriptorium/backend/kit/server.ts
-import { existsSync as existsSync16 } from "fs";
+import { existsSync as existsSync17 } from "fs";
 import { join as join32 } from "path";
 
 // src/kit/wire/tailHandoff.ts
@@ -16276,8 +16276,8 @@ function commandLine(argv) {
 // src/kit/workspace/server.ts
 import {
   closeSync as closeSync8,
-  existsSync as existsSync12,
-  readFileSync as readFileSync18,
+  existsSync as existsSync13,
+  readFileSync as readFileSync19,
   statSync as statSync20,
   unlinkSync as unlinkSync4,
   watch
@@ -21744,8 +21744,8 @@ function selectionOnScreen(sel, screen) {
 }
 
 // src/kit/workspace/session.ts
-import { closeSync as closeSync7, existsSync as existsSync10, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync17 } from "fs";
-import { basename as basename22, dirname as dirname26, isAbsolute as isAbsolute15, join as join26, resolve as resolve16, sep as sep25 } from "path";
+import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync18 } from "fs";
+import { basename as basename22, isAbsolute as isAbsolute15, join as join26, resolve as resolve16, sep as sep25 } from "path";
 
 // src/kit/workspace/manifestMigrate.ts
 import { join as join9 } from "path";
@@ -28327,9 +28327,126 @@ class Viewer {
   }
 }
 
+// src/kit/workspace/session/views.ts
+import { existsSync as existsSync10, readFileSync as readFileSync17 } from "fs";
+import { dirname as dirname24 } from "path";
+class Views {
+  core;
+  places;
+  workspace;
+  documents;
+  tasks;
+  notes;
+  profiles;
+  relations;
+  linkCheck;
+  hooks;
+  constructor(core, places, workspace, documents, tasks, notes, profiles, relations, linkCheck, hooks) {
+    this.core = core;
+    this.places = places;
+    this.workspace = workspace;
+    this.documents = documents;
+    this.tasks = tasks;
+    this.notes = notes;
+    this.profiles = profiles;
+    this.relations = relations;
+    this.linkCheck = linkCheck;
+    this.hooks = hooks;
+  }
+  docView(d) {
+    let hash = "";
+    try {
+      hash = contentHash(readFileSync17(this.core.versionPath(d, d.active), "utf8"));
+    } catch {
+      hash = "";
+    }
+    const alias = this.documents.docAlias(d);
+    return {
+      slug: d.slug,
+      ...alias !== undefined ? { alias } : {},
+      name: this.documents.docName(d),
+      original: d.original,
+      entryId: d.entryId,
+      rel: d.rel,
+      ext: d.ext,
+      versions: d.versions.map((v) => ({ ...v, path: this.core.versionPath(d, v.n) })),
+      active: d.active,
+      hash,
+      dirty: !d.missing && this.documents.isDirty(d),
+      outsideChanged: d.outsideChanged,
+      ...d.outsideChanged && d.outsideHash ? { outsideHash: d.outsideHash } : {},
+      ...d.missing ? { missing: existsSync10(dirname24(d.original)) ? "file" : "folder" } : {},
+      notes: this.notes.placedNotes(d)
+    };
+  }
+  doc(slug, opts = {}) {
+    return this.docView(this.documents.docOrDie(slug, opts));
+  }
+  reportedFindings() {
+    const profiles = this.profiles.profileCheck();
+    return findings({
+      docs: [],
+      nodes: [],
+      profiles: {
+        warnings: profiles.warnings.count,
+        documents: profiles.warnings.documents,
+        broken: profiles.broken.count
+      },
+      relations: this.relations.vocabularyHealth(this.places.contextIndex())
+    });
+  }
+  checkup() {
+    const nodes = [];
+    for (const e of this.core.m.context)
+      for (const p of docPaths(e))
+        nodes.push({ entry: e.id, path: p, shown: this.places.display(p), exists: existsSync10(p) });
+    const check = this.linkCheck.linkCheck();
+    const profiles = this.profiles.profileCheck();
+    const overlap = this.workspace.workspaceOverlap();
+    return findings({
+      ...overlap ? { overlap: shownOverlap(overlap, this.core.workspace) } : {},
+      profiles: {
+        warnings: profiles.warnings.count,
+        documents: profiles.warnings.documents,
+        broken: profiles.broken.count
+      },
+      relations: this.relations.vocabularyHealth(this.places.contextIndex()),
+      links: {
+        dangling: check.dangling.count + check.references.count,
+        unsupported: check.unsupported.count,
+        schemes: check.unsupported.schemes,
+        duplicates: check.duplicates.count,
+        headings: check.headings.count,
+        proposed: check.proposed?.count ?? 0
+      },
+      docs: this.core.m.docs.map((d) => ({
+        slug: d.slug,
+        name: d.name,
+        original: d.original,
+        exists: existsSync10(d.original),
+        versions: d.versions.length
+      })),
+      nodes
+    });
+  }
+  view() {
+    return {
+      sessionId: this.core.m.sessionId,
+      dir: this.core.dir,
+      workspace: this.core.workspace,
+      context: this.core.m.context,
+      docs: this.core.m.docs.map((d) => this.docView(d)),
+      openDoc: this.core.m.openDoc,
+      openImage: this.hooks.imageView(),
+      chat: this.core.m.chat,
+      tasks: this.tasks.tasks()
+    };
+  }
+}
+
 // src/kit/workspace/session/workspace.ts
 import { accessSync, constants as constants4, statSync as statSync19 } from "fs";
-import { dirname as dirname24, resolve as resolve15 } from "path";
+import { dirname as dirname25, resolve as resolve15 } from "path";
 class Workspace {
   core;
   places;
@@ -28361,7 +28478,7 @@ class Workspace {
     }
     const overlap = overlapOf(abs, this.core.m.context);
     if (overlap)
-      throw new SessionError(`the workspace cannot be ${overlap.same ? "the folder of" : "inside"} the set ${overlap.label} (${tilde(overlap.root)}): a file there would belong to both. Choose a folder outside it, such as ${tilde(dirname24(overlap.root))}, or remove ${overlap.label} from the context first`, 409);
+      throw new SessionError(`the workspace cannot be ${overlap.same ? "the folder of" : "inside"} the set ${overlap.label} (${tilde(overlap.root)}): a file there would belong to both. Choose a folder outside it, such as ${tilde(dirname25(overlap.root))}, or remove ${overlap.label} from the context first`, 409);
     const from = this.core.workspace;
     this.core.m.workspace = abs;
     this.hooks.persist();
@@ -28403,7 +28520,7 @@ ${o.root}` : undefined;
 }
 
 // src/kit/workspace/session/writes.ts
-import { dirname as dirname25 } from "path";
+import { dirname as dirname26 } from "path";
 class Writes {
   core;
   places;
@@ -28420,7 +28537,7 @@ class Writes {
     const why = disk.refusal(path);
     if (why !== null)
       throw refuseWrite(why);
-    disk.mkdir(dirname25(path), { recursive: true });
+    disk.mkdir(dirname26(path), { recursive: true });
     this.owned.set(path, contentHash(text));
     disk.writeFile(path, text);
   }
@@ -28480,6 +28597,7 @@ class WorkspaceSession {
   movePlanPart;
   structure;
   sets;
+  views;
   restoreReport = { outside: [], tasks: [] };
   constructor(sessionsRoot, app, manifest) {
     this.sessionsRoot = sessionsRoot;
@@ -28530,6 +28648,7 @@ class WorkspaceSession {
     this.movePlanPart = new MovePlanner(this.core, this.places, this.placing, this.sidecars, this.readIndex, this.linkResolve, this.relinkOnMove, this.imageImport);
     this.structure = new Structure(this.core, this.places, this.writes, this.placing, this.sidecars, this.contextPart, this.documents, this.follow, this.readIndex, this.relinkOnMove, this.imageImport, this.movePlanPart, { persist: () => this.persist() });
     this.sets = new Sets(this.core, this.places, this.placing, this.follow, this.relinkOnMove, this.structure, { persist: () => this.persist() });
+    this.views = new Views(this.core, this.places, this.workspacePart, this.documents, this.taskList, this.notes, this.profilesPart, this.relationsPart, this.linkCheckPart, { imageView: () => this.imageView() });
   }
   setLinkSlot(slot) {
     this.readIndex.setLinkSlot(slot);
@@ -28540,7 +28659,7 @@ class WorkspaceSession {
   static create(sessionsRoot, app, sessionId = newSessionId(), workspace) {
     checkApp(app);
     checkSessionId(sessionId);
-    if (existsSync10(join26(sessionsRoot, sessionId, "manifest.json")))
+    if (existsSync11(join26(sessionsRoot, sessionId, "manifest.json")))
       throw new SessionError(`session ${sessionId} already exists: restore it instead`, 409);
     const s = new WorkspaceSession(sessionsRoot, app, {
       format: MANIFEST_FORMAT,
@@ -28566,10 +28685,10 @@ class WorkspaceSession {
     checkApp(app);
     checkSessionId(sessionId);
     const path = join26(sessionsRoot, sessionId, "manifest.json");
-    if (!existsSync10(path))
+    if (!existsSync11(path))
       throw new SessionError(`no saved session ${sessionId}`, 404);
     let raw;
-    const stored = readFileSync17(path, "utf8");
+    const stored = readFileSync18(path, "utf8");
     try {
       raw = JSON.parse(stored);
     } catch {
@@ -28638,11 +28757,11 @@ class WorkspaceSession {
     }
     for (const d of s.core.m.docs) {
       const p = s.core.versionPath(d, d.active);
-      const text = existsSync10(p) ? readFileSync17(p, "utf8") : "";
+      const text = existsSync11(p) ? readFileSync18(p, "utf8") : "";
       s.documents.adoptActive(d, text);
       let now = null;
       try {
-        now = contentHash(readFileSync17(d.original, "utf8"));
+        now = contentHash(readFileSync18(d.original, "utf8"));
       } catch {
         now = null;
       }
@@ -28685,7 +28804,7 @@ class WorkspaceSession {
   }
   static listSaved(sessionsRoot) {
     try {
-      return readdirSync12(sessionsRoot).filter((id) => existsSync10(join26(sessionsRoot, id, "manifest.json")));
+      return readdirSync12(sessionsRoot).filter((id) => existsSync11(join26(sessionsRoot, id, "manifest.json")));
     } catch {
       return [];
     }
@@ -29115,33 +29234,10 @@ class WorkspaceSession {
     return this.taskList.tasks();
   }
   docView(d) {
-    let hash = "";
-    try {
-      hash = contentHash(readFileSync17(this.core.versionPath(d, d.active), "utf8"));
-    } catch {
-      hash = "";
-    }
-    const alias = this.documents.docAlias(d);
-    return {
-      slug: d.slug,
-      ...alias !== undefined ? { alias } : {},
-      name: this.documents.docName(d),
-      original: d.original,
-      entryId: d.entryId,
-      rel: d.rel,
-      ext: d.ext,
-      versions: d.versions.map((v) => ({ ...v, path: this.core.versionPath(d, v.n) })),
-      active: d.active,
-      hash,
-      dirty: !d.missing && this.documents.isDirty(d),
-      outsideChanged: d.outsideChanged,
-      ...d.outsideChanged && d.outsideHash ? { outsideHash: d.outsideHash } : {},
-      ...d.missing ? { missing: existsSync10(dirname26(d.original)) ? "file" : "folder" } : {},
-      notes: this.notes.placedNotes(d)
-    };
+    return this.views.docView(d);
   }
   doc(slug, opts = {}) {
-    return this.docView(this.documents.docOrDie(slug, opts));
+    return this.views.doc(slug, opts);
   }
   search(opts) {
     return this.searchPart.search(opts);
@@ -29210,64 +29306,13 @@ class WorkspaceSession {
     return this.linkReports.outlinks(key, version);
   }
   reportedFindings() {
-    const profiles = this.profileCheck();
-    return findings({
-      docs: [],
-      nodes: [],
-      profiles: {
-        warnings: profiles.warnings.count,
-        documents: profiles.warnings.documents,
-        broken: profiles.broken.count
-      },
-      relations: this.relationsPart.vocabularyHealth(this.places.contextIndex())
-    });
+    return this.views.reportedFindings();
   }
   checkup() {
-    const nodes = [];
-    for (const e of this.core.m.context)
-      for (const p of docPaths(e))
-        nodes.push({ entry: e.id, path: p, shown: this.display(p), exists: existsSync10(p) });
-    const check = this.linkCheck();
-    const profiles = this.profileCheck();
-    const overlap = this.workspaceOverlap();
-    return findings({
-      ...overlap ? { overlap: shownOverlap(overlap, this.workspace) } : {},
-      profiles: {
-        warnings: profiles.warnings.count,
-        documents: profiles.warnings.documents,
-        broken: profiles.broken.count
-      },
-      relations: this.relationsPart.vocabularyHealth(this.places.contextIndex()),
-      links: {
-        dangling: check.dangling.count + check.references.count,
-        unsupported: check.unsupported.count,
-        schemes: check.unsupported.schemes,
-        duplicates: check.duplicates.count,
-        headings: check.headings.count,
-        proposed: check.proposed?.count ?? 0
-      },
-      docs: this.core.m.docs.map((d) => ({
-        slug: d.slug,
-        name: d.name,
-        original: d.original,
-        exists: existsSync10(d.original),
-        versions: d.versions.length
-      })),
-      nodes
-    });
+    return this.views.checkup();
   }
   view() {
-    return {
-      sessionId: this.core.m.sessionId,
-      dir: this.dir,
-      workspace: this.workspace,
-      context: this.core.m.context,
-      docs: this.core.m.docs.map((d) => this.docView(d)),
-      openDoc: this.core.m.openDoc,
-      openImage: this.imageView(),
-      chat: this.core.m.chat,
-      tasks: this.tasks()
-    };
+    return this.views.view();
   }
 }
 
@@ -29510,7 +29555,7 @@ class TaskEngine {
 }
 
 // src/kit/workspace/trash.ts
-import { existsSync as existsSync11 } from "fs";
+import { existsSync as existsSync12 } from "fs";
 import { isAbsolute as isAbsolute16 } from "path";
 var MAC_TRASH = "/usr/bin/trash";
 var MAC_TRASH_JXA = [
@@ -29526,7 +29571,7 @@ var MAC_TRASH_JXA = [
 function trashCommand(host, path) {
   if (!isAbsolute16(path))
     throw new Error(`trash: not an absolute path: ${path}`);
-  const exists = host.exists ?? existsSync11;
+  const exists = host.exists ?? existsSync12;
   const which = host.which ?? ((c) => Bun.which(c));
   if (host.platform === "darwin") {
     if (exists(MAC_TRASH))
@@ -29552,7 +29597,7 @@ function systemTrash(platform) {
     const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
     if (code !== 0)
       throw new Error(`could not move it to the Trash (exit ${code}): ${err.trim() || "no reason given"}`);
-    if (existsSync11(path))
+    if (existsSync12(path))
       throw new Error("the Trash did not take it: it is still there");
   };
 }
@@ -29800,7 +29845,7 @@ function createWorkspaceDaemon(opts) {
   async function boot() {
     const devIndex = mode === "dev" ? await opts.surface?.devIndex?.() : undefined;
     const routes = devIndex ? { "/": devIndex } : {};
-    if (opts.restore && existsSync12(join27(opts.sessionsRoot, checkSessionId(opts.restore))))
+    if (opts.restore && existsSync13(join27(opts.sessionsRoot, checkSessionId(opts.restore))))
       lockOrRefuse();
     const session = opts.restore ? WorkspaceSession.restore(opts.sessionsRoot, app, opts.restore, {
       ...opts.appHome !== undefined ? { appHome: opts.appHome } : {}
@@ -29829,7 +29874,7 @@ function createWorkspaceDaemon(opts) {
     const readPrefs = () => {
       const out = {};
       try {
-        const raw = JSON.parse(readFileSync18(prefsFile, "utf8"));
+        const raw = JSON.parse(readFileSync19(prefsFile, "utf8"));
         if (raw && typeof raw === "object" && !Array.isArray(raw)) {
           for (const [k, v] of Object.entries(raw))
             if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX)
@@ -30079,7 +30124,7 @@ function createWorkspaceDaemon(opts) {
           return {
             path: c.path,
             dir: c.dir,
-            unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync18(c.path, "utf8"))
+            unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync19(c.path, "utf8"))
           };
         } catch {
           throw new SessionError(`history.push: ${session.display(c.path)} is not there`, 400);
@@ -31913,7 +31958,7 @@ function createWorkspaceDaemon(opts) {
           throw new SessionError(`${basename23(cmd.doc)} is not open in this session, so it has no changes to show`, 404, undefined, "run: version-new --doc <path>, write the version, then diff and show");
         let onDisk;
         try {
-          onDisk = readFileSync18(cmd.doc, "utf8");
+          onDisk = readFileSync19(cmd.doc, "utf8");
         } catch {
           throw new SessionError(`no document at ${cmd.doc}`, 404);
         }
@@ -32612,7 +32657,7 @@ function createWorkspaceDaemon(opts) {
     publishOwnPointer(true);
     const ownPointer = pointerPath(app.name, sessionId, { tmp: opts.tmp });
     const keepPointer = () => {
-      if (!existsSync12(ownPointer))
+      if (!existsSync13(ownPointer))
         publishOwnPointer(false);
     };
     try {
@@ -33331,7 +33376,7 @@ for (const ext of SCRIPTORIUM_DOC_EXTENSIONS)
   registerDocExtension(ext);
 
 // src/scriptorium/backend/kit/hide.ts
-import { existsSync as existsSync13, statSync as statSync22 } from "fs";
+import { existsSync as existsSync14, statSync as statSync22 } from "fs";
 import { basename as basename25 } from "path";
 function fullPathOrDie(path, verb) {
   try {
@@ -33422,7 +33467,7 @@ var hideVerbs = {
       throw new SessionError("hide needs a path", 400);
     const { before, ...r } = hide(ctx.session, fullPathOrDie(args.path, "hide"));
     const shown = ctx.session.display(r.path);
-    const gone = !existsSync13(r.path);
+    const gone = !existsSync14(r.path);
     const kind = gone ? "" : statSync22(r.path).isDirectory() ? "folder" : "file";
     ctx.announce(gone ? `${who(call.from)} removed ${shown} from Scriptorium (it was already gone from disk).` : `${who(call.from)} removed ${shown} from Scriptorium (the ${kind} is still on disk).`, { fact: "hide", by: by(call.from), ...r });
     const after = () => ctx.broadcast();
@@ -33443,7 +33488,7 @@ var hideVerbs = {
 };
 
 // src/scriptorium/backend/kit/links.ts
-import { existsSync as existsSync14 } from "fs";
+import { existsSync as existsSync15 } from "fs";
 import { basename as basename26, dirname as dirname29, extname as extname8, join as join30, normalize as normalize2, sep as sep28 } from "path";
 
 // src/scriptorium/backend/kit/fieldRefs.ts
@@ -33505,7 +33550,7 @@ var stem2 = (p) => basename26(p, extname8(p));
 function gitRootOf(dir) {
   let at = dir;
   for (;; ) {
-    if (existsSync14(join30(at, ".git")))
+    if (existsSync15(join30(at, ".git")))
       return at;
     const up = dirname29(at);
     if (up === at)
@@ -33567,7 +33612,7 @@ function scriptoriumLinkSlot() {
 }
 
 // src/scriptorium/backend/kit/wiki.ts
-import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync19, readSync as readSync3, statSync as statSync23 } from "fs";
+import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync20, readSync as readSync3, statSync as statSync23 } from "fs";
 import { basename as basename27, dirname as dirname31 } from "path";
 
 // src/scriptorium/backend/kit/frontmatter.ts
@@ -33754,12 +33799,12 @@ function setKey(text, key, value) {
 }
 
 // src/scriptorium/backend/kit/gitRoot.ts
-import { existsSync as existsSync15 } from "fs";
+import { existsSync as existsSync16 } from "fs";
 import { dirname as dirname30, join as join31 } from "path";
 function gitRootOf2(dir) {
   let at = dir;
   for (;; ) {
-    if (existsSync15(join31(at, ".git")))
+    if (existsSync16(join31(at, ".git")))
       return at;
     const up = dirname30(at);
     if (up === at)
@@ -33864,7 +33909,7 @@ function noFrontmatter(s) {
     if (!hit || hit.stamp !== stamp) {
       let none = false;
       try {
-        none = splitFrontmatter2(readFileSync19(path, "utf8")).raw === null;
+        none = splitFrontmatter2(readFileSync20(path, "utf8")).raw === null;
       } catch {
         none = true;
       }
@@ -33929,7 +33974,7 @@ function filterOf(raw) {
 }
 function suggestMeta(s, rawPath, by) {
   const abs = shownOrDie(s, rawPath);
-  const text = readFileSync19(abs, "utf8");
+  const text = readFileSync20(abs, "utf8");
   if (splitFrontmatter2(text).raw !== null)
     throw new SessionError(`${basename27(abs)} already has frontmatter`, 409);
   const folder = dirname31(abs);
@@ -33955,7 +34000,7 @@ function suggestMeta(s, rawPath, by) {
 function metaInit(s, rawPath, opts = {}) {
   const suggested = suggestMeta(s, rawPath, opts.by);
   const abs = suggested.path;
-  const text = readFileSync19(abs, "utf8");
+  const text = readFileSync20(abs, "utf8");
   const title = titleFromBody(text);
   const block = opts.type ? buildBlock({
     type: opts.type,
@@ -33971,7 +34016,7 @@ function metaInit(s, rawPath, opts = {}) {
 }
 function metaSet(s, rawPath, pairs) {
   const abs = shownOrDie(s, rawPath);
-  let text = readFileSync19(abs, "utf8");
+  let text = readFileSync20(abs, "utf8");
   if (splitFrontmatter2(text).raw === null)
     throw new SessionError(`${basename27(abs)} has no frontmatter \u2014 add it first (meta-init)`, 409);
   for (const [key, value] of Object.entries(pairs)) {
@@ -34127,7 +34172,7 @@ var daemonApp = {
 var HERE = import.meta.dir;
 function kitLauncher(here = HERE, env = process.env) {
   const cli = join32(here, "..", "scripts", "cli.ts");
-  if (!existsSync16(cli))
+  if (!existsSync17(cli))
     return;
   const home = env.SCRIPTORIUM_HOME ? [`SCRIPTORIUM_HOME=${scriptoriumHome(env)}`] : [];
   return commandLine([...home, "bun", cli]);
