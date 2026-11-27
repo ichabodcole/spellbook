@@ -45,9 +45,11 @@ chat and the tasks"). **S5 built the read side**: `readIndex`, `linkResolve`,
 `saving` and `notes` (tier 4) (below, "The documents, and what saves, compares
 and notes them"). **S8 built the tree**: `workspace` and `context` (tier 2)
 (below, "The tree: the context and the workspace"). **S9 built the watcher's
-side**: `reconcile` (tier 4) (below, "The watcher's question: reconcile"). The
-other parts are still planned. When a step builds a part, it adds the part's row
-here and in the tier test, in the same change.
+side**: `reconcile` (tier 4) (below, "The watcher's question: reconcile"). **S10
+built the changes that span the tree**: `trash` (tier 4), `relinkOnMove`,
+`imageImport`, `movePlan`, `structure` and `sets` (tier 5) (below, "The changes
+that span the tree"). The other parts are still planned. When a step builds a
+part, it adds the part's row here and in the tier test, in the same change.
 
 ## Why parts, and why tiers
 
@@ -72,14 +74,14 @@ folder says which is which.
 The planned parts. A name in _italics_ is ours and not Story Studio's; their
 parts we don't have are in the last column.
 
-| Tier | Holds                                          | Parts (tier 0 built at S2, tier 1 at S3, `chats` and `tasks` at S4, the read side at S5, `media`, `sidecars`, `placing` and `viewer` at S6, `documents`, `follow`, `compare`, `saving` and `notes` at S7, `workspace` and `context` at S8, `reconcile` at S9; the rest planned) | Story Studio's, not ours                 |
-| ---- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| 0    | Pure code, no session state                    | `errors`, `names`, `paths`, `facts`, `types`, _`manifest`_                                                                                                                                                                                                                      |                                          |
-| 1    | The core, which every part takes               | `state` (the manifest `m`, `persist`), `places` (display, the path guards, _our own-places guards_), `writes`                                                                                                                                                                   |                                          |
-| 2    | The tree, what is on screen, the conversation  | `context` (with _the scan filter_), `placing`, `viewer`, `media`, `sidecars`, `chats`, _`workspace`_                                                                                                                                                                            | `bundleStamps`, `top`, `copyIn`          |
-| 3    | Documents                                      | `documents`, `follow`, `tasks`, `images`                                                                                                                                                                                                                                        | `unseen`, `audio`, `orders`              |
-| 4    | What reacts, saves and reads across documents  | `reconcile`, `saving`, `compare`, `notes`, `readIndex` (with _the app's link slot_), `linkResolve`, `profiles`, `relations`, `search`, `trash`                                                                                                                                  | `markers`, `copyRecords`, `libraryLinks` |
-| 5    | Changes that span the tree, and the whole view | `linkCheck`, `linkReports`, `relinkOnMove`, `structure`, `imageImport`, _`movePlan`_, _`sets`_, `views`                                                                                                                                                                         | `copySource`, `projectMeta`              |
+| Tier | Holds                                          | Parts (tier 0 built at S2, tier 1 at S3, `chats` and `tasks` at S4, the read side at S5, `media`, `sidecars`, `placing` and `viewer` at S6, `documents`, `follow`, `compare`, `saving` and `notes` at S7, `workspace` and `context` at S8, `reconcile` at S9, `trash`, `relinkOnMove`, `structure`, `imageImport`, `movePlan` and `sets` at S10; the rest planned) | Story Studio's, not ours                 |
+| ---- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
+| 0    | Pure code, no session state                    | `errors`, `names`, `paths`, `facts`, `types`, _`manifest`_                                                                                                                                                                                                                                                                                                         |                                          |
+| 1    | The core, which every part takes               | `state` (the manifest `m`, `persist`), `places` (display, the path guards, _our own-places guards_), `writes`                                                                                                                                                                                                                                                      |                                          |
+| 2    | The tree, what is on screen, the conversation  | `context` (with _the scan filter_), `placing`, `viewer`, `media`, `sidecars`, `chats`, _`workspace`_                                                                                                                                                                                                                                                               | `bundleStamps`, `top`, `copyIn`          |
+| 3    | Documents                                      | `documents`, `follow`, `tasks`, `images`                                                                                                                                                                                                                                                                                                                           | `unseen`, `audio`, `orders`              |
+| 4    | What reacts, saves and reads across documents  | `reconcile`, `saving`, `compare`, `notes`, `readIndex` (with _the app's link slot_), `linkResolve`, `profiles`, `relations`, `search`, `trash`                                                                                                                                                                                                                     | `markers`, `copyRecords`, `libraryLinks` |
+| 5    | Changes that span the tree, and the whole view | `linkCheck`, `linkReports`, `relinkOnMove`, `structure`, `imageImport`, _`movePlan`_, _`sets`_, `views`                                                                                                                                                                                                                                                            | `copySource`, `projectMeta`              |
 
 What each part owns, member by member, is in the write-up's
 [module map](../items/kit-split-oversized-modules/write-up.md#the-proposed-module-map-sessionts).
@@ -552,7 +554,8 @@ Where S8 left the write-up's map, by dependency direction:
   or re-rooted outside `context`: by `placing.adoptNew`, `follow.followMove`,
   the two restore passes above, and the structure and set verbs still in the
   facade (`forgetPath`, `makeSet`, `unmakeSet`). They move at S10, where the
-  write-up puts them.
+  write-up puts them (S10: `forgetPath` is `relinkOnMove`'s, `makeSet` and
+  `unmakeSet` are `sets`').
 
 ### The watcher's question: reconcile (tier 4, built at S9)
 
@@ -622,6 +625,140 @@ Where S9 left the write-up's map, by dependency direction:
 - **Rehomed beside the map**: none. `forgetDoc`, filed under reconcile though it
   is a verb, sat beside `closeDoc` and moved as the map says.
 
+### The changes that span the tree (tiers 4 and 5, built at S10)
+
+The facade builds the six parts last, after the link reports, lower before
+higher, so each takes the parts it calls directly:
+
+```ts
+this.trash = new Trash(
+  this.core,
+  this.places,
+  this.viewer,
+  this.sidecars,
+  this.contextPart,
+  this.documents,
+  { persist }
+);
+this.relinkOnMove = new RelinkOnMove(
+  this.core,
+  this.places,
+  this.writes,
+  this.viewer,
+  this.contextPart,
+  this.documents,
+  this.reconcile,
+  this.readIndex,
+  this.linkResolve,
+  {
+    persist,
+    entryAfter: (path, world, entryOf) =>
+      this.movePlanPart.entryAfter(path, world, entryOf),
+  }
+);
+this.imageImport = new ImageImport(
+  this.core,
+  this.places,
+  this.media,
+  this.placing,
+  this.contextPart,
+  this.documents,
+  this.trash,
+  { persist }
+);
+this.movePlanPart = new MovePlanner(
+  this.core,
+  this.places,
+  this.placing,
+  this.sidecars,
+  this.readIndex,
+  this.linkResolve,
+  this.relinkOnMove,
+  this.imageImport
+);
+this.structure = new Structure(
+  this.core,
+  this.places,
+  this.writes,
+  this.placing,
+  this.sidecars,
+  this.contextPart,
+  this.documents,
+  this.follow,
+  this.readIndex,
+  this.relinkOnMove,
+  this.imageImport,
+  this.movePlanPart,
+  { persist }
+);
+this.sets = new Sets(
+  this.core,
+  this.places,
+  this.placing,
+  this.follow,
+  this.relinkOnMove,
+  this.structure,
+  { persist }
+);
+```
+
+| Part              | Tier | Owns                                                                                                                                                                                                                                                                                                               |
+| ----------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `trash.ts`        | 4    | `trashPreview`, `trashed`, `TRASH_COUNT_CAP`.                                                                                                                                                                                                                                                                      |
+| `relinkOnMove.ts` | 5    | `pinLinks`, `planRelink`, `rebaseCopy`, `rewriteLinks`, `renameOrDie`, `removeCreated`, `forgetPath`.                                                                                                                                                                                                              |
+| `imageImport.ts`  | 5    | `m.importedAs`; `describeImage`, `imageNameIn`, `rememberImportName`, `importImage`, `importImageIntoBundle`, `copyImageIntoBundle`, `importImageBeside`, `replaceTargetOrDie`, staging (`stageImage`, `placeStaged`, `unstage`), `unchangedOrDie`, `refuseLoneSidecar`, `carrySidecar`, and their private guards. |
+| `movePlan.ts`     | 5    | `movePlan`, `planWorld`, `listedAfter`, `entryAfter`, `docsAfter`, `pinEdges`, `brokenEdges` (class `MovePlanner`, field `movePlanPart`; the pure planner is still the sibling `../movePlan.ts`).                                                                                                                  |
+| `structure.ts`    | 5    | `createDoc`, `createFolder`, `createBundle`, `duplicate`, `move`, `rename`, `renameBundle`, `refuseBundleName`, `seedJson`, `importText`, `IMPORT_MAX_BYTES`.                                                                                                                                                      |
+| `sets.ts`         | 5    | `makeSet`, `unmakeSet`, `addFolder`.                                                                                                                                                                                                                                                                               |
+
+It moved verbatim, each member in its old order within its part: the only
+changes are `this.` to the part, the hook or the core (`this.display` became
+`places.display`, `this.isWorkspace` `places.isWorkspace`, `this.hasHome`,
+`this.dir`, `this.workspace` and `this.sessionsRoot` the core's, a call to a
+member another part now owns that part's), the two statics read as the part's
+own (`Trash.TRASH_COUNT_CAP`, `Structure.IMPORT_MAX_BYTES`), `renameBundle`'s
+return type named by `Structure["rename"]` (a part may not name the facade), and
+`private` dropped from the ten members another part calls. The facade keeps both
+statics, as it keeps `OWN_BUNDLE_ECHO_MS`
+(`static readonly TRASH_COUNT_CAP = Trash.TRASH_COUNT_CAP`), and a one-line
+delegate for each public member with its comment and signature. Every part that
+writes does so through the facade's `persist` hook, so a test that replaces
+`persist` on a session still sees every write; none of the moved code calls
+`closeImage`.
+
+**`move` and `rename` in their order.** Each call in `move`, `rename`,
+`renameBundle`, `duplicate`, `makeSet`, `unmakeSet` and the image imports is the
+same call in the same place: in `move`, the refusals, the sidecar's
+`refuseExisting`, `pinLinks`, `pinEdges`, `renameOrDie`, `carrySidecar`, the two
+`followMove`s, the two `adoptNew`s, `persist`, then `planRelink` and
+`brokenEdges`; in `rename`, `pinLinks`, `renameOrDie`, `carrySidecar`, the two
+`followMove`s, `seedJson`, `persist`, then `planRelink`. Only the receiver of a
+call changed.
+
+Where S10 left the write-up's map, by dependency direction:
+
+- **`trash` in tier 4**, as on Story Studio's table and the write-up's tier 4
+  table (its step row lists it with the tier 5 parts): it takes nothing above
+  tier 3, and `imageImport` takes it for the image a replace sends to the Trash
+  (`replaceTargetOrDie`).
+- **Two tier 5 parts that call each other.** `movePlan` calls `pinLinks` and
+  `planRelink`, and `planRelink` asks the plan's `entryAfter` for a path's entry
+  in the world after a move. `movePlan` takes `relinkOnMove`, and `relinkOnMove`
+  reaches `entryAfter` through a hook, as `linkResolve` reaches `relations`.
+  `linkResolve`'s `docsAfter` hook (S5) now goes to the part.
+- **The image's description with the images.** `refuseLoneSidecar` and
+  `carrySidecar`, which `move`, `rename` and the move preview call, sat in the
+  map's `imageImport` range and stayed with it, so `structure` and `movePlan`
+  take `imageImport`; in `structure` they would have made `movePlan` and
+  `structure` call each other. `unchangedOrDie` (undo's check that a made thing
+  is unchanged, for a bundle or a copy as well as a description) is in the same
+  range and moved with it.
+- **Unlisted, with their callers**: `refuseBundleName` in `structure`, which
+  `sets` takes for it; the image guards (`imageDestinationOrDie`,
+  `imageBytesOrDie`, `bundleAssetsOrDie`, `imagesDirBeside`) in `imageImport`.
+- **No test repointed.** No test reaches a moved private member; the only member
+  a test replaces on a session is `persist`.
+
 ```text
 tier 5  linkCheck  linkReports  relinkOnMove  structure  imageImport  movePlan  sets  views
           │
@@ -644,7 +781,9 @@ tier 0  errors  names  paths  facts  types  manifest   (and the existing pure si
   `state`, and `writes` takes `places`; within tier 4, `linkResolve`, `profiles`
   and `search` take `readIndex`, and `relations` takes `readIndex`,
   `linkResolve` and `profiles`; within tier 2, `context` takes `viewer`,
-  `media`, `sidecars` and `workspace`, and `placing` takes `context`; the other
+  `media`, `sidecars` and `workspace`, and `placing` takes `context`; within
+  tier 5, `movePlan` takes `relinkOnMove` and `imageImport`, `structure` takes
+  those three, and `sets` takes `relinkOnMove` and `structure`; the other
   one-way edges within a tier are recorded here as each step finds them).
 - **Tiers 0 and 1 import no part above them.** Tier 0 imports no part outside
   tier 0.
@@ -686,8 +825,9 @@ The playbook that applies these when adding behaviour or splitting a file is
   over. The 15 files over it on 2026-11-24 each have their own override at their
   Biome count, which the step splitting the file lowers, and removes once the
   file is under 1,200. `session.ts` was frozen at 7,848, S2 lowered it to 7,210,
-  S3 to 6,768, S4 to 6,700, S5 to 4,649, S6 to 4,462 and S7 to 3,671;
-  `server.ts` was frozen at 4,876, and D1 lowered it to 4,367.
+  S3 to 6,768, S4 to 6,700, S5 to 4,649, S6 to 4,462, S7 to 3,671, S8 to 3,386,
+  S9 to 3,189 and S10 to 1,694; `server.ts` was frozen at 4,876, and D1 lowered
+  it to 4,367.
 - **The start path** (`src/kit/workspace/noteGuard.lazy.test.ts`, ours): the CLI
   entry loads neither `session.ts` nor `server.ts`, nor micromark or mdast; the
   daemon entry loads no `document/projection` or mdast until `loadNoteGuard`
@@ -897,3 +1037,8 @@ that finds the same in our code records our instance under it.
   builds it, whose write was that in its order, `saving`'s `onFileEvent` hook
   that became the part, and where S9 left the write-up's map; the tier test
   lists it, and `session.ts`'s override went from 3,386 to 3,189.
+- **2026-11-27**: S10 built `trash` (tier 4), `relinkOnMove`, `imageImport`,
+  `movePlan`, `structure` and `sets` (tier 5): what each owns, how the facade
+  builds them, `move` and `rename` in their order, the hook between the move
+  plan and the relink, and where S10 left the write-up's map; the tier test
+  lists them, and `session.ts`'s override went from 3,189 to 1,694.
