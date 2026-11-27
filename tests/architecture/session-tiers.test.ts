@@ -84,10 +84,23 @@ export const TIERS: Record<string, number> = {
   // What reacts to the watcher (S9 built `reconcile`). Within it, one way:
   // `saving` takes `reconcile` (`onFileEvent`).
   reconcile: 4,
+  // The human's delete (S10 built `trash`), in tier 4 as on Story Studio's
+  // table: it takes nothing above tier 3, and `imageImport` takes it.
+  trash: 4,
   // Tier 5: across the tree and the whole view (S5 built the link check and
   // the link reports).
   linkCheck: 5,
   linkReports: 5,
+  // The changes that span the tree (S10 built `relinkOnMove`, `imageImport`,
+  // `movePlan`, `structure` and `sets`). Within it, one way: `movePlan` takes
+  // `relinkOnMove` and `imageImport`; `structure` takes those and `movePlan`;
+  // `sets` takes `relinkOnMove` and `structure`. The relink's `entryAfter`
+  // reaches `movePlan` through a hook.
+  relinkOnMove: 5,
+  imageImport: 5,
+  movePlan: 5,
+  structure: 5,
+  sets: 5,
 };
 
 /**

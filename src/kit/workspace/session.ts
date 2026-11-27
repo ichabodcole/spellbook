@@ -31,73 +31,29 @@
 // (`this.places.world` for the world the sets show, `this.own` for the session's
 // own files), which checks each path at the syscall. The ward
 // `grimoire/kit-disk-write-ward.test.ts` holds this file to it.
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-} from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import {
-  BUNDLE_INFO,
-  type BundleType,
-  bundleOf,
-  bundleStem,
-  bundleTypeOf,
-  bundleTypes,
-  newBundleInfo,
-  referencingBundle,
-  writeBundleInfo,
-} from "../lib/bundles.ts";
-import {
-  docFormat,
-  EXTENSION_OF,
-  IMAGE_EXTENSIONS,
-  type ImageType,
-  isHeicName,
-  isImageName,
-  isSvgName,
-  SVG_REFUSED,
-  sniffImage,
-} from "../lib/docFormat.ts";
+import { closeSync, existsSync, fstatSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { isImageName, sniffImage } from "../lib/docFormat.ts";
 import type { JsonProblem } from "../lib/json.ts";
-import {
-  type ImageDescription,
-  type ImageSource,
-  imageOfSidecar,
-  sidecarOf,
-  sidecarSkeleton,
-} from "../lib/sidecar.ts";
+import type { ImageDescription, ImageSource } from "../lib/sidecar.ts";
 import type { Disk } from "./disk";
 import { type Finding, findings, type Overlap } from "./doctor";
 import type { ClosedBy } from "./events";
-import { IMAGE_MAX_BYTES, openNoFollow, readAllFd, readHeadFd, stampOf } from "./images";
-import type { LinkSlot, ResolvableDocument } from "./linkEdges";
-import {
-  type LinkOrigin,
-  type Resolution,
-  rebaseCopy,
-  relativeHref,
-  retarget,
-  swapLinkTargets,
-} from "./links";
+import { openNoFollow, readHeadFd, stampOf } from "./images";
+import type { LinkSlot } from "./linkEdges";
+import type { LinkOrigin, Resolution } from "./links";
 import {
   keepPreMigrate,
   migrateRefusal,
   PRE_MIGRATE_FILE,
   runManifestMigrate,
 } from "./manifestMigrate";
-import { type EdgeBreak, type MovedWorld, type MovePlan, movedWorld, treeOrder } from "./movePlan";
+import type { EdgeBreak, MovePlan } from "./movePlan";
 import { hasHomeWorkspace, holdsOwnPlaces, inOwnPlaces, notAddedWhole, notASet } from "./noHome";
 import type {
   Author,
   Backlinks,
   ContextEntry,
-  ContextNode,
   DiffPayload,
   DiffSide,
   Doc,
@@ -136,75 +92,46 @@ import { Chats } from "./session/chats.ts";
 import { Compare } from "./session/compare.ts";
 import { Context } from "./session/context.ts";
 import { Documents } from "./session/documents.ts";
-import { GoneError, SessionError } from "./session/errors.ts";
-import { IMAGES_DIR, IMPORT_NAMES_MAX, IMPORTED_DIR, MANIFEST_FORMAT } from "./session/facts.ts";
+import { SessionError } from "./session/errors.ts";
+import { IMPORTED_DIR, MANIFEST_FORMAT } from "./session/facts.ts";
 import { Follow } from "./session/follow.ts";
+import { ImageImport } from "./session/imageImport.ts";
 import { LinkChecker } from "./session/linkCheck.ts";
 import { LinkReports } from "./session/linkReports.ts";
 import { LinkResolve } from "./session/linkResolve.ts";
 import { migrateSlot, refuseForeignManifest, refuseMalformedManifest } from "./session/manifest.ts";
 import { Media } from "./session/media.ts";
-import {
-  bundleNameAt,
-  checkSessionId,
-  contentHash,
-  copyName,
-  fitName,
-  newSessionId,
-  nowIso,
-  randHex,
-  tilde,
-  uncopied,
-} from "./session/names.ts";
+import { MovePlanner } from "./session/movePlan.ts";
+import { checkSessionId, contentHash, newSessionId, nowIso, randHex } from "./session/names.ts";
 import { Notes } from "./session/notes.ts";
-import {
-  bundleHolding,
-  movedPairs,
-  outsideMembers,
-  overlapOf,
-  realOr,
-  rootReal,
-  shownOverlap,
-  treeHash,
-} from "./session/paths.ts";
+import { overlapOf, realOr, shownOverlap } from "./session/paths.ts";
 import { Places } from "./session/places.ts";
 import { Placing } from "./session/placing.ts";
 import { Profiles } from "./session/profiles.ts";
 import { ReadIndex } from "./session/readIndex.ts";
 import { Reconcile } from "./session/reconcile.ts";
 import { Relations } from "./session/relations.ts";
+import { RelinkOnMove } from "./session/relinkOnMove.ts";
 import { Saving } from "./session/saving.ts";
 import { Search } from "./session/search.ts";
+import { Sets } from "./session/sets.ts";
 import { Sidecars } from "./session/sidecars.ts";
 import { State } from "./session/state.ts";
+import { Structure } from "./session/structure.ts";
 import { Tasks } from "./session/tasks.ts";
+import { Trash } from "./session/trash.ts";
 import {
   type AppDeclaration,
   type ContextIndex,
   checkApp,
-  type EdgePin,
-  type EntryAfter,
   type FileEvent,
-  type LinkPin,
   type NewTask,
-  type PlanWorld,
   type RestoreReport,
 } from "./session/types.ts";
 import { Viewer } from "./session/viewer.ts";
 import { Workspace } from "./session/workspace.ts";
 import { Writes } from "./session/writes.ts";
-import {
-  docExtensions,
-  docNode,
-  docPaths,
-  entryForPath,
-  findNode,
-  isDocName,
-  listedFile,
-  readBundleInfo,
-  sidecarFile,
-  toPosix,
-} from "./tree";
+import { docPaths, entryForPath } from "./tree";
 
 // Tier 0 of the session parts (docs/architecture/workspace-session.md): every
 // name this module exported before the split, still exported from here.
@@ -296,6 +223,18 @@ export class WorkspaceSession {
   /** Tier 5: the link check (`linkCheckPart`, since `linkCheck()` is a public verb) and the link reports. */
   private readonly linkCheckPart: LinkChecker;
   private readonly linkReports: LinkReports;
+  /** Tier 4: the Trash, the human's delete. */
+  private readonly trash: Trash;
+  /** Tier 5: links that follow a rename or move, and undoing a creation. */
+  private readonly relinkOnMove: RelinkOnMove;
+  /** Tier 5: images coming in, and a description kept with its image. */
+  private readonly imageImport: ImageImport;
+  /** Tier 5: the move preview (`movePlanPart`, since `movePlan()` is a public verb). */
+  private readonly movePlanPart: MovePlanner;
+  /** Tier 5: structure, real changes on disk. */
+  private readonly structure: Structure;
+  /** Tier 5: set promotion, and a folder where the caller names. */
+  private readonly sets: Sets;
   /** What a restore found changed while no daemon was watching. */
   restoreReport: RestoreReport = { outside: [], tasks: [] };
 
@@ -365,7 +304,7 @@ export class WorkspaceSession {
       this.sidecars,
       this.documents,
       {
-        docsAfter: (index, world) => this.docsAfter(index, world),
+        docsAfter: (index, world) => this.movePlanPart.docsAfter(index, world),
         typedLinks: (index, all) => this.relationsPart.typedLinks(index, all),
         relationPass: (index) => this.relationsPart.relationPass(index),
       },
@@ -394,6 +333,74 @@ export class WorkspaceSession {
       this.profilesPart,
       this.relationsPart,
       this.documents,
+    );
+    this.trash = new Trash(
+      this.core,
+      this.places,
+      this.viewer,
+      this.sidecars,
+      this.contextPart,
+      this.documents,
+      { persist: () => this.persist() },
+    );
+    this.relinkOnMove = new RelinkOnMove(
+      this.core,
+      this.places,
+      this.writes,
+      this.viewer,
+      this.contextPart,
+      this.documents,
+      this.reconcile,
+      this.readIndex,
+      this.linkResolve,
+      {
+        persist: () => this.persist(),
+        entryAfter: (path, world, entryOf) => this.movePlanPart.entryAfter(path, world, entryOf),
+      },
+    );
+    this.imageImport = new ImageImport(
+      this.core,
+      this.places,
+      this.media,
+      this.placing,
+      this.contextPart,
+      this.documents,
+      this.trash,
+      { persist: () => this.persist() },
+    );
+    this.movePlanPart = new MovePlanner(
+      this.core,
+      this.places,
+      this.placing,
+      this.sidecars,
+      this.readIndex,
+      this.linkResolve,
+      this.relinkOnMove,
+      this.imageImport,
+    );
+    this.structure = new Structure(
+      this.core,
+      this.places,
+      this.writes,
+      this.placing,
+      this.sidecars,
+      this.contextPart,
+      this.documents,
+      this.follow,
+      this.readIndex,
+      this.relinkOnMove,
+      this.imageImport,
+      this.movePlanPart,
+      { persist: () => this.persist() },
+    );
+    this.sets = new Sets(
+      this.core,
+      this.places,
+      this.placing,
+      this.follow,
+      this.relinkOnMove,
+      this.structure,
+      { persist: () => this.persist() },
     );
   }
 
@@ -1379,79 +1386,12 @@ export class WorkspaceSession {
   }
 
   /**
-   * Refuse to rename or move an image's description on its own: it would stop
-   * describing its image, which would keep its old name. The image is what to
-   * rename or move, and its description goes with it.
-   */
-  private refuseLoneSidecar(abs: string, act: "rename" | "move"): void {
-    const image = imageOfSidecar(abs);
-    if (image === null || sidecarFile(image) !== abs) return;
-    throw new SessionError(
-      `${this.display(abs)} is ${basename(image)}'s description: ${act} the image instead, and its description goes with it`,
-      409,
-    );
-  }
-
-  /**
    * Undo of `describe-image`: the description goes to the Trash only while its
    * file is still the skeleton that was written (by hash). One that has been
    * written into is refused, so undo never takes a description away.
    */
   unchangedOrDie(path: string, hash: string): void {
-    // A bundle (a folder the act made whole, `bundle.create` or `duplicate`) is
-    // judged by everything in it.
-    let dir = false;
-    try {
-      dir = lstatSync(path).isDirectory();
-    } catch {
-      /* gone: said below */
-    }
-    let now: string | null = null;
-    try {
-      if (dir) now = treeHash(path);
-      else if (lstatSync(path).isFile()) now = contentHash(readFileSync(path, "utf8"));
-    } catch {
-      now = null;
-    }
-    if (now === null)
-      throw new SessionError(
-        `${this.display(path)} is not where it was: what this would undo has moved or gone`,
-        409,
-      );
-    if (now !== hash)
-      throw new SessionError(
-        `${this.display(path)} has been written into since it was ${dir ? "made" : "started"}, so undo leaves it: delete it from the sidebar if it should go`,
-        409,
-      );
-    const held = this.core.m.docs.find(
-      (d) => (d.original === path || d.original.startsWith(path + sep)) && !d.missing,
-    );
-    if (held && this.documents.isDirty(held))
-      throw new SessionError(
-        `${this.display(path)} has unsaved edits, so undo leaves it: delete it from the sidebar if it should go`,
-        409,
-      );
-  }
-
-  /**
-   * Move an image's sidecar after the image has moved from `from` to `to`. If
-   * the sidecar cannot move, the image goes back where it was, so the two are
-   * never parted by a half-done move.
-   */
-  private carrySidecar(from: string, to: string, sidecar: string, sidecarTo: string): void {
-    try {
-      this.places.world.rename(sidecar, sidecarTo);
-    } catch (e) {
-      try {
-        this.places.world.rename(to, from);
-      } catch {
-        /* the refusal below still says what failed */
-      }
-      throw new SessionError(
-        `cannot move ${this.display(sidecar)}, the description of ${basename(from)}, with it: ${(e as NodeJS.ErrnoException).code ?? String(e)}. Nothing was moved.`,
-        409,
-      );
-    }
+    this.imageImport.unchangedOrDie(path, hash);
   }
 
   /**
@@ -1465,44 +1405,7 @@ export class WorkspaceSession {
     rawImage: string,
     source: ImageSource = "user",
   ): { path: string; image: string; hash: string } {
-    if (!isAbsolute(rawImage))
-      throw new SessionError(`"${rawImage}" is not a full path: start it with /`, 400);
-    const abs = this.places.contextForm(resolve(rawImage));
-    if (!isImageName(abs) || !this.media.imageNodeAt(abs))
-      throw new SessionError(
-        `${abs} is not an image shown in this session: add it, or its folder, first`,
-        400,
-      );
-    const path = sidecarOf(abs);
-    let taken = false;
-    try {
-      lstatSync(path);
-      taken = true;
-    } catch {
-      /* free */
-    }
-    if (taken)
-      throw new SessionError(
-        `${this.display(abs)} already has a description, ${basename(path)}: change it with version-new --doc ${path}`,
-        409,
-      );
-    let added = new Date();
-    try {
-      added = statSync(abs).mtime;
-    } catch {
-      /* today, then */
-    }
-    // A converted image's description records the name it came in with.
-    const cameAs = this.core.m.importedAs?.[abs];
-    const text = sidecarSkeleton(cameAs ?? basename(abs), source, added);
-    this.places.world.writeFile(path, text, { flag: "wx" });
-    if (cameAs !== undefined && this.core.m.importedAs) {
-      delete this.core.m.importedAs[abs];
-      if (Object.keys(this.core.m.importedAs).length === 0) delete this.core.m.importedAs;
-    }
-    if (!this.places.itemAt(path)) this.placing.adoptNew(path);
-    this.persist();
-    return { path, image: abs, hash: contentHash(text) };
+    return this.imageImport.describeImage(rawImage, source);
   }
 
   /**
@@ -1512,17 +1415,7 @@ export class WorkspaceSession {
    * type is refused with the types that are.
    */
   imageNameIn(name: string): { name: string; heic: boolean; given: string } {
-    const n = this.places.nameOrDie(name);
-    if (isSvgName(n)) throw new SessionError(SVG_REFUSED, 400);
-    if (isHeicName(n))
-      return { name: n.replace(/\.(?:heic|heif)$/i, ".jpg"), heic: true, given: n };
-    if (!isImageName(n))
-      throw new SessionError(
-        `${n} is not an image the workspace shows (${IMAGE_EXTENSIONS.join(" ")})`,
-        400,
-        [...IMAGE_EXTENSIONS],
-      );
-    return { name: n, heic: false, given: n };
+    return this.imageImport.imageNameIn(name);
   }
 
   /**
@@ -1534,60 +1427,7 @@ export class WorkspaceSession {
    * description has recorded it.
    */
   rememberImportName(abs: string, given: string): void {
-    const at = this.places.contextForm(resolve(abs));
-    const names = { ...(this.core.m.importedAs ?? {}) };
-    delete names[at];
-    if (given !== basename(at)) names[at] = given;
-    const keys = Object.keys(names);
-    // Bounded: a name nobody describes is dropped, oldest first.
-    for (const k of keys.slice(0, Math.max(0, keys.length - IMPORT_NAMES_MAX))) delete names[k];
-    if (Object.keys(names).length > 0) this.core.m.importedAs = names;
-    else delete this.core.m.importedAs;
-    this.persist();
-  }
-
-  /**
-   * Where a dropped image lands: the set or folder it was dropped on, or, with
-   * none (a drop on the context list), the workspace folder. In a set it shows
-   * in the set's tree; in a workspace folder no set covers it becomes a listed
-   * entry of its own, as a dropped document does. `destinationOrDie` admits
-   * only a set, a folder in one, or the workspace, so nothing else is reached.
-   */
-  private imageDestinationOrDie(rawDir?: string): string {
-    const dir = rawDir ? this.places.destinationOrDie(rawDir) : this.places.workspaceOrDie();
-    const set = this.places.coveringEntry(dir);
-    if (!set) {
-      if (this.isWorkspace(dir)) return dir;
-      throw new SessionError(
-        this.hasHome
-          ? `${this.display(dir)} is not a set, a folder in one, or the workspace: drop it on one of those`
-          : `${this.display(dir)} is not a set or a folder in one: drop it on one of those`,
-        400,
-      );
-    }
-    // Not through a linked folder that leads out of the set: the file would land elsewhere.
-    const real = realOr(dir);
-    const root = rootReal(set);
-    if (real !== root && !real.startsWith(root + sep))
-      throw new SessionError(
-        `${this.display(dir)} leads outside ${set.label} through a link: drop it on a folder that is really in the set`,
-        400,
-      );
-    return dir;
-  }
-
-  /** The checks every incoming image's bytes pass, after any conversion. */
-  private imageBytesOrDie(name: string, bytes: Uint8Array): void {
-    if (bytes.byteLength > IMAGE_MAX_BYTES)
-      throw new SessionError(
-        `${name} is larger than ${IMAGE_MAX_BYTES / 1024 / 1024} MB: not brought in`,
-        400,
-      );
-    if (!sniffImage(bytes.subarray(0, 32)))
-      throw new SessionError(
-        `${name} is not a PNG, JPEG, WebP, GIF or AVIF image inside, whatever its name says: not brought in`,
-        400,
-      );
+    this.imageImport.rememberImportName(abs, given);
   }
 
   /**
@@ -1602,67 +1442,7 @@ export class WorkspaceSession {
     bytes: Uint8Array,
     opts: { dir?: string; onTaken: "ask" | "keep-both" },
   ): { path: string } {
-    this.imageBytesOrDie(name, bytes);
-    const dir = this.imageDestinationOrDie(opts.dir);
-    let file = name;
-    if (existsSync(join(dir, file))) {
-      if (opts.onTaken === "ask")
-        throw new SessionError(
-          `${file} is already in ${this.display(dir)}`,
-          409,
-          ["replace", "keep-both"],
-          "replace it (the old file goes to the Trash), or keep both under a new name",
-        );
-      file = this.placing.freeImageName(dir, file);
-    } else if (existsSync(sidecarOf(join(dir, file)))) {
-      // Only a description is there, its image gone: the new image takes a
-      // name of its own rather than that description.
-      file = this.placing.freeImageName(dir, file);
-    }
-    const abs = join(dir, file);
-    this.places.world.writeFile(abs, bytes, { flag: "wx" });
-    this.placing.adoptNew(abs);
-    this.persist();
-    return { path: abs };
-  }
-
-  /**
-   * ⛔ A bundle a set shows, for writing into its own folder (a board's
-   * `assets/`): its folder's path exactly, a bundle node in a mirrored set's
-   * tree, really inside that set, and an `assets/` that is a plain folder (or
-   * not there yet), never a link. Anything else is refused before a byte is
-   * written. A listed bundle is refused: its entry admits the folder alone.
-   */
-  private bundleAssetsOrDie(rawBundle: string): { bundle: string; assets: string } {
-    if (!rawBundle || !isAbsolute(rawBundle))
-      throw new SessionError(`"${rawBundle}" is not a full path: start it with /`, 400);
-    const abs = this.places.contextForm(resolve(rawBundle));
-    const b = bundleOf(abs);
-    if (!b || b.root !== abs || b.inner !== "")
-      throw new SessionError(`${this.display(abs)} is not a bundle's folder`, 400);
-    const entry = this.core.m.context.find(
-      (e) =>
-        e.membership === "mirrored" &&
-        abs.startsWith(e.root + sep) &&
-        findNode(e.nodes, toPosix(relative(e.root, abs)))?.kind === "bundle",
-    );
-    if (!entry) throw new SessionError(`${this.display(abs)} is not a bundle a set shows`, 404);
-    this.places.realInsideOrDie(abs, entry, "not written into");
-    this.places.notOwnPlaceOrDie(abs);
-    const assets = join(abs, "assets");
-    let st: ReturnType<typeof lstatSync> | null = null;
-    try {
-      st = lstatSync(assets);
-    } catch {
-      /* not there yet: made below */
-    }
-    if (st && !st.isDirectory())
-      throw new SessionError(
-        `${this.display(assets)} is not a plain folder: not written into`,
-        400,
-      );
-    if (!st) this.places.world.mkdir(assets);
-    return { bundle: abs, assets };
+    return this.imageImport.importImage(name, bytes, opts);
   }
 
   /**
@@ -1680,19 +1460,7 @@ export class WorkspaceSession {
     bytes: Uint8Array,
     how: "paste" | "drop" = "drop",
   ): { path: string; card: string } {
-    this.imageBytesOrDie(name, bytes);
-    const { assets } = this.bundleAssetsOrDie(rawBundle);
-    let given = basename(name);
-    if (how === "paste") {
-      const type = sniffImage(bytes.subarray(0, 32)) as ImageType;
-      given = `${given.slice(0, given.length - extname(given).length)}${EXTENSION_OF[type]}`;
-    }
-    // A free name counts a description left without its image, so a new
-    // image never takes over an orphaned sidecar.
-    const file = this.placing.freeImageName(assets, given);
-    const abs = join(assets, file);
-    this.places.world.writeFile(abs, bytes, { flag: "wx" });
-    return { path: abs, card: `./assets/${file}` };
+    return this.imageImport.importImageIntoBundle(rawBundle, name, bytes, how);
   }
 
   /**
@@ -1705,31 +1473,7 @@ export class WorkspaceSession {
     rawImage: string,
     rawBundle: string,
   ): { path: string; card: string; sidecar?: string } {
-    const f = this.media.imageFile(rawImage);
-    let bytes: Uint8Array;
-    try {
-      bytes = readAllFd(f.fd, f.size);
-    } finally {
-      closeSync(f.fd);
-    }
-    const { assets } = this.bundleAssetsOrDie(rawBundle);
-    if (f.abs.startsWith(assets + sep))
-      throw new SessionError(`${basename(f.abs)} is already this board's own`, 400);
-    const file = this.placing.freeImageName(assets, basename(f.abs));
-    const abs = join(assets, file);
-    this.places.world.writeFile(abs, bytes, { flag: "wx" });
-    const from = sidecarOf(f.abs);
-    const to = sidecarOf(abs);
-    let sidecar: string | undefined;
-    try {
-      if (lstatSync(from).isFile() && !existsSync(to)) {
-        this.places.world.writeFile(to, readFileSync(from), { flag: "wx" });
-        sidecar = to;
-      }
-    } catch {
-      /* no description to bring */
-    }
-    return { path: abs, card: `./assets/${file}`, ...(sidecar ? { sidecar } : {}) };
+    return this.imageImport.copyImageIntoBundle(rawImage, rawBundle);
   }
 
   /**
@@ -1754,93 +1498,7 @@ export class WorkspaceSession {
     bytes: Uint8Array,
     how: "paste" | "drop",
   ): { path: string; doc: string; href: string } {
-    const doc = this.places.contextForm(resolve(rawDoc));
-    const item = this.places.itemOrDie(doc);
-    if (item.dir || docFormat(doc) !== "markdown" || !isDocName(doc))
-      throw new SessionError(`${this.display(doc)} is not a markdown document to embed in`, 400);
-    this.imageBytesOrDie(name, bytes);
-    let file = name;
-    if (how === "paste") {
-      // The surface guessed the extension from the clipboard's type; the bytes decide.
-      const type = sniffImage(bytes.subarray(0, 32)) as ImageType;
-      file = `${file.slice(0, file.length - extname(file).length)}${EXTENSION_OF[type]}`;
-    }
-    const dir = this.imagesDirBeside(doc);
-    file = this.placing.freeImageName(dir, file);
-    const abs = join(dir, file);
-    this.places.world.writeFile(abs, bytes, { flag: "wx" });
-    const set = this.places.coveringEntry(abs);
-    if (set) this.contextPart.rescan(set.id);
-    else this.placing.adoptNew(abs);
-    this.persist();
-    return { path: abs, doc, href: relativeHref(doc, abs) };
-  }
-
-  /**
-   * The `images/` folder beside a document, ready to write into: made when it
-   * is not there, and refused when something else holds the name (a file, or a
-   * link leading out of the set). See `importImageBeside` for where it may be.
-   */
-  private imagesDirBeside(doc: string): string {
-    const docDir = dirname(doc);
-    this.places.notOwnPlaceOrDie(docDir);
-    const dir = join(docDir, IMAGES_DIR);
-    const set = this.places.coveringEntry(docDir);
-    if (!set && !this.isWorkspace(docDir))
-      throw new SessionError(
-        `${this.display(doc)} is not in a set${this.hasHome ? " or in the workspace folder" : ""}, so an image has nowhere of the session's to go beside it: move the document into one first`,
-        400,
-      );
-    // Before anything is made: the document's folder must really be in the set
-    // (a linked folder leading out of it is refused), so nothing is ever
-    // created outside the set, even on the way to a refusal.
-    if (set) {
-      const real = realOr(docDir);
-      const root = rootReal(set);
-      if (real !== root && !real.startsWith(root + sep))
-        throw new SessionError(
-          `${this.display(docDir)} leads outside ${set.label} through a link: an image cannot go beside ${basename(doc)}`,
-          400,
-        );
-    }
-    let st: ReturnType<typeof lstatSync> | null = null;
-    try {
-      st = lstatSync(dir);
-    } catch {
-      /* not there yet */
-    }
-    let made = false;
-    if (st === null) {
-      this.places.world.mkdir(dir);
-      made = true;
-      if (set) this.contextPart.rescan(set.id);
-    } else if (!st.isDirectory() && !(set && st.isSymbolicLink()))
-      throw new SessionError(
-        `${this.display(dir)} is already there and is not a folder: rename it to bring images in beside ${basename(doc)}`,
-        409,
-      );
-    if (!set) return dir;
-    // In a set: a folder the tree shows, really inside the set (a link out is
-    // refused). One made outside since the last scan is read in first. A
-    // folder this call made is taken away again when it is refused.
-    try {
-      try {
-        return this.imageDestinationOrDie(dir);
-      } catch {
-        this.contextPart.rescan(set.id);
-        return this.imageDestinationOrDie(dir);
-      }
-    } catch (e) {
-      if (made) {
-        try {
-          this.places.world.rmdir(dir);
-        } catch {
-          /* not empty, or gone: leave it */
-        }
-        this.contextPart.rescan(set.id);
-      }
-      throw e;
-    }
+    return this.imageImport.importImageBeside(rawDoc, name, bytes, how);
   }
 
   /**
@@ -1852,37 +1510,7 @@ export class WorkspaceSession {
    * a document, a folder, a link, or a file outside the set or the workspace.
    */
   replaceTargetOrDie(name: string, rawDir?: string): string {
-    const dir = this.imageDestinationOrDie(rawDir);
-    const abs = join(dir, name);
-    if (!this.media.imageNodeAt(abs)) {
-      if (!this.places.coveringEntry(dir) && !this.places.itemAt(abs) && isImageName(abs)) {
-        let st: ReturnType<typeof lstatSync> | null = null;
-        try {
-          st = lstatSync(abs);
-        } catch {
-          /* gone */
-        }
-        // A plain file that really is an image inside, sniffed from a
-        // descriptor opened without following a link: nothing else goes to the Trash.
-        if (st?.isFile() && realOr(abs) === join(realOr(dir), name)) {
-          const fd = openNoFollow(abs);
-          if (fd !== null) {
-            let type: ImageType | null = null;
-            try {
-              type = sniffImage(readHeadFd(fd));
-            } finally {
-              closeSync(fd);
-            }
-            if (type) return abs;
-          }
-        }
-      }
-      throw new SessionError(`${this.display(abs)} is not an image shown here to replace`, 404);
-    }
-    const pre = this.trashPreview(abs);
-    if (pre.dir || pre.link)
-      throw new SessionError(`${pre.shown} is not a plain image file to replace`, 409);
-    return pre.path;
+    return this.imageImport.replaceTargetOrDie(name, rawDir);
   }
 
   /**
@@ -1891,32 +1519,17 @@ export class WorkspaceSession {
    * the Trash. Returns the staged path.
    */
   stageImage(target: string, name: string, bytes: Uint8Array): string {
-    this.imageBytesOrDie(name, bytes);
-    this.places.notOwnPlaceOrDie(dirname(target));
-    const staged = join(dirname(target), `.${basename(target)}.incoming-${randHex(4)}`);
-    this.places.world.writeFile(staged, bytes, { flag: "wx" });
-    return staged;
+    return this.imageImport.stageImage(target, name, bytes);
   }
 
   /** Put a staged replacement in place of `target`, whose old file is now in the Trash. */
   placeStaged(staged: string, target: string): { path: string } {
-    this.placing.refuseExisting(target);
-    this.places.world.rename(staged, target);
-    // A loose image's entry is still there (only the file went to the Trash); one
-    // the context no longer showed is given an entry again, as a new drop would be.
-    if (this.places.itemAt(target)) this.contextPart.rescanAround(target);
-    else this.placing.adoptNew(target);
-    this.persist();
-    return { path: target };
+    return this.imageImport.placeStaged(staged, target);
   }
 
   /** Drop a staged replacement that will not be used. */
   unstage(staged: string): void {
-    try {
-      this.places.world.unlink(staged);
-    } catch {
-      /* already gone, or refused: nothing removed */
-    }
+    this.imageImport.unstage(staged);
   }
 
   // ── the Trash: the human's delete ──────────────────────────────────────
@@ -1927,7 +1540,7 @@ export class WorkspaceSession {
   // `trashed`.
 
   /** The most entries a preview counts before it says "at least". */
-  static readonly TRASH_COUNT_CAP = 10_000;
+  static readonly TRASH_COUNT_CAP = Trash.TRASH_COUNT_CAP;
 
   /**
    * What moving `rawPath` to the Trash would take, and the refusal when it may
@@ -1936,122 +1549,7 @@ export class WorkspaceSession {
    * stop showing it; deleting the folder is the file manager's job).
    */
   trashPreview(rawPath: string): TrashPreview {
-    if (!isAbsolute(rawPath)) throw new SessionError(`"${rawPath}" is not a full path`, 400);
-    const item = this.places.itemOrDie(rawPath);
-    this.places.notOwnSourceOrDie(item.abs);
-    const shown = this.display(item.abs);
-    if (item.whole && item.dir && !item.bundle)
-      throw new SessionError(
-        `${shown} is a whole set: remove it from the context to stop showing it, or delete the folder in your file manager`,
-        409,
-      );
-    let st: ReturnType<typeof lstatSync>;
-    try {
-      st = lstatSync(item.abs);
-    } catch {
-      throw new SessionError(`${item.abs} is not on disk`, 404);
-    }
-    const within = (p: string, root: string): boolean => p === root || p.startsWith(root + sep);
-    // Where the item really is: its folders' realpath, the item itself not
-    // followed, so a link is judged where it sits and trashing it moves the link.
-    const real = join(realOr(dirname(item.abs)), basename(item.abs));
-    // Not out through a link: a path through a linked folder inside the set
-    // names a place outside it, and that place is not the set's to delete.
-    if (!within(real, rootReal(item.entry)))
-      throw new SessionError(
-        `${shown} leads outside ${item.entry.label} through a link: delete it in your file manager if you mean to`,
-        409,
-      );
-    // Never a set's own folder (one nested in this set counts too), and never
-    // the workspace or the session's own store.
-    const holds = (p: string) => within(p, item.abs) || within(realOr(p), real);
-    for (const e of this.core.m.context) {
-      if (e.id === item.entry.id) continue;
-      if (e.membership === "mirrored" && holds(e.root))
-        throw new SessionError(
-          `${shown} holds the set ${e.label}: remove that set from the context first, or delete the folder in your file manager`,
-          409,
-        );
-    }
-    for (const [what, p] of [
-      ["the workspace folder", this.workspace],
-      ["this session's folder", this.dir],
-      ["the sessions folder", this.sessionsRoot],
-    ] as const)
-      if (holds(p))
-        throw new SessionError(
-          `${shown} holds ${what}, so it cannot go to the Trash from here`,
-          409,
-        );
-    const link = st.isSymbolicLink();
-    const dir = st.isDirectory();
-    let files = 0;
-    let folders = 0;
-    let truncated = false;
-    if (!dir) files = 1;
-    else {
-      const stack = [item.abs];
-      walk: while (stack.length > 0) {
-        const at = stack.pop() as string;
-        let names: string[];
-        try {
-          names = readdirSync(at);
-        } catch {
-          continue;
-        }
-        for (const name of names) {
-          if (files + folders >= WorkspaceSession.TRASH_COUNT_CAP) {
-            truncated = true;
-            break walk;
-          }
-          const p = join(at, name);
-          let isDir = false;
-          try {
-            // lstat: a link is one entry, and what it points at is not taken.
-            isDir = lstatSync(p).isDirectory();
-          } catch {
-            /* gone meanwhile */
-          }
-          if (isDir) {
-            folders++;
-            stack.push(p);
-          } else files++;
-        }
-      }
-    }
-    // An image's description goes to the Trash with it.
-    const sidecar = dir || link ? null : this.sidecars.sidecarFileOf(item.abs);
-    if (sidecar) files++;
-    const inside = (p: string) =>
-      p === item.abs || p.startsWith(item.abs + sep) || (sidecar !== null && p === sidecar);
-    const docs = this.core.m.docs
-      .filter((d) => inside(d.original) && !d.missing)
-      .map((d) => ({
-        slug: d.slug,
-        name: this.documents.docName(d),
-        unsaved: this.documents.isDirty(d),
-        versions: d.versions.length,
-        open: this.core.m.openDoc === d.slug,
-      }));
-    return {
-      path: item.abs,
-      shown,
-      dir,
-      ...(link ? { link: true as const } : {}),
-      files,
-      folders,
-      ...(truncated ? { truncated: true as const } : {}),
-      docs,
-      ...(sidecar ? { sidecar } : {}),
-      ...(item.bundle
-        ? {
-            bundle: {
-              label: item.bundle.label,
-              name: bundleNameAt(item.abs),
-            },
-          }
-        : {}),
-    };
+    return this.trash.trashPreview(rawPath);
   }
 
   /**
@@ -2061,25 +1559,7 @@ export class WorkspaceSession {
    * slugs of the documents it held.
    */
   trashed(path: string): { docs: string[]; closed: string | null } {
-    const inside = (p: string) => p === path || p.startsWith(path + sep);
-    const docs: string[] = [];
-    let closed: string | null = null;
-    for (const d of this.core.m.docs) {
-      if (!inside(d.original)) continue;
-      d.missing = true;
-      docs.push(d.slug);
-      if (this.viewer.closeDoc(d.slug)) closed = d.slug;
-    }
-    // An image has no record to keep: its viewer simply closes.
-    this.viewer.closeImageInside(inside);
-    for (const e of [...this.core.m.context]) {
-      const only = listedFile(e);
-      if (only && inside(only.abs)) this.contextPart.removeContext(e.id);
-    }
-    this.contextPart.rescanAround(path);
-    this.contextPart.relink();
-    this.persist();
-    return { docs, closed };
+    return this.trash.trashed(path);
   }
 
   /**
@@ -2152,42 +1632,11 @@ export class WorkspaceSession {
     name?: string,
     opts: { text?: string; free?: boolean } = {},
   ): { path: string } {
-    const dir = this.places.destinationOrDie(rawDir);
-    const wanted = name === undefined ? "Untitled.md" : this.places.docNameOrDie(name);
-    const file =
-      name === undefined || opts.free === true ? this.placing.freeName(dir, wanted, false) : wanted;
-    const abs = join(dir, file);
-    this.placing.refuseExisting(abs);
-    if (opts.text !== undefined && Buffer.byteLength(opts.text) > WorkspaceSession.IMPORT_MAX_BYTES)
-      throw new SessionError(
-        `a new document's text is larger than ${WorkspaceSession.IMPORT_MAX_BYTES / 1024 / 1024} MB: not created`,
-        400,
-      );
-    // A new JSON document starts as the smallest JSON there is, so its first
-    // Save is not refused for being empty.
-    const text = opts.text ?? (docFormat(file) === "json" ? "{}\n" : "");
-    this.places.world.writeFile(abs, text, { flag: "wx" });
-    this.placing.adoptNew(abs);
-    this.persist();
-    return { path: abs };
+    return this.structure.createDoc(rawDir, name, opts);
   }
 
   createFolder(rawDir: string, name?: string): { path: string } {
-    const dir = this.places.destinationOrDie(rawDir);
-    // One made in the workspace gets an entry of its own (`adoptNew`): a set,
-    // and named as one. Inside a set it is a folder.
-    const makesSet = !this.places.coveringEntry(dir) && this.isWorkspace(dir);
-    const folder =
-      name === undefined
-        ? this.placing.freeName(dir, makesSet ? "New set" : "New folder", true)
-        : this.places.nameOrDie(name);
-    this.refuseBundleName(folder, "a new folder");
-    const abs = join(dir, folder);
-    this.placing.refuseExisting(abs);
-    this.places.world.mkdir(abs);
-    this.placing.adoptNew(abs);
-    this.persist();
-    return { path: abs };
+    return this.structure.createFolder(rawDir, name);
   }
 
   /**
@@ -2200,44 +1649,7 @@ export class WorkspaceSession {
    * of what was written, so the undo can tell the bundle is still as made.
    */
   createBundle(rawDir: string, extension?: string, name?: string): { path: string; hash: string } {
-    const type =
-      extension === undefined
-        ? bundleTypes()[0]
-        : bundleTypes().find((t) => t.extension === extension.toLowerCase());
-    if (!type)
-      throw new SessionError(
-        extension === undefined
-          ? "no kind of bundle is registered in this app"
-          : `no kind of bundle is registered for ${extension}`,
-        400,
-        bundleTypes().map((t) => t.extension),
-      );
-    const dir = this.places.destinationOrDie(rawDir);
-    // A member folder takes documents, never a bundle inside a bundle.
-    const holder = bundleHolding(dir);
-    if (holder)
-      throw new SessionError(
-        `a ${type.label} is not made inside the ${holder.type.label} ${bundleNameAt(holder.root)}: make it beside it`,
-        409,
-      );
-    const given = name === undefined ? null : this.places.nameOrDie(name);
-    const folder =
-      given === null
-        ? this.placing.freeName(dir, `Untitled${type.extension}`, false)
-        : bundleTypeOf(given) === type
-          ? given
-          : fitName(given, type.extension);
-    const abs = join(dir, folder);
-    this.placing.refuseExisting(abs);
-    this.writes.wroteBundle(abs);
-    this.places.world.mkdir(abs);
-    this.places.world.writeFile(join(abs, BUNDLE_INFO), newBundleInfo(type, bundleStem(folder)), {
-      flag: "wx",
-    });
-    this.places.world.writeFile(join(abs, type.main), type.mainTemplate, { flag: "wx" });
-    this.placing.adoptNew(abs);
-    this.persist();
-    return { path: abs, hash: treeHash(abs) };
+    return this.structure.createBundle(rawDir, extension, name);
   }
 
   /**
@@ -2251,84 +1663,7 @@ export class WorkspaceSession {
    * was written, so the undo can tell it is still as made.
    */
   duplicate(rawPath: string): { path: string; from: string; hash: string; dir: boolean } {
-    const item = this.places.itemOrDie(rawPath);
-    this.places.notOwnPlaceOrDie(dirname(item.abs));
-    const isDoc = !item.dir && isDocName(item.abs) && !isImageName(item.abs);
-    if (!item.bundle && !isDoc)
-      throw new SessionError(
-        `${this.display(item.abs)} cannot be duplicated: only a document or a bundle can`,
-        400,
-      );
-    // A link is not copied: the copy would be a second link to the same
-    // folder, and writing its title would write into the original.
-    if (lstatSync(item.abs).isSymbolicLink())
-      throw new SessionError(
-        `${this.display(item.abs)} is a link to ${tilde(realOr(item.abs))}: duplicate it where it really is`,
-        409,
-      );
-    const dir = dirname(item.abs);
-    const ext = item.bundle ? item.bundle.extension : extname(item.abs);
-    const { name, suffix } = copyName(dir, basename(item.abs), ext);
-    const to = join(dir, name);
-    const refused = (e: unknown) =>
-      new SessionError(
-        `cannot copy ${this.display(item.abs)}: ${(e as NodeJS.ErrnoException).code ?? String(e)}`,
-        409,
-      );
-    if (item.bundle) {
-      this.writes.wroteBundle(to);
-      // ⛔ The copy's folder is made here first, alone (no `recursive`), so it
-      // fails if anything is at `to` by now (a link, a folder another process
-      // just made): only a folder this act made is ever removed below.
-      try {
-        this.places.world.mkdir(to);
-      } catch (e) {
-        if (e instanceof SessionError) throw e;
-        throw refused(e);
-      }
-      try {
-        // Into the folder just made, one entry at a time (a folder copied
-        // onto an existing one is refused). `verbatimSymlinks`: a link inside
-        // is copied as written, so a relative one (`../a.md`) still leads
-        // inside the copy, never back into the original.
-        for (const name of readdirSync(item.abs))
-          this.places.world.cp(join(item.abs, name), join(to, name), {
-            recursive: true,
-            errorOnExist: true,
-            force: false,
-            verbatimSymlinks: true,
-          });
-      } catch (e) {
-        // Part of a copy is no copy: the folder this act made goes again.
-        try {
-          this.places.world.rm(to, { recursive: true, force: true });
-        } catch {
-          /* said below either way */
-        }
-        throw refused(e);
-      }
-      // `readBundleInfo` reads only a plain file (never through a link) that
-      // parses: anything else is copied as it was, and not written. The title
-      // takes the folder's words: "The well copy 2" copied is "The well copy 3".
-      const info = readBundleInfo(to);
-      const title = typeof info?.title === "string" ? info.title : bundleStem(basename(item.abs));
-      if (info !== null)
-        this.places.world.writeFile(
-          join(to, BUNDLE_INFO),
-          writeBundleInfo(info, item.bundle, { title: `${uncopied(title)}${suffix}` }),
-        );
-    } else {
-      this.placing.refuseExisting(to);
-      try {
-        this.places.world.copyFile(item.abs, to, constants.COPYFILE_EXCL);
-      } catch (e) {
-        if (e instanceof SessionError) throw e;
-        throw refused(e);
-      }
-    }
-    this.placing.adoptNew(to);
-    this.persist();
-    return { path: to, from: item.abs, hash: treeHash(to), dir: item.bundle !== undefined };
+    return this.structure.duplicate(rawPath);
   }
 
   move(
@@ -2357,52 +1692,7 @@ export class WorkspaceSession {
     /** With `opts.links`, for an app with edges: the app edges it broke, which are never rewritten. */
     edges?: EdgeBreak[];
   } {
-    // A recorded move whose item has gone from disk can never be replayed.
-    if (opts.back && !existsSync(resolve(rawPath)))
-      throw new GoneError(
-        `${tilde(resolve(rawPath))} is gone: the move this would undo cannot go back`,
-        409,
-      );
-    const item = this.places.itemOrDie(rawPath);
-    if (!item.dir) this.refuseLoneSidecar(item.abs, "move");
-    const into = opts.back
-      ? this.places.folderOrDie(rawInto)
-      : this.places.destinationOrDie(rawInto);
-    if (into === item.abs || into.startsWith(item.abs + sep))
-      throw new SessionError(`cannot move ${this.display(item.abs)} into itself`, 400);
-    if (dirname(item.abs) === into)
-      throw new SessionError(`${this.display(item.abs)} is already in that folder`, 400);
-    const to = join(into, basename(item.abs));
-    this.placing.refuseExisting(to);
-    // An image's description goes with it, or nothing moves.
-    const sidecar = item.dir ? null : this.sidecars.sidecarFileOf(item.abs);
-    const sidecarTo = sidecar ? sidecarOf(to) : null;
-    if (sidecarTo) this.placing.refuseExisting(sidecarTo);
-    const sidecarShown = sidecar !== null && this.places.itemAt(sidecar);
-    const pins = opts.links ? this.pinLinks(sidecar ? [item.abs, sidecar] : [item.abs]) : null;
-    // The app's edges it breaks are said as the plan says them, never rewritten.
-    const edgePins =
-      opts.links && this.readIndex.appEdges
-        ? this.pinEdges(sidecar ? [item.abs, sidecar] : [item.abs])
-        : null;
-    this.renameOrDie(item.abs, to);
-    if (sidecar && sidecarTo) this.carrySidecar(item.abs, to, sidecar, sidecarTo);
-    this.follow.followMove(item.abs, to);
-    if (sidecar && sidecarTo) this.follow.followMove(sidecar, sidecarTo);
-    if (!this.places.itemAt(to)) this.placing.adoptNew(to);
-    if (sidecarTo && sidecarShown && !this.places.itemAt(sidecarTo))
-      this.placing.adoptNew(sidecarTo);
-    this.persist();
-    const pairs = movedPairs(item.abs, to, sidecar, sidecarTo);
-    const links = pins ? this.planRelink(pins, pairs) : null;
-    const edges = edgePins ? this.brokenEdges(edgePins, pairs) : null;
-    return {
-      path: to,
-      from: item.abs,
-      ...(sidecarTo ? { sidecar: sidecarTo } : {}),
-      ...(links ? { links: links.fixes, wiki: links.wiki } : {}),
-      ...(edges ? { edges } : {}),
-    };
+    return this.structure.move(rawPath, rawInto, opts);
   }
 
   /**
@@ -2414,228 +1704,7 @@ export class WorkspaceSession {
    * manifest.
    */
   movePlan(rawPath: string, rawInto: string): MovePlan {
-    const item = this.places.itemOrDie(rawPath);
-    if (!item.dir) this.refuseLoneSidecar(item.abs, "move");
-    const into = this.places.destinationOrDie(rawInto);
-    if (into === item.abs || into.startsWith(item.abs + sep))
-      throw new SessionError(`cannot move ${this.display(item.abs)} into itself`, 400);
-    if (dirname(item.abs) === into)
-      throw new SessionError(`${this.display(item.abs)} is already in that folder`, 400);
-    const to = join(into, basename(item.abs));
-    this.placing.refuseExisting(to);
-    const sidecar = item.dir ? null : this.sidecars.sidecarFileOf(item.abs);
-    const sidecarTo = sidecar ? sidecarOf(to) : null;
-    if (sidecarTo) this.placing.refuseExisting(sidecarTo);
-    const pairs = movedPairs(item.abs, to, sidecar, sidecarTo);
-    const moved = sidecar ? [item.abs, sidecar] : [item.abs];
-    const pins = this.pinLinks(moved);
-    const edgePins = this.pinEdges(moved);
-    // As `move` adopts them: the item where it lands, and an image's
-    // description the tree shows, each given an entry when nothing shows it.
-    const adopted = [
-      to,
-      ...(sidecar && sidecarTo && this.places.itemAt(sidecar) ? [sidecarTo] : []),
-    ];
-    const world = this.planWorld(movedWorld(pairs), adopted);
-    const plan = this.planRelink(pins, pairs, world);
-    const docs = item.dir
-      ? [...this.places.contextIndex().entryOf.keys()].filter((p) => p.startsWith(item.abs + sep))
-          .length
-      : 1;
-    return {
-      from: item.abs,
-      to,
-      into,
-      name: basename(item.abs),
-      folder: item.dir,
-      docs,
-      ...(sidecarTo ? { sidecar: sidecarTo } : {}),
-      links: plan.fixes,
-      wiki: plan.wiki,
-      edges: this.brokenEdges(edgePins, pairs, world),
-      references: pins.filter((p) => p.kind === "reference").length,
-      checked: pins.length + edgePins.length,
-    };
-  }
-
-  /**
-   * The context as it would be after a move that has not happened, entry by
-   * entry in context order, as `followMove` and then `adoptNew` would leave
-   * it: each entry with its root where it would be (a listed entry's one item
-   * too), less an entry the move takes into a set that covers it, and then an
-   * entry for each of `adopted` that nothing would show: a set rooted at a
-   * folder, a listed item for a file or a bundle, as `entryForPath` makes them.
-   */
-  private planWorld(world: MovedWorld, adopted: readonly string[]): PlanWorld {
-    const entries: EntryAfter[] = [];
-    for (const e of this.core.m.context) {
-      const only = e.membership === "listed" ? listedFile(e) : null;
-      if (e.membership === "listed" && !only) continue;
-      const was = only ? only.abs : e.root;
-      const now = world.forward(was);
-      if (now !== was && this.places.coveringEntry(now, e.id)) continue;
-      entries.push({ e: { ...e, root: only ? dirname(now) : now }, file: only ? now : null });
-    }
-    for (const p of adopted) {
-      const shown = entries.some(({ e, file }) =>
-        file !== null
-          ? p === file || p.startsWith(file + sep)
-          : e.membership === "mirrored" && (p === e.root || p.startsWith(e.root + sep)),
-      );
-      if (shown) continue;
-      const at = world.back(p);
-      let dir = false;
-      try {
-        dir = at !== null && statSync(at).isDirectory();
-      } catch {
-        continue;
-      }
-      const set = dir && bundleTypeOf(p) === null;
-      const e: ContextEntry = {
-        id: `c-plan-${entries.length}`,
-        label: basename(p),
-        root: set ? p : dirname(p),
-        membership: set ? "mirrored" : "listed",
-        nodes: [],
-        realRoot: set ? p : dirname(p),
-      };
-      entries.push({ e, file: set ? null : p });
-    }
-    return { ...world, entries };
-  }
-
-  /**
-   * The first entry of the world after a move that lists `path` (its listed
-   * item, or under a set's root), as the context index would answer once the
-   * move is made; -1 when none does.
-   */
-  private listedAfter(path: string, world: PlanWorld): number {
-    return world.entries.findIndex(({ e, file }) =>
-      file !== null ? path === file || path.startsWith(file + sep) : path.startsWith(e.root + sep),
-    );
-  }
-
-  /**
-   * The context entry a path is in after a move that has not happened, with
-   * its root where it would be, as `entryFinder` would answer once the move
-   * is made: a path the move leaves where it is keeps its entry; a moved one
-   * is in the first entry that would list it, else under whose root it lies
-   * (`planWorld` holds the entries, the one `adoptNew` would make among them).
-   */
-  private entryAfter(
-    path: string,
-    world: PlanWorld,
-    entryOf: (path: string) => ContextEntry | undefined,
-  ): ContextEntry | undefined {
-    if (world.back(path) === path) {
-      const e = entryOf(path);
-      return e && { ...e, root: world.forward(e.root) };
-    }
-    const at = this.listedAfter(path, world);
-    if (at >= 0) return world.entries[at]?.e;
-    return world.entries.find(({ e }) => path.startsWith(e.root + sep))?.e;
-  }
-
-  /**
-   * The documents an app's resolver is handed in the world after a move, in
-   * the order the session will have them then (`candidates`): each entry's
-   * documents in context order, each set's as its scan lists them
-   * (`treeOrder`), then the documents no entry lists, as they were. An app's
-   * resolver that takes the first match of a name (a wiki link) then matches
-   * what it will match after the move. Built once per plan.
-   */
-  private docsAfter(index: ContextIndex, world: PlanWorld): readonly ResolvableDocument[] {
-    if (world.docs) return world.docs;
-    const keyed = this.readIndex.resolvableDocs(index).map((d, i) => {
-      const path = world.forward(d.path);
-      const at = this.listedAfter(path, world);
-      return { d: { ...d, path }, i, at: at < 0 ? Number.POSITIVE_INFINITY : at };
-    });
-    keyed.sort((a, b) => {
-      if (a.at !== b.at) return a.at - b.at;
-      const e = world.entries[a.at]?.e;
-      if (!e) return a.i - b.i;
-      return treeOrder(relative(e.root, a.d.path), relative(e.root, b.d.path)) || a.i - b.i;
-    });
-    world.docs = keyed.map((k) => k.d);
-    return world.docs;
-  }
-
-  /**
-   * Every app edge (the link slot's `edges`) that a move of `moved` could
-   * break: one that lands on the moved thing (or inside it), or is written in
-   * a document inside it, with where it lands now. None for an app without
-   * edges.
-   */
-  private pinEdges(moved: readonly string[]): EdgePin[] {
-    if (!this.readIndex.appEdges) return [];
-    const under = (p: string) => moved.some((m) => p === m || p.startsWith(m + sep));
-    const index = this.places.contextIndex();
-    const entryOf = this.readIndex.entryFinder(index);
-    const read = new Set<string>();
-    const pins: EdgePin[] = [];
-    for (const c of this.readIndex.markdownCandidates()) {
-      const inside = under(c.path);
-      for (const e of this.readIndex.readOf(c, read)?.edges ?? []) {
-        // Resolved as the link check resolves an edge.
-        const r = this.linkResolve.resolveFrom(
-          e.target,
-          c.path,
-          entryOf(c.path),
-          "document",
-          index,
-        );
-        if (r.state === "missing" || (!inside && !under(r.path))) continue;
-        pins.push({
-          kind: e.kind,
-          src: c.path,
-          raw: e.target,
-          target: r.path,
-          ...(e.key !== undefined ? { key: e.key } : {}),
-          ...(e.line !== undefined ? { line: e.line } : {}),
-        });
-      }
-    }
-    return pins;
-  }
-
-  /**
-   * The pinned app edges the move broke (or, with `world`, would break): each
-   * that no longer lands where its target went. Reported, never rewritten: an
-   * edge is the app's text, written in the app's form.
-   */
-  private brokenEdges(
-    pins: readonly EdgePin[],
-    pairs: readonly (readonly [string, string])[],
-    world?: PlanWorld,
-  ): EdgeBreak[] {
-    if (pins.length === 0) return [];
-    const map = movedWorld(pairs).forward;
-    const index = this.places.contextIndex();
-    const entryOf = this.readIndex.entryFinder(index);
-    const out: EdgeBreak[] = [];
-    for (const pin of pins) {
-      const src = map(pin.src);
-      const entry = world ? this.entryAfter(src, world, entryOf) : entryOf(src);
-      const r = this.linkResolve.resolveFrom(
-        pin.raw,
-        src,
-        entry,
-        "document",
-        index,
-        "markdown",
-        world,
-      );
-      if (r.state !== "missing" && r.path === map(pin.target)) continue;
-      out.push({
-        kind: pin.kind,
-        source: src,
-        ...(pin.key !== undefined ? { key: pin.key } : {}),
-        ...(pin.line !== undefined ? { line: pin.line } : {}),
-        raw: pin.raw,
-      });
-    }
-    return out;
+    return this.movePlanPart.movePlan(rawPath, rawInto);
   }
 
   rename(
@@ -2664,152 +1733,7 @@ export class WorkspaceSession {
     /** With `opts.links`: the wiki links it broke, which are never rewritten. */
     wiki?: WikiBreak[];
   } {
-    const item = this.places.itemOrDie(rawPath);
-    if (item.bundle) return this.renameBundle(item.abs, item.bundle, name, opts);
-    if (!item.dir) this.refuseLoneSidecar(item.abs, "rename");
-    let next = this.places.nameOrDie(name);
-    if (item.dir) this.refuseBundleName(next, "a folder");
-    // A document keeps a document extension: "notes" renames notes.md to
-    // notes.md, not to an extensionless file the workspace would stop showing.
-    // An image keeps an image extension the same way, and above all never
-    // takes a document's: `fox.png` renamed `fox.md` would be opened as text.
-    if (!item.dir && isImageName(item.abs)) {
-      if (!isImageName(next)) next += extname(item.abs);
-    } else if (!item.dir && !isDocName(next)) next += extname(item.abs) || ".md";
-    const to = join(dirname(item.abs), next);
-    if (to === item.abs) return { path: to, from: item.abs };
-    // A case-only rename on a case-insensitive disk finds "itself" existing.
-    const caseOnly = to.toLowerCase() === item.abs.toLowerCase();
-    if (!caseOnly) this.placing.refuseExisting(to);
-    // An image's description is renamed with it (`fox.png.md` to `wolf.png.md`),
-    // or nothing is renamed.
-    const sidecar = item.dir ? null : this.sidecars.sidecarFileOf(item.abs);
-    const sidecarTo = sidecar ? sidecarOf(to) : null;
-    if (sidecarTo && !caseOnly) this.placing.refuseExisting(sidecarTo);
-    const pins = opts.links ? this.pinLinks(sidecar ? [item.abs, sidecar] : [item.abs]) : null;
-    this.renameOrDie(item.abs, to);
-    if (sidecar && sidecarTo) this.carrySidecar(item.abs, to, sidecar, sidecarTo);
-    this.follow.followMove(item.abs, to);
-    if (sidecar && sidecarTo) this.follow.followMove(sidecar, sidecarTo);
-    const seeded = item.dir ? undefined : this.seedJson(item.abs, to);
-    this.persist();
-    const links = pins ? this.planRelink(pins, movedPairs(item.abs, to, sidecar, sidecarTo)) : null;
-    return {
-      path: to,
-      from: item.abs,
-      ...(seeded ? { seeded } : {}),
-      ...(sidecarTo ? { sidecar: sidecarTo } : {}),
-      ...(links ? { links: links.fixes, wiki: links.wiki } : {}),
-    };
-  }
-
-  /**
-   * Rename a bundle: its row's name is its title, so the name given becomes
-   * both. "The dry well" renames `The well.canvasbundle` to `The dry
-   * well.canvasbundle` and writes `"title": "The dry well"` into its
-   * `info.json`, every other key kept. A name that already ends in the
-   * extension names the folder exactly, and the title is its stem. Links that
-   * point at the bundle or into it are found as for any rename.
-   */
-  private renameBundle(
-    from: string,
-    type: BundleType,
-    name: string,
-    opts: { links?: boolean; title?: string | null },
-  ): ReturnType<WorkspaceSession["rename"]> {
-    const given = this.places.nameOrDie(name);
-    const exact = bundleTypeOf(given) === type;
-    const folder = exact ? given : fitName(given, type.extension);
-    if (!exact && bundleTypeOf(folder) !== type)
-      throw new SessionError(`"${name}" is not a usable name for a ${type.label}`, 400);
-    // The title is written only into an `info.json` that is there, a plain
-    // file, and parses (`readBundleInfo`). One that is missing is not made by
-    // a rename (the row shows the folder's name, which is the name given);
-    // one that does not parse, or is a link, is left byte for byte as it was.
-    const before = readBundleInfo(from);
-    const titleFrom = typeof before?.title === "string" ? before.title : undefined;
-    const titleTo =
-      before === null
-        ? titleFrom
-        : opts.title === null
-          ? undefined
-          : (opts.title ?? (exact ? bundleStem(given) : given));
-    const to = join(dirname(from), folder);
-    const caseOnly = to !== from && to.toLowerCase() === from.toLowerCase();
-    if (to !== from && !caseOnly) this.placing.refuseExisting(to);
-    const pins = opts.links && to !== from ? this.pinLinks([from]) : null;
-    if (to !== from) {
-      this.renameOrDie(from, to);
-      this.writes.wroteBundle(to);
-      this.follow.followMove(from, to);
-    }
-    if (titleTo !== titleFrom) {
-      this.writes.wroteBundle(to);
-      this.places.world.writeFile(
-        join(to, BUNDLE_INFO),
-        writeBundleInfo(before, type, { title: titleTo }),
-      );
-      this.contextPart.rescanAround(to);
-      this.contextPart.refreshListed(to);
-    }
-    this.persist();
-    const links = pins ? this.planRelink(pins, [[from, to]]) : null;
-    return {
-      path: to,
-      from,
-      ...(titleTo !== titleFrom
-        ? {
-            title: {
-              ...(titleFrom !== undefined ? { from: titleFrom } : {}),
-              ...(titleTo !== undefined ? { to: titleTo } : {}),
-            },
-          }
-        : {}),
-      ...(links ? { links: links.fixes, wiki: links.wiki } : {}),
-    };
-  }
-
-  /**
-   * Refuse a name that would make a folder a bundle: a folder does not become
-   * one by its name (its insides would vanish from the tree), and a bundle is
-   * made with its own New.
-   */
-  private refuseBundleName(name: string, what: string): void {
-    const type = bundleTypeOf(name);
-    if (type)
-      throw new SessionError(
-        `"${name}" would make ${what} a ${type.label}: make a new ${type.label} instead`,
-        400,
-      );
-  }
-
-  /**
-   * An empty document that a rename made JSON (the sidebar's "New document"
-   * makes `Untitled.md`, which is then named `fresh.json`) starts as `{}`, as
-   * `createDoc` would have made it, so its first Save is not refused for being
-   * empty. A held, untouched copy follows; one with text of its own is left
-   * alone, and so is any file that is not empty.
-   */
-  private seedJson(
-    from: string,
-    to: string,
-  ): { doc: string; version: number; text: string } | null {
-    if (docFormat(to) !== "json" || docFormat(from) === "json") return null;
-    try {
-      if (statSync(to).size !== 0) return null;
-    } catch {
-      return null;
-    }
-    const text = "{}\n";
-    const d = this.core.m.docs.find((x) => x.original === to);
-    if (d && this.documents.activeText(d) !== "") return null;
-    this.writes.writeOwned(to, text, this.places.world);
-    if (!d) return null;
-    this.documents.edit(d.slug, d.active, text);
-    d.originalHash = contentHash(text);
-    d.outsideChanged = false;
-    delete d.outsideHash;
-    return { doc: d.slug, version: d.active, text };
+    return this.structure.rename(rawPath, name, opts);
   }
 
   // ── links that follow a rename or move (kit-rename-updates-references) ──
@@ -2820,145 +1744,6 @@ export class WorkspaceSession {
   // where its document is now; one that no longer lands where its target went
   // is broken by the move, and is offered rewritten as the link picker writes
   // it. Wiki links name a page, not a path, and are left alone.
-
-  /** Every path link that a move of `moved` could break, with where it lands now. */
-  private pinLinks(moved: readonly string[]): LinkPin[] {
-    const under = (p: string) => moved.some((m) => p === m || p.startsWith(m + sep));
-    const index = this.places.contextIndex();
-    const entryOf = this.readIndex.entryFinder(index);
-    const read = new Set<string>();
-    const pins: LinkPin[] = [];
-    for (const c of this.readIndex.markdownCandidates()) {
-      const inside = under(c.path);
-      for (const l of this.readIndex.linksOf(c, read)) {
-        if (l.scheme !== undefined) continue;
-        const r = this.linkResolve.resolveFrom(
-          l.raw,
-          c.path,
-          entryOf(c.path),
-          "document",
-          index,
-          l.kind,
-        );
-        if (r.state === "missing" || (!inside && !under(r.path))) continue;
-        pins.push({
-          kind: l.kind,
-          src: c.path,
-          raw: l.raw,
-          target: r.path,
-          line: l.line,
-          ...(l.label !== undefined ? { label: l.label } : {}),
-          ...(l.embed ? { embed: true as const } : {}),
-        });
-      }
-    }
-    // A bundle's references (a board's cards) that land on the moved thing,
-    // or are written inside it, pinned the same way.
-    for (const c of this.readIndex.referenceCandidates()) {
-      const inside = under(c.path);
-      for (const ref of this.readIndex.readOf(c, read)?.refs ?? []) {
-        const r = this.readIndex.resolveReference(ref.raw, c.path, entryOf(c.path), index);
-        if (r.state === "missing" || (!inside && !under(r.path))) continue;
-        pins.push({
-          kind: "reference",
-          src: c.path,
-          raw: ref.raw,
-          target: r.path,
-          line: ref.line,
-          id: ref.id,
-          ...(ref.label !== undefined ? { label: ref.label } : {}),
-        });
-      }
-    }
-    return pins;
-  }
-
-  /**
-   * The pinned links the move broke, by the document they are in (`path`
-   * where it is now, `was` where it was), each with the target that lands
-   * where its old one went. `pairs` are the moves made: the item, and an
-   * image's description beside it.
-   */
-  private planRelink(
-    pins: readonly LinkPin[],
-    pairs: readonly (readonly [string, string])[],
-    /**
-     * Plan only (`movePlan`): the move has not happened, and links are
-     * resolved in this world after it. A bundle's references are skipped
-     * here: the caller counts them.
-     */
-    world?: PlanWorld,
-  ): { fixes: DocLinkFixes[]; wiki: WikiBreak[] } {
-    const wiki: WikiBreak[] = [];
-    if (pins.length === 0) return { fixes: [], wiki };
-    const map = (p: string): string => {
-      for (const [a, b] of pairs) {
-        if (p === a) return b;
-        if (p.startsWith(a + sep)) return b + p.slice(a.length);
-      }
-      return p;
-    };
-    const index = this.places.contextIndex();
-    const entryOf = this.readIndex.entryFinder(index);
-    const byDoc = new Map<string, DocLinkFixes>();
-    // One verdict per document and target as written: the same text in the
-    // same document always lands in the same place.
-    const verdicts = new Map<string, string | null>();
-    for (const pin of pins) {
-      if (world && pin.kind === "reference") continue;
-      const src = map(pin.src);
-      const to = map(pin.target);
-      const key = `${src}\0${pin.kind}\0${pin.raw}`;
-      const entry = world ? this.entryAfter(src, world, entryOf) : entryOf(src);
-      const rb = pin.kind === "reference" ? referencingBundle(src) : null;
-      const lands = (raw: string) => {
-        const r =
-          pin.kind === "reference"
-            ? this.readIndex.resolveReference(raw, src, entry, index)
-            : this.linkResolve.resolveFrom(raw, src, entry, "document", index, pin.kind, world);
-        return r.state !== "missing" && r.path === to;
-      };
-      // A wiki link names a page, not a path: one the move broke is counted
-      // and named, and never rewritten.
-      if (pin.kind === "wiki") {
-        if (!lands(pin.raw)) wiki.push({ path: src, line: pin.line, raw: pin.raw });
-        continue;
-      }
-      let next = verdicts.get(key);
-      if (next === undefined) {
-        if (lands(pin.raw)) next = null;
-        else if (pin.kind === "reference") {
-          // Written by the bundle's type, to a bundle's folder rather than its
-          // main file, as a card names a board.
-          const tb = bundleOf(to);
-          const dest = tb && tb.inner === tb.type.main ? tb.root : to;
-          const written =
-            rb?.references.write(dest, this.readIndex.placeOf(src, rb.root, entry)) ?? null;
-          next = written !== null && lands(written) ? written : null;
-        } else {
-          const written = retarget(pin.raw, src, to, entry?.root ?? null);
-          // Offered only when it is sure to land: anything else is left for the link check.
-          next = lands(written) ? written : null;
-        }
-        verdicts.set(key, next);
-      }
-      if (next === null) continue;
-      let doc = byDoc.get(src);
-      if (!doc) {
-        doc = { path: src, was: pin.src, fixes: [], ...(rb ? { noun: rb.references.noun } : {}) };
-        byDoc.set(src, doc);
-      }
-      doc.fixes.push({
-        line: pin.line,
-        ...(pin.label !== undefined ? { label: pin.label } : {}),
-        ...(pin.embed ? { embed: true as const } : {}),
-        ...(pin.id !== undefined ? { id: pin.id } : {}),
-        from: pin.raw,
-        to: next,
-      });
-    }
-    return { fixes: [...byDoc.values()], wiki };
-  }
 
   /**
    * The text of a document at `src` as a COPY of it at `dest` must read so
@@ -2975,21 +1760,7 @@ export class WorkspaceSession {
     dest: string,
     copies?: ReadonlyMap<string, string>,
   ): { text: string; count: number } {
-    const holders = this.core.m.context.filter((e) => src.startsWith(e.root + sep));
-    const root = holders.sort((a, b) => b.root.length - a.root.length)[0]?.root ?? null;
-    const stat = (p: string) => {
-      try {
-        return statSync(p);
-      } catch {
-        return null;
-      }
-    };
-    return rebaseCopy(text, src, dest, {
-      root,
-      exists: (p) => stat(p)?.isFile() === true,
-      isDir: (p) => stat(p)?.isDirectory() === true,
-      ...(copies ? { copies } : {}),
-    });
+    return this.relinkOnMove.rebaseCopy(text, src, dest, copies);
   }
 
   /**
@@ -3044,118 +1815,7 @@ export class WorkspaceSession {
     /** Outside changes found on the way, as the watcher would have reported them. */
     events: FileEvent[];
   } {
-    const events: FileEvent[] = [];
-    const docs: { path: string; count: number; noun?: string }[] = [];
-    const texts: { doc: string; version: number; text: string; was: string }[] = [];
-    const skipped: { path: string; reason: string }[] = [];
-    let total = 0;
-    for (const edit of edits) {
-      const swaps = new Map(edit.swaps);
-      const swap = (raw: string) => swaps.get(raw);
-      const rb = referencingBundle(edit.path);
-      const swapIn = (text: string) =>
-        rb ? rb.references.swap(text, swap) : swapLinkTargets(text, swap);
-      const noun = rb ? { noun: rb.references.noun } : {};
-      // ⛔ A document among the sessions or in the app home (one a set shows
-      // only because it shows them) is never rewritten: named, and left.
-      const refused = this.places.world.refusal(edit.path);
-      if (refused !== null) {
-        skipped.push({ path: edit.path, reason: refused });
-        continue;
-      }
-      const read = (p: string): string | null => {
-        try {
-          return readFileSync(p, "utf8");
-        } catch {
-          return null;
-        }
-      };
-      const d = this.core.m.docs.find((x) => x.original === edit.path);
-      if (d) {
-        if (!d.missing && !d.outsideChanged) {
-          const now = read(d.original);
-          if (now === null || contentHash(now) !== d.originalHash) {
-            const ev =
-              now === null ? this.reconcile.markMissing(d) : this.reconcile.onFileEvent(d.original);
-            if (ev) events.push(ev);
-          }
-        }
-        if (d.missing || d.outsideChanged) {
-          skipped.push({
-            path: edit.path,
-            reason: d.missing
-              ? "its file is gone from disk"
-              : "its file changed outside the session: answer that first",
-          });
-          continue;
-        }
-        const file = read(d.original);
-        if (file === null) {
-          skipped.push({ path: edit.path, reason: "its file could not be read" });
-          continue;
-        }
-        const onDisk = swapIn(file);
-        // An app that holds the document's text changes it itself, first: if
-        // it cannot, nothing is written.
-        let heldCount: number | undefined;
-        if (opts.held)
-          try {
-            heldCount = opts.held(d.slug, edit.swaps);
-          } catch (e) {
-            if (!(e instanceof SessionError)) throw e;
-            skipped.push({ path: edit.path, reason: e.message });
-            continue;
-          }
-        if (onDisk.count > 0) {
-          // Before the write, so the watcher finds its own write already known.
-          d.originalHash = contentHash(onDisk.text);
-          this.writes.writeOwned(d.original, onDisk.text, this.places.world);
-        }
-        let activeCount = heldCount ?? 0;
-        if (heldCount === undefined) {
-          const was = this.documents.activeText(d);
-          const active = swapIn(was);
-          activeCount = active.count;
-          if (active.count > 0) {
-            this.documents.writeActive(d, active.text);
-            texts.push({ doc: d.slug, version: d.active, text: active.text, was });
-          }
-        }
-        const n = Math.max(onDisk.count, activeCount);
-        if (n > 0) docs.push({ path: edit.path, count: n, ...noun });
-        total += n;
-        continue;
-      }
-      const text = read(edit.path);
-      if (text === null) {
-        skipped.push({ path: edit.path, reason: "its file could not be read" });
-        continue;
-      }
-      const out = swapIn(text);
-      if (out.count === 0) continue;
-      this.places.world.writeFile(edit.path, out.text);
-      docs.push({ path: edit.path, count: out.count, ...noun });
-      total += out.count;
-    }
-    if (texts.length > 0 || docs.length > 0) this.persist();
-    return { docs, count: total, texts, skipped, events };
-  }
-
-  private renameOrDie(from: string, to: string): void {
-    this.places.notOwnSourceOrDie(from);
-    this.places.notOwnPlaceOrDie(to);
-    try {
-      this.places.world.rename(from, to);
-    } catch (e) {
-      if (e instanceof SessionError) throw e;
-      const code = (e as NodeJS.ErrnoException).code;
-      throw new SessionError(
-        code === "EXDEV"
-          ? `cannot move ${from} to another disk (${to}): copy it instead`
-          : `cannot move ${from} to ${to}: ${code ?? String(e)}`,
-        409,
-      );
-    }
+    return this.relinkOnMove.rewriteLinks(edits, opts);
   }
 
   /**
@@ -3172,74 +1832,7 @@ export class WorkspaceSession {
    * the world moved and the recorded inverse no longer describes it.
    */
   removeCreated(rawPath: string, dir: boolean): { path: string; removed: boolean } {
-    const abs = this.places.notOwnSourceOrDie(resolve(rawPath));
-    let st: ReturnType<typeof statSync>;
-    try {
-      st = statSync(abs);
-    } catch {
-      // Already gone: the undo has nothing to do, which is not an error.
-      return { path: abs, removed: false };
-    }
-    if (st.isDirectory() !== dir)
-      throw new SessionError(
-        `${this.display(abs)} is ${st.isDirectory() ? "a folder" : "a file"} now: the change this would undo no longer describes it`,
-        409,
-      );
-    if (dir) {
-      const left = readdirSync(abs);
-      if (left.length > 0)
-        throw new SessionError(
-          `${this.display(abs)} is not empty (${left.length} item${left.length === 1 ? "" : "s"}): move what is inside it out first`,
-          409,
-          left.slice(0, 10),
-        );
-      // `rmdir` rather than a recursive remove on purpose: it throws
-      // ENOTEMPTY, a second net under the emptiness check above. A recursive
-      // delete would make the bug it prevents unrecoverable rather than loud.
-      this.places.world.rmdir(abs);
-    } else {
-      this.places.world.unlink(abs);
-    }
-    this.forgetPath(abs);
-    return { path: abs, removed: true };
-  }
-
-  /**
-   * Forget a path that is no longer on disk: prune it from every context entry,
-   * drop the entry if that empties it, and forget any document record for it.
-   *
-   * `rescan` is not enough: it returns early for any entry whose membership is
-   * not `mirrored`, and a single document is a `listed` entry, so deleting one
-   * would leave its node in the sidebar forever. The document record would also
-   * outlive the file, keeping its slug taken, so the next `Untitled.md` would
-   * become `untitled-2` while the file on disk was plain `Untitled.md`.
-   *
-   * The version files under the session folder are left where they are. The
-   * record is gone, so nothing reads them, and removing them would be a second
-   * deletion the human was never asked about.
-   */
-  private forgetPath(abs: string): void {
-    const inside = (p: string) => p === abs || p.startsWith(abs + sep);
-    for (const e of [...this.core.m.context]) {
-      if (e.membership === "mirrored" && !inside(e.root)) {
-        this.contextPart.rescan(e.id);
-        continue;
-      }
-      // A `listed` entry (or a mirrored one that was the deleted folder): prune
-      // the nodes by hand, since `rescan` will not look at it.
-      const prune = (nodes: ContextNode[]): ContextNode[] =>
-        nodes
-          .filter((n) => !inside(join(e.root, n.rel)))
-          .map((n) => (n.kind === "group" ? { ...n, children: prune(n.children) } : n));
-      e.nodes = prune(e.nodes);
-      if (e.nodes.length === 0 || inside(e.root)) this.contextPart.removeContext(e.id);
-    }
-    this.core.m.docs = this.core.m.docs.filter((d) => !inside(d.original));
-    this.viewer.closeImageInside(inside);
-    this.viewer.docsForgotten();
-    this.contextPart.relink();
-    this.viewer.closeOrphaned();
-    this.persist();
+    return this.relinkOnMove.removeCreated(rawPath, dir);
   }
 
   // ── set promotion, and a folder where the caller names ───────────────────
@@ -3267,66 +1860,7 @@ export class WorkspaceSession {
     links?: DocLinkFixes[];
     wiki?: WikiBreak[];
   } {
-    const item = this.places.itemOrDie(rawPath);
-    const e = item.entry;
-    if (e.membership !== "listed" || !item.whole)
-      throw new SessionError(
-        `${this.display(item.abs)} is already in a set: make a folder there instead`,
-        400,
-      );
-    if (listedFile(e)?.kind !== "doc")
-      throw new SessionError(
-        `${this.display(item.abs)} is not a document: only a document listed on its own becomes a set`,
-        400,
-      );
-    const parent = dirname(item.abs);
-    const stem = basename(item.abs, extname(item.abs)) || "Untitled";
-    const name = this.placing.freeName(parent, stem, true);
-    this.refuseBundleName(name, "the set's folder");
-    const folder = join(parent, name);
-    const to = join(folder, basename(item.abs));
-    // The one set guard, and the backstop: never a set among the sessions.
-    this.places.notOwnSourceOrDie(item.abs);
-    this.places.mayBeASetOrDie(folder);
-    const pins = opts.links ? this.pinLinks([item.abs]) : null;
-    try {
-      this.places.world.mkdir(folder);
-    } catch (err) {
-      if (err instanceof SessionError) throw err;
-      throw new SessionError(
-        `cannot make the folder ${tilde(folder)}: ${(err as NodeJS.ErrnoException).code ?? String(err)}`,
-        409,
-      );
-    }
-    try {
-      this.renameOrDie(item.abs, to);
-    } catch (err) {
-      // Nothing moved: the folder made for it goes, so a refusal changes nothing.
-      try {
-        this.places.world.rmdir(folder);
-      } catch {
-        /* left empty: a later rescan shows it, nothing is lost */
-      }
-      throw err;
-    }
-    // The entry switches BEFORE the model follows the move: a listed entry
-    // would otherwise follow its document to the new folder as a listed one.
-    e.membership = "mirrored";
-    e.root = folder;
-    e.realRoot = realOr(folder);
-    e.label = basename(folder);
-    e.nodes = [];
-    delete e.truncated;
-    this.follow.followMove(item.abs, to);
-    this.persist();
-    const links = pins ? this.planRelink(pins, movedPairs(item.abs, to, null, null)) : null;
-    return {
-      path: to,
-      from: item.abs,
-      folder,
-      entry: e.id,
-      ...(links ? { links: links.fixes, wiki: links.wiki } : {}),
-    };
+    return this.sets.makeSet(rawPath, opts);
   }
 
   /**
@@ -3337,44 +1871,7 @@ export class WorkspaceSession {
    * apply again), one that holds anything else, a name taken beside it.
    */
   unmakeSet(rawPath: string): { path: string; from: string; folder: string; entry: string } {
-    const abs = this.places.contextForm(resolve(rawPath));
-    const folder = dirname(abs);
-    const e = this.core.m.context.find((x) => x.membership === "mirrored" && x.root === folder);
-    let left: string[] | null = null;
-    try {
-      left = statSync(abs).isFile() ? readdirSync(folder) : null;
-    } catch {
-      left = null;
-    }
-    if (!e || left === null)
-      throw new GoneError(
-        `${tilde(abs)} is no longer a document in a set of its own: it cannot be turned back`,
-        409,
-      );
-    if (left.length !== 1)
-      throw new SessionError(
-        `${this.display(folder)} holds more than ${basename(abs)} now (${left.length} items): move the rest out first`,
-        409,
-        left.slice(0, 10),
-      );
-    const to = join(dirname(folder), basename(abs));
-    this.places.mayBeASetOrDie(to, true);
-    this.placing.refuseExisting(to);
-    this.renameOrDie(abs, to);
-    try {
-      this.places.world.rmdir(folder);
-    } catch {
-      /* not empty after all, or gone: the document is out either way */
-    }
-    e.membership = "listed";
-    e.root = dirname(to);
-    e.realRoot = realOr(e.root);
-    e.label = basename(to);
-    e.nodes = [docNode(basename(to), to)];
-    delete e.truncated;
-    this.follow.followMove(abs, to);
-    this.persist();
-    return { path: to, from: abs, folder, entry: e.id };
+    return this.sets.unmakeSet(rawPath);
   }
 
   /**
@@ -3386,81 +1883,11 @@ export class WorkspaceSession {
    * among the app's sessions.
    */
   addFolder(rawPath: string): { path: string; entry: string; set: boolean } {
-    // Named by where its parent folder really is: the folder itself does not
-    // exist yet, so a link on the way there is followed through the parent.
-    const raw = resolve(rawPath);
-    const name = basename(raw);
-    const abs = join(this.places.contextForm(dirname(raw)), name);
-    // Never among the sessions or in the app home, even where a set shows it.
-    this.places.notOwnPlaceOrDie(raw, 400);
-    this.places.notOwnPlaceOrDie(abs, 400);
-    if (this.places.nameOrDie(name) !== name)
-      throw new SessionError(`"${name}" is not a usable name: no space at either end`, 400);
-    this.refuseBundleName(name, "a new folder");
-    const parent = dirname(abs);
-    let shown = false;
-    try {
-      this.places.destinationOrDie(parent);
-      shown = true;
-    } catch (err) {
-      // Inside a set but not where it shows folders (a hidden one, a bundle's
-      // own files): refused as `new-folder` refuses it.
-      if (this.places.coveringEntry(parent) || !(err instanceof SessionError) || err.status !== 400)
-        throw err;
-    }
-    if (!shown) {
-      // Where it would really be: its parent's realpath and its name, since a
-      // path that does not exist yet has no realpath of its own.
-      const real = join(realOr(parent), name);
-      const inBundle = bundleOf(abs) ?? bundleOf(real);
-      if (inBundle)
-        throw new SessionError(
-          `${tilde(abs)} is inside the ${inBundle.type.label} ${bundleNameAt(inBundle.root)}: ${outsideMembers(inBundle.type)}`,
-          409,
-        );
-      const sessions = dirname(this.dir);
-      const realSessions = realOr(sessions);
-      const among = (p: string, root: string) => p === root || p.startsWith(root + sep);
-      if (among(abs, sessions) || among(real, realSessions))
-        throw new SessionError(`${tilde(abs)} is among the sessions' own folders`, 400);
-      this.places.mayBeASetOrDie(abs);
-      let isDir = false;
-      try {
-        isDir = statSync(parent).isDirectory();
-      } catch {
-        isDir = false;
-      }
-      if (!isDir)
-        throw new SessionError(
-          `${tilde(parent)} is not a folder on disk: name a place whose folder exists`,
-          400,
-        );
-    }
-    this.placing.refuseExisting(abs);
-    try {
-      this.places.world.mkdir(abs);
-    } catch (err) {
-      if (err instanceof SessionError) throw err;
-      throw new SessionError(
-        `cannot make the folder ${tilde(abs)}: ${(err as NodeJS.ErrnoException).code ?? String(err)}`,
-        409,
-      );
-    }
-    this.placing.adoptNew(abs);
-    this.persist();
-    // The entry that shows it: a set (its own, when it made one), or a bundle
-    // listed on its own whose member folder it was made in.
-    const e =
-      this.places.coveringEntry(abs) ??
-      this.core.m.context.find((x) => {
-        const only = listedFile(x);
-        return only?.kind === "bundle" && abs.startsWith(only.abs + sep);
-      });
-    return { path: abs, entry: e?.id ?? "", set: e?.root === abs };
+    return this.sets.addFolder(rawPath);
   }
 
   /** The most text one import carries: a document, not a data dump. */
-  static readonly IMPORT_MAX_BYTES = 8 * 1024 * 1024;
+  static readonly IMPORT_MAX_BYTES = Structure.IMPORT_MAX_BYTES;
 
   /**
    * A dropped file: a copy of its text, written under a free name into the
@@ -3468,25 +1895,7 @@ export class WorkspaceSession {
    * other document. A drop never replaces a file already there.
    */
   importText(name: string, text: string, into?: string): { path: string } {
-    const file = this.places.nameOrDie(name);
-    if (!isDocName(file))
-      throw new SessionError(
-        `not a document the workspace opens (${docExtensions().join(" ")}): ${file}`,
-        400,
-        docExtensions(),
-        "a folder cannot be dropped: add it with the file picker, or `add <folder>`",
-      );
-    if (Buffer.byteLength(text) > WorkspaceSession.IMPORT_MAX_BYTES)
-      throw new SessionError(
-        `${file} is larger than ${WorkspaceSession.IMPORT_MAX_BYTES / 1024 / 1024} MB: not imported`,
-        400,
-      );
-    const dir = into ? this.places.destinationOrDie(into) : this.places.workspaceOrDie();
-    const abs = join(dir, this.placing.freeName(dir, file, false));
-    this.places.world.writeFile(abs, text, { flag: "wx" });
-    this.placing.adoptNew(abs);
-    this.persist();
-    return { path: abs };
+    return this.structure.importText(name, text, into);
   }
 
   // ── chat ───────────────────────────────────────────────────────────────
