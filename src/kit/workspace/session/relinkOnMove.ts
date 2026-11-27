@@ -10,6 +10,13 @@
  * test that replaces `persist` on a session still sees every write) and the
  * move plan's `entryAfter` (`movePlan` takes this part, so it is reached back
  * through a hook).
+ *
+ * Before a move, every markdown link and embed in the session's documents
+ * that lands on the moved thing (or inside it), or is written inside it, is
+ * pinned with where it landed. After the move each pin is resolved again from
+ * where its document is now; one that no longer lands where its target went
+ * is broken by the move, and is offered rewritten as the link picker writes
+ * it. Wiki links name a page, not a path, and are left alone.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";

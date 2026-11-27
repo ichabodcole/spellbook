@@ -1738,12 +1738,8 @@ export class WorkspaceSession {
 
   // ── links that follow a rename or move (kit-rename-updates-references) ──
   //
-  // Before a move, every markdown link and embed in the session's documents
-  // that lands on the moved thing (or inside it), or is written inside it, is
-  // pinned with where it landed. After the move each pin is resolved again from
-  // where its document is now; one that no longer lands where its target went
-  // is broken by the move, and is offered rewritten as the link picker writes
-  // it. Wiki links name a page, not a path, and are left alone.
+  // How links are pinned before a move and offered rewritten after it lives
+  // in session/relinkOnMove.ts.
 
   /**
    * The text of a document at `src` as a COPY of it at `dest` must read so

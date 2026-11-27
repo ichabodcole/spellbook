@@ -826,7 +826,7 @@ The playbook that applies these when adding behaviour or splitting a file is
   Biome count, which the step splitting the file lowers, and removes once the
   file is under 1,200. `session.ts` was frozen at 7,848, S2 lowered it to 7,210,
   S3 to 6,768, S4 to 6,700, S5 to 4,649, S6 to 4,462, S7 to 3,671, S8 to 3,386,
-  S9 to 3,189 and S10 to 1,694; `server.ts` was frozen at 4,876, and D1 lowered
+  S9 to 3,189 and S10 to 1,690; `server.ts` was frozen at 4,876, and D1 lowered
   it to 4,367.
 - **The start path** (`src/kit/workspace/noteGuard.lazy.test.ts`, ours): the CLI
   entry loads neither `session.ts` nor `server.ts`, nor micromark or mdast; the
@@ -1041,4 +1041,4 @@ that finds the same in our code records our instance under it.
   `movePlan`, `structure` and `sets` (tier 5): what each owns, how the facade
   builds them, `move` and `rename` in their order, the hook between the move
   plan and the relink, and where S10 left the write-up's map; the tier test
-  lists them, and `session.ts`'s override went from 3,189 to 1,694.
+  lists them, and `session.ts`'s override went from 3,189 to 1,690.
