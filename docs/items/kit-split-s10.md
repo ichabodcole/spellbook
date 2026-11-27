@@ -7,8 +7,8 @@ description:
   The changes that span the tree move to session/relinkOnMove.ts, structure.ts,
   trash.ts, imageImport.ts, movePlan.ts and sets.ts, with move and rename moved
   line for line.
-status: draft
-lifecycle: backlog
+status: stable
+lifecycle: active
 id: 01a20f86-90a6-7488-81de-acac08e2ef93
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
