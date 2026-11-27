@@ -3,10 +3,10 @@ type: item
 title: "Finish the session split: views out, the facade left, the parts public"
 description:
   The views move to session/views.ts, session.ts is left as the lifecycle and
-  its delegates under 1,200 lines, the tier test runs strict, and the parts
-  become public readonly fields.
-status: draft
-lifecycle: backlog
+  its delegates with low-value comments trimmed and its override lowered, the
+  tier test runs strict, and the parts become public readonly fields.
+status: stable
+lifecycle: active
 id: 01a20f86-9134-771c-84f4-f5e4034f54de
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
@@ -31,7 +31,12 @@ and its [step table](./kit-split-oversized-modules/write-up.md#the-build-steps).
 ## Definition of done
 
 - [ ] `server.test.ts`, `show.test.ts` and `doctor.test.ts` pass.
-- [ ] `session.ts` is under 1,200 lines and its override is removed.
+- [ ] The views move out, and `session.ts`'s low-value comments are trimmed: a
+      comment stays when it states a contract or a reason the code cannot show,
+      and is cut when it restates the signature; a delegate keeps a one-line
+      summary and a `{@link}` to the part's method, which carries the full text.
+- [ ] `session.ts`'s override is lowered to its new count. (Under 1,200 with no
+      override needs the delegates dropped: a separate item.)
 - [ ] The tier test runs strict over every part.
 - [ ] The parts are public `readonly` fields on the session.
 - [ ] Behaviour is unchanged: no test's expectations change (a test that reached
