@@ -6,7 +6,7 @@ description:
   its delegates with low-value comments trimmed and its override lowered, the
   tier test runs strict, and the parts become public readonly fields.
 status: stable
-lifecycle: active
+lifecycle: review
 id: 01a20f86-9134-771c-84f4-f5e4034f54de
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
