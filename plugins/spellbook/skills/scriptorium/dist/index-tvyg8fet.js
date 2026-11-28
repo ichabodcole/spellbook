@@ -12761,7 +12761,7 @@ var __iconNode80 = [
 ];
 var X = createLucideIcon("x", __iconNode80);
 // src/scriptorium/surface/Frame.tsx
-var import_react71 = __toESM(require_react(), 1);
+var import_react72 = __toESM(require_react(), 1);
 
 // node_modules/@base-ui/react/dialog/backdrop/DialogBackdrop.mjs
 var React8 = __toESM(require_react(), 1);
@@ -22695,7 +22695,7 @@ function useAskLocation({
 }
 
 // src/kit/document/DocumentPane.tsx
-var import_react36 = __toESM(require_react(), 1);
+var import_react37 = __toESM(require_react(), 1);
 
 // node_modules/react-resizable-panels/dist/react-resizable-panels.js
 var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
@@ -68067,8 +68067,126 @@ function useLinkWriting({
   };
 }
 
-// src/kit/document/useSaveRevert.ts
+// src/kit/document/useRenderedReads.ts
 var import_react34 = __toESM(require_react(), 1);
+var BACKLINKS_PAUSE_MS = 150;
+var NO_EMBEDS = new Map;
+function useRenderedReads({
+  w,
+  daemon,
+  slug,
+  showing,
+  isJson,
+  send
+}) {
+  const { request } = daemon;
+  const [backlinks, setBacklinks] = import_react34.useState(null);
+  const lastBacklinks = import_react34.useRef("");
+  const readingRendered = showing !== "raw";
+  const live = daemon.connection === "open";
+  const snapshot = w.state;
+  import_react34.useEffect(() => {
+    if (slug === undefined || !readingRendered || !live)
+      return;
+    let current = true;
+    const t = setTimeout(() => {
+      request({ op: "link.backlinks", doc: slug }).then((frame) => {
+        if (!current)
+          return;
+        const {
+          op: _op,
+          requestId: _rid,
+          ...data
+        } = frame;
+        const key = JSON.stringify(data);
+        if (key === lastBacklinks.current)
+          return;
+        lastBacklinks.current = key;
+        setBacklinks(data);
+      }).catch(() => {});
+    }, BACKLINKS_PAUSE_MS);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
+  }, [slug, readingRendered, live, request, snapshot]);
+  const [embedTargets, setEmbedTargets] = import_react34.useState([]);
+  const embedKey = embedTargets.join(`
+`);
+  const onEmbedTargets = import_react34.useCallback((targets) => {
+    setEmbedTargets((was) => was.join(`
+`) === targets.join(`
+`) ? was : targets);
+  }, []);
+  const [embedViews, setEmbedViews] = import_react34.useState(null);
+  const lastEmbeds = import_react34.useRef("");
+  import_react34.useEffect(() => {
+    if (slug === undefined || !readingRendered || !live || embedKey === "")
+      return;
+    let current = true;
+    const t = setTimeout(() => {
+      request({ op: "link.embeds", doc: slug, targets: embedKey.split(`
+`) }).then((frame) => {
+        if (!current)
+          return;
+        const { embeds } = frame;
+        const key = `${slug}\x00${JSON.stringify(embeds)}`;
+        if (key === lastEmbeds.current)
+          return;
+        lastEmbeds.current = key;
+        setEmbedViews({ doc: slug, views: new Map(embeds.map((e) => [e.target, e])) });
+      }).catch(() => {});
+    }, BACKLINKS_PAUSE_MS);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
+  }, [slug, readingRendered, live, request, snapshot, embedKey]);
+  const { imageUrl } = daemon;
+  const embeds = import_react34.useMemo(() => ({
+    views: embedViews && embedViews.doc === slug ? embedViews.views : NO_EMBEDS,
+    src: (v) => v.type === "image/gif" ? imageUrl(v.path, { stamp: v.stamp }) : imageUrl(v.path, { stamp: v.stamp, thumb: 1024 }),
+    open: (path) => send({ op: "open", path })
+  }), [embedViews, slug, imageUrl, send]);
+  const [profile, setProfile] = import_react34.useState(null);
+  const lastProfile = import_react34.useRef("");
+  const [diskChanged, setDiskChanged] = import_react34.useState(0);
+  const onDaemonFrame = daemon.onFrame;
+  import_react34.useEffect(() => onDaemonFrame((f) => {
+    if (f.op === "context.changed")
+      setDiskChanged((n) => n + 1);
+  }), [onDaemonFrame]);
+  const edits = daemon.texts;
+  import_react34.useEffect(() => {
+    if (slug === undefined || isJson || !readingRendered || !live)
+      return;
+    let current = true;
+    const t = setTimeout(() => {
+      request({ op: "profile", doc: slug }).then((frame) => {
+        if (!current)
+          return;
+        const {
+          op: _op,
+          requestId: _rid,
+          ...data
+        } = frame;
+        const key = JSON.stringify(data);
+        if (key === lastProfile.current)
+          return;
+        lastProfile.current = key;
+        setProfile(data);
+      }).catch(() => {});
+    }, BACKLINKS_PAUSE_MS);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
+  }, [slug, isJson, readingRendered, live, request, snapshot, edits, diskChanged]);
+  return { backlinks, embeds, onEmbedTargets, profile };
+}
+
+// src/kit/document/useSaveRevert.ts
+var import_react35 = __toESM(require_react(), 1);
 function useSaveRevert({
   daemon,
   doc,
@@ -68113,11 +68231,11 @@ function useSaveRevert({
       return;
     send({ op: "save", doc: doc.slug, recreate: doc.missing });
   };
-  const saveKey = import_react34.useRef(onSave);
+  const saveKey = import_react35.useRef(onSave);
   saveKey.current = onSave;
-  const dirtyNow = import_react34.useRef(false);
+  const dirtyNow = import_react35.useRef(false);
   dirtyNow.current = !!doc?.dirty && daemon.connection !== "ended";
-  import_react34.useEffect(() => {
+  import_react35.useEffect(() => {
     const onKey = (e) => {
       if (e.key.toLowerCase() !== "s" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)
         return;
@@ -68134,10 +68252,10 @@ function useSaveRevert({
 }
 
 // src/kit/document/ViewBoundary.tsx
-var import_react35 = __toESM(require_react(), 1);
+var import_react36 = __toESM(require_react(), 1);
 var jsx_runtime33 = __toESM(require_jsx_runtime(), 1);
 
-class ViewBoundary extends import_react35.Component {
+class ViewBoundary extends import_react36.Component {
   state = { error: null };
   static getDerivedStateFromError(error) {
     return { error: error instanceof Error ? error : new Error(String(error)) };
@@ -68178,8 +68296,6 @@ class ViewBoundary extends import_react35.Component {
 // src/kit/document/DocumentPane.tsx
 var jsx_runtime34 = __toESM(require_jsx_runtime(), 1);
 var sentence = (s) => /[.?!]$/.test(s) ? s : `${s}.`;
-var BACKLINKS_PAUSE_MS = 150;
-var NO_EMBEDS = new Map;
 var SPLIT_PANEL_IDS = [...SPLIT_PANES];
 function DocumentPane({
   showDiff,
@@ -68204,28 +68320,28 @@ function DocumentPane({
   const w = useWorkspace();
   const { daemon, openDoc: doc } = w;
   const { send, writeText, flushText } = daemon;
-  const modeIds = import_react36.useId();
+  const modeIds = import_react37.useId();
   const kept = w.storage ?? safeStorage;
-  const [ownMode, setOwnMode] = import_react36.useState(() => readViewMode(kept.getItem(viewModeKey), { split: splitView }));
+  const [ownMode, setOwnMode] = import_react37.useState(() => readViewMode(kept.getItem(viewModeKey), { split: splitView }));
   const mode = modeProp ?? ownMode;
-  const [numbered, setNumbered] = import_react36.useState(() => readLineNumbers(kept.getItem(lineNumbersKey)));
+  const [numbered, setNumbered] = import_react37.useState(() => readLineNumbers(kept.getItem(lineNumbersKey)));
   const toggleNumbered = () => {
     const next = !numbered;
     kept.setItem(lineNumbersKey, storedLineNumbers(next));
     setNumbered(next);
   };
-  const splitStorage = import_react36.useMemo(() => guardedLayoutStorage(kept, SPLIT_LAYOUT_ID, SPLIT_PANEL_IDS), [kept]);
+  const splitStorage = import_react37.useMemo(() => guardedLayoutStorage(kept, SPLIT_LAYOUT_ID, SPLIT_PANEL_IDS), [kept]);
   const splitLayout = an({
     id: SPLIT_LAYOUT_ID,
     panelIds: SPLIT_PANEL_IDS,
     storage: splitStorage
   });
   const keepSplit = splitLayout.onLayoutChanged;
-  const onSplitLayout = import_react36.useCallback((layout, meta) => {
+  const onSplitLayout = import_react37.useCallback((layout, meta) => {
     if (isSplitLayout(layout))
       keepSplit(layout, meta);
   }, [keepSplit]);
-  const rootRef = import_react36.useRef(null);
+  const rootRef = import_react37.useRef(null);
   const width = usePaneWidth(rootRef);
   const splitRoom = splitFits(width);
   const isJson = !!doc && docFormat(doc.original) === "json";
@@ -68234,17 +68350,17 @@ function DocumentPane({
   const formatView = bundle && bundle.inner === bundle.type.main && !raw ? formatViews?.[bundle.type.type] : undefined;
   const bundleRoot = formatView ? bundle?.root : undefined;
   const { onFrame } = daemon;
-  const prepareSave = import_react36.useRef(null);
-  import_react36.useEffect(() => {
+  const prepareSave = import_react37.useRef(null);
+  import_react37.useEffect(() => {
     prepareSave.current = null;
   }, [doc?.slug]);
-  const beforeSave = import_react36.useCallback((prepare) => {
+  const beforeSave = import_react37.useCallback((prepare) => {
     prepareSave.current = prepare;
   }, []);
-  const [viewStatus, setViewStatus] = import_react36.useState(null);
+  const [viewStatus, setViewStatus] = import_react37.useState(null);
   const viewSlug = formatView ? doc?.slug : undefined;
-  const setStatus = import_react36.useCallback((segments) => setViewStatus(segments && viewSlug !== undefined ? { slug: viewSlug, segments } : null), [viewSlug]);
-  const onBundleChange = import_react36.useCallback((listener) => onFrame((frame) => {
+  const setStatus = import_react37.useCallback((segments) => setViewStatus(segments && viewSlug !== undefined ? { slug: viewSlug, segments } : null), [viewSlug]);
+  const onBundleChange = import_react37.useCallback((listener) => onFrame((frame) => {
     if (frame.op !== "bundle.changed" || bundleRoot === undefined)
       return;
     const f = frame;
@@ -68271,34 +68387,34 @@ function DocumentPane({
     for (const side of act.expand)
       columns.expand(side);
   };
-  import_react36.useLayoutEffect(() => {
+  import_react37.useLayoutEffect(() => {
     setQuiet(reader);
   }, [reader, setQuiet]);
-  import_react36.useLayoutEffect(() => () => setQuiet(false), [setQuiet]);
+  import_react37.useLayoutEffect(() => () => setQuiet(false), [setQuiet]);
   const fade = reader ? QUIET_FADE : undefined;
-  const [against, setAgainst] = import_react36.useState("original");
-  const [pick, setPick] = import_react36.useState(true);
-  const [compareFocus, setCompareFocus] = import_react36.useState(null);
+  const [against, setAgainst] = import_react37.useState("original");
+  const [pick, setPick] = import_react37.useState(true);
+  const [compareFocus, setCompareFocus] = import_react37.useState(null);
   const chooseSide = (side) => {
     setCompareFocus(null);
     setPick(false);
     setAgainst(side);
   };
-  const [naming, setNaming] = import_react36.useState(null);
-  const [noteAt, setNoteAt] = import_react36.useState(null);
-  const [linking, setLinking] = import_react36.useState(null);
-  const [jsonRefused, setJsonRefused] = import_react36.useState(null);
+  const [naming, setNaming] = import_react37.useState(null);
+  const [noteAt, setNoteAt] = import_react37.useState(null);
+  const [linking, setLinking] = import_react37.useState(null);
+  const [jsonRefused, setJsonRefused] = import_react37.useState(null);
   const { confirm, dialog } = useConfirm();
   const text = doc ? daemon.texts.get(textKey(doc.slug, doc.active)) : undefined;
-  const lastShown = import_react36.useRef(null);
+  const lastShown = import_react37.useRef(null);
   if (doc && text !== undefined)
     lastShown.current = { slug: doc.slug, text };
   const shown = doc ? textToShow(doc.slug, text, lastShown.current) : undefined;
   const slug = doc?.slug;
   const active = doc?.active;
-  const jsonNow = import_react36.useMemo(() => isJson && shown !== undefined ? jsonProblem(shown) : null, [isJson, shown]);
-  const jsonChecked = import_react36.useRef(null);
-  import_react36.useEffect(() => {
+  const jsonNow = import_react37.useMemo(() => isJson && shown !== undefined ? jsonProblem(shown) : null, [isJson, shown]);
+  const jsonChecked = import_react37.useRef(null);
+  import_react37.useEffect(() => {
     if (slug === undefined || active === undefined)
       return;
     const key = `${slug}@${active}`;
@@ -68317,20 +68433,20 @@ function DocumentPane({
   }, [isJson, slug, active, text]);
   const jsonMine = jsonRefused !== null && jsonRefused.slug === slug ? jsonRefused : null;
   const jsonShown = jsonMine ? shown === jsonMine.seen ? jsonMine.problem : jsonNow : null;
-  import_react36.useEffect(() => {
+  import_react37.useEffect(() => {
     if (jsonMine && shown !== undefined && shown !== jsonMine.seen && !jsonNow)
       setJsonRefused(null);
   }, [jsonMine, shown, jsonNow]);
-  import_react36.useEffect(() => {
+  import_react37.useEffect(() => {
     if (slug !== undefined && active !== undefined && text === undefined)
       send({ op: "read", doc: slug, version: active });
   }, [slug, active, text, send]);
-  const place = import_react36.useMemo(() => createPlace(), [slug]);
+  const place = import_react37.useMemo(() => createPlace(), [slug]);
   const hash = doc?.hash;
   const outsideHash = doc?.outsideHash;
-  const compareSlug = import_react36.useRef(slug);
-  const pickTaken = import_react36.useRef(false);
-  import_react36.useEffect(() => {
+  const compareSlug = import_react37.useRef(slug);
+  const pickTaken = import_react37.useRef(false);
+  import_react37.useEffect(() => {
     if (compareSlug.current !== slug)
       return;
     if (pickTaken.current) {
@@ -68341,14 +68457,14 @@ function DocumentPane({
       send({ op: "diff", doc: slug, against, ...pick ? { pick: true } : {} });
   }, [mode, slug, active, hash, outsideHash, against, pick, send]);
   const picked = daemon.diff?.picked === true && daemon.diff.doc === slug ? daemon.diff : null;
-  import_react36.useEffect(() => {
+  import_react37.useEffect(() => {
     if (!pick || !picked)
       return;
     pickTaken.current = true;
     setPick(false);
     setAgainst(picked.against);
   }, [pick, picked]);
-  import_react36.useEffect(() => {
+  import_react37.useEffect(() => {
     compareSlug.current = slug;
     if (mode === "compare") {
       const m = readViewMode(kept.getItem(viewModeKey), { split: splitView });
@@ -68361,8 +68477,8 @@ function DocumentPane({
     setLinking(null);
     setCompareFocus(null);
   }, [slug]);
-  const lastShowDiff = import_react36.useRef(0);
-  import_react36.useEffect(() => {
+  const lastShowDiff = import_react37.useRef(0);
+  import_react37.useEffect(() => {
     if (!showDiff || showDiff.seq === lastShowDiff.current)
       return;
     lastShowDiff.current = showDiff.seq;
@@ -68432,109 +68548,14 @@ function DocumentPane({
     shown,
     canLink
   });
-  const { request } = daemon;
-  const [backlinks, setBacklinks] = import_react36.useState(null);
-  const lastBacklinks = import_react36.useRef("");
-  const readingRendered = showing !== "raw";
-  const live = daemon.connection === "open";
-  const snapshot = w.state;
-  import_react36.useEffect(() => {
-    if (slug === undefined || !readingRendered || !live)
-      return;
-    let current = true;
-    const t = setTimeout(() => {
-      request({ op: "link.backlinks", doc: slug }).then((frame) => {
-        if (!current)
-          return;
-        const {
-          op: _op,
-          requestId: _rid,
-          ...data
-        } = frame;
-        const key = JSON.stringify(data);
-        if (key === lastBacklinks.current)
-          return;
-        lastBacklinks.current = key;
-        setBacklinks(data);
-      }).catch(() => {});
-    }, BACKLINKS_PAUSE_MS);
-    return () => {
-      current = false;
-      clearTimeout(t);
-    };
-  }, [slug, readingRendered, live, request, snapshot]);
-  const [embedTargets, setEmbedTargets] = import_react36.useState([]);
-  const embedKey = embedTargets.join(`
-`);
-  const onEmbedTargets = import_react36.useCallback((targets) => {
-    setEmbedTargets((was) => was.join(`
-`) === targets.join(`
-`) ? was : targets);
-  }, []);
-  const [embedViews, setEmbedViews] = import_react36.useState(null);
-  const lastEmbeds = import_react36.useRef("");
-  import_react36.useEffect(() => {
-    if (slug === undefined || !readingRendered || !live || embedKey === "")
-      return;
-    let current = true;
-    const t = setTimeout(() => {
-      request({ op: "link.embeds", doc: slug, targets: embedKey.split(`
-`) }).then((frame) => {
-        if (!current)
-          return;
-        const { embeds } = frame;
-        const key = `${slug}\x00${JSON.stringify(embeds)}`;
-        if (key === lastEmbeds.current)
-          return;
-        lastEmbeds.current = key;
-        setEmbedViews({ doc: slug, views: new Map(embeds.map((e) => [e.target, e])) });
-      }).catch(() => {});
-    }, BACKLINKS_PAUSE_MS);
-    return () => {
-      current = false;
-      clearTimeout(t);
-    };
-  }, [slug, readingRendered, live, request, snapshot, embedKey]);
-  const { imageUrl } = daemon;
-  const embeds = import_react36.useMemo(() => ({
-    views: embedViews && embedViews.doc === slug ? embedViews.views : NO_EMBEDS,
-    src: (v) => v.type === "image/gif" ? imageUrl(v.path, { stamp: v.stamp }) : imageUrl(v.path, { stamp: v.stamp, thumb: 1024 }),
-    open: (path) => send({ op: "open", path })
-  }), [embedViews, slug, imageUrl, send]);
-  const [profile, setProfile] = import_react36.useState(null);
-  const lastProfile = import_react36.useRef("");
-  const [diskChanged, setDiskChanged] = import_react36.useState(0);
-  const onDaemonFrame = daemon.onFrame;
-  import_react36.useEffect(() => onDaemonFrame((f) => {
-    if (f.op === "context.changed")
-      setDiskChanged((n) => n + 1);
-  }), [onDaemonFrame]);
-  const edits = daemon.texts;
-  import_react36.useEffect(() => {
-    if (slug === undefined || isJson || !readingRendered || !live)
-      return;
-    let current = true;
-    const t = setTimeout(() => {
-      request({ op: "profile", doc: slug }).then((frame) => {
-        if (!current)
-          return;
-        const {
-          op: _op,
-          requestId: _rid,
-          ...data
-        } = frame;
-        const key = JSON.stringify(data);
-        if (key === lastProfile.current)
-          return;
-        lastProfile.current = key;
-        setProfile(data);
-      }).catch(() => {});
-    }, BACKLINKS_PAUSE_MS);
-    return () => {
-      current = false;
-      clearTimeout(t);
-    };
-  }, [slug, isJson, readingRendered, live, request, snapshot, edits, diskChanged]);
+  const { backlinks, embeds, onEmbedTargets, profile } = useRenderedReads({
+    w,
+    daemon,
+    slug,
+    showing,
+    isJson,
+    send
+  });
   const askProfileFix = (text, p) => send({ op: "say", text, withSelection: false, via: "fix", about: { path: p.path } });
   const followLink = (target) => {
     if (!doc)
@@ -68574,8 +68595,8 @@ function DocumentPane({
     else
       send({ op: "open", path: b.source });
   };
-  const [taking, setTaking] = import_react36.useState(false);
-  const offerNow = import_react36.useRef({ doc, editorMounted, textOffer });
+  const [taking, setTaking] = import_react37.useState(false);
+  const offerNow = import_react37.useRef({ doc, editorMounted, textOffer });
   offerNow.current = { doc, editorMounted, textOffer };
   const takeOffer = (offer) => {
     if (!doc || taking)
@@ -68644,7 +68665,7 @@ function DocumentPane({
   const pendingNote = noteAt && noteAt.from < noteAt.to ? noteAt : null;
   const { focusedNote, showResolvedNotes } = w;
   const docNotes = doc?.notes;
-  const paintedNotes = import_react36.useMemo(() => showResolvedNotes || !docNotes ? docNotes : docNotes.filter((n) => !n.resolved || n.id === focusedNote), [docNotes, showResolvedNotes, focusedNote]);
+  const paintedNotes = import_react37.useMemo(() => showResolvedNotes || !docNotes ? docNotes : docNotes.filter((n) => !n.resolved || n.id === focusedNote), [docNotes, showResolvedNotes, focusedNote]);
   const revealHere = doc && w.reveal && w.reveal.doc === doc.slug && w.reveal.version === doc.active ? {
     from: w.reveal.from,
     to: w.reveal.to,
@@ -68652,9 +68673,9 @@ function DocumentPane({
     ...w.reveal.heading ? { heading: w.reveal.heading } : {}
   } : null;
   const { revealApplied } = w;
-  const [flash, setFlash] = import_react36.useState(null);
-  const flashSeq = import_react36.useRef(0);
-  import_react36.useEffect(() => {
+  const [flash, setFlash] = import_react37.useState(null);
+  const flashSeq = import_react37.useRef(0);
+  import_react37.useEffect(() => {
     if (showing !== "rendered" || !revealHere || shown === undefined)
       return;
     place.report("reveal", lineAt2(shown, revealHere.from));
@@ -68662,22 +68683,22 @@ function DocumentPane({
     setFlash({ from: mark.from, to: mark.to, seq: ++flashSeq.current });
     revealApplied(revealHere.seq);
   }, [showing, revealHere, shown, place, revealApplied]);
-  import_react36.useEffect(() => {
+  import_react37.useEffect(() => {
     if (!flash)
       return;
     const t = setTimeout(() => setFlash(null), FLASH_MS);
     return () => clearTimeout(t);
   }, [flash]);
-  const [pointed, setPointed] = import_react36.useState(null);
-  const pointSeq = import_react36.useRef(0);
-  import_react36.useEffect(() => onFrame((frame) => {
+  const [pointed, setPointed] = import_react37.useState(null);
+  const pointSeq = import_react37.useRef(0);
+  import_react37.useEffect(() => onFrame((frame) => {
     if (frame.op !== "show")
       return;
     const { op: _op, ...target } = frame;
     setPointed({ ...target, seq: ++pointSeq.current });
   }), [onFrame]);
   const { announce } = w;
-  import_react36.useEffect(() => {
+  import_react37.useEffect(() => {
     if (!pointed || slug !== pointed.doc)
       return;
     if ("hunk" in pointed) {
@@ -68902,7 +68923,7 @@ function DocumentPane({
           "data-slot": "format-view",
           "data-bundle": bundle.type.type,
           className: "flex min-h-0 flex-1 flex-col",
-          children: import_react36.createElement(formatView, {
+          children: import_react37.createElement(formatView, {
             key: doc.slug,
             doc,
             bundle: bundle.root,
@@ -69100,11 +69121,11 @@ function DocumentPane({
 }
 
 // src/kit/shell/WorkspaceShell.tsx
-var import_react67 = __toESM(require_react(), 1);
+var import_react68 = __toESM(require_react(), 1);
 var import_react_dom6 = __toESM(require_react_dom(), 1);
 
 // src/kit/chat/ChatMessageView.tsx
-var import_react37 = __toESM(require_react(), 1);
+var import_react38 = __toESM(require_react(), 1);
 
 // src/kit/lib/oneLine.ts
 function oneLine(text) {
@@ -69295,8 +69316,8 @@ function ChatMarkdown({
   text,
   onFollowLink
 }) {
-  const html = import_react37.useMemo(() => renderMarkdown(text, { idPrefix: id, embedReason: EMBED_IN_CHAT }), [text, id]);
-  const htmlProp = import_react37.useMemo(() => ({ __html: html }), [html]);
+  const html = import_react38.useMemo(() => renderMarkdown(text, { idPrefix: id, embedReason: EMBED_IN_CHAT }), [text, id]);
+  const htmlProp = import_react38.useMemo(() => ({ __html: html }), [html]);
   return /* @__PURE__ */ jsx_runtime35.jsx("div", {
     className: "md-prose",
     onClick: (e) => onRenderedLinkClick(e, onFollowLink),
@@ -69515,7 +69536,7 @@ function ChatComposer({
 }
 
 // src/kit/chat/ChatSidebar.tsx
-var import_react38 = __toESM(require_react(), 1);
+var import_react39 = __toESM(require_react(), 1);
 var jsx_runtime37 = __toESM(require_jsx_runtime(), 1);
 function ChatSidebar(props) {
   const {
@@ -69530,11 +69551,11 @@ function ChatSidebar(props) {
     onFollowLink,
     messageActions
   } = props;
-  const [draft, setDraft] = import_react38.useState("");
-  const log = import_react38.useRef(null);
+  const [draft, setDraft] = import_react39.useState("");
+  const log = import_react39.useRef(null);
   const last = messages.at(-1)?.id;
-  const stuck = import_react38.useRef(true);
-  import_react38.useEffect(() => {
+  const stuck = import_react39.useRef(true);
+  import_react39.useEffect(() => {
     const el = log.current;
     if (el && stuck.current)
       el.scrollTop = el.scrollHeight;
@@ -69748,7 +69769,7 @@ function FloatingComposer({
 }
 
 // src/kit/chat/NewVersionToasts.tsx
-var import_react39 = __toESM(require_react(), 1);
+var import_react40 = __toESM(require_react(), 1);
 var NEW_VERSION_HOLD_MS = 400;
 function NewVersionToasts({
   doc,
@@ -69759,24 +69780,24 @@ function NewVersionToasts({
   onShowDiff,
   holdMs = NEW_VERSION_HOLD_MS
 }) {
-  const watch = import_react39.useRef(createVersionWatch());
-  const raised = import_react39.useRef([]);
-  const held = import_react39.useRef([]);
-  const current = import_react39.useRef(doc);
+  const watch = import_react40.useRef(createVersionWatch());
+  const raised = import_react40.useRef([]);
+  const held = import_react40.useRef([]);
+  const current = import_react40.useRef(doc);
   current.current = doc;
-  const wiring = import_react39.useRef({ onActivate, onShowDiff });
+  const wiring = import_react40.useRef({ onActivate, onShowDiff });
   wiring.current = { onActivate, onShowDiff };
-  import_react39.useEffect(() => {
+  import_react40.useEffect(() => {
     if (!connected)
       watch.current.disconnected();
   }, [connected]);
-  import_react39.useEffect(() => () => {
+  import_react40.useEffect(() => () => {
     for (const h of held.current)
       clearTimeout(h.timer);
     held.current = [];
   }, []);
   const canDiff = onShowDiff !== undefined;
-  import_react39.useEffect(() => {
+  import_react40.useEffect(() => {
     raised.current = raised.current.filter((r) => {
       if (!(r.elsewhere ? versionSettled(r.target, doc) : withdrawn(r.target, doc)))
         return true;
@@ -69849,7 +69870,7 @@ function NewVersionToasts({
 }
 
 // src/kit/chat/NotesPanel.tsx
-var import_react40 = __toESM(require_react(), 1);
+var import_react41 = __toESM(require_react(), 1);
 var jsx_runtime39 = __toESM(require_jsx_runtime(), 1);
 var NONE_WAITING = new Map;
 var NONE_ASKED = new Set;
@@ -69902,7 +69923,7 @@ function NoteReplyItem({
   onFollowLink
 }) {
   const long = replyIsLong(reply.text);
-  const [open, setOpen] = import_react40.useState(false);
+  const [open, setOpen] = import_react41.useState(false);
   const clamped = long && !open;
   return /* @__PURE__ */ jsx_runtime39.jsxs("li", {
     "data-slot": "note-reply",
@@ -69957,11 +69978,11 @@ function Note({
   const uncertain = UNCERTAIN[note.how];
   const shownBadge = waiting ? badgeFor(waiting, agentListening, sessionEnded) : null;
   const anchored = note.from !== null;
-  const [draft, setDraft] = import_react40.useState(null);
+  const [draft, setDraft] = import_react41.useState(null);
   const replaced = note.editedBy === "agent" ? note.replacedBody : undefined;
-  const [showReplaced, setShowReplaced] = import_react40.useState(false);
-  const row = import_react40.useRef(null);
-  import_react40.useEffect(() => {
+  const [showReplaced, setShowReplaced] = import_react41.useState(false);
+  const row = import_react41.useRef(null);
+  import_react41.useEffect(() => {
     if (focused)
       row.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [focused]);
@@ -70195,8 +70216,8 @@ function NotesPanel({
   onResolve,
   onRemove
 }) {
-  const [body, setBody] = import_react40.useState("");
-  const [ownShowResolved, setOwnShowResolved] = import_react40.useState(false);
+  const [body, setBody] = import_react41.useState("");
+  const [ownShowResolved, setOwnShowResolved] = import_react41.useState(false);
   const showResolved = showResolvedProp ?? ownShowResolved;
   const setShowResolved = (show) => {
     setOwnShowResolved(show);
@@ -70343,7 +70364,7 @@ function NotesPanel({
 }
 
 // src/kit/chat/OutsideChangeToasts.tsx
-var import_react41 = __toESM(require_react(), 1);
+var import_react42 = __toESM(require_react(), 1);
 
 // src/kit/chat/outsideChange.ts
 function outsideChangeToast(doc) {
@@ -70376,11 +70397,11 @@ function OutsideChangeToasts({
   onReload,
   onShowDiff
 }) {
-  const watch = import_react41.useRef(createOutsideWatch());
-  const raised = import_react41.useRef(new Map);
-  const wiring = import_react41.useRef({ onReload, onShowDiff });
+  const watch = import_react42.useRef(createOutsideWatch());
+  const raised = import_react42.useRef(new Map);
+  const wiring = import_react42.useRef({ onReload, onShowDiff });
   wiring.current = { onReload, onShowDiff };
-  import_react41.useEffect(() => {
+  import_react42.useEffect(() => {
     if (!doc)
       return;
     const news = watch.current.snapshot(doc);
@@ -70432,7 +70453,7 @@ function OutsideChangeToasts({
 }
 
 // src/kit/chat/TasksPanel.tsx
-var import_react42 = __toESM(require_react(), 1);
+var import_react43 = __toESM(require_react(), 1);
 var jsx_runtime40 = __toESM(require_jsx_runtime(), 1);
 var FINISHED_STATUSES = ["done", "failed", "cancelled"];
 var isFinishedStatus = (s) => FINISHED_STATUSES.includes(s);
@@ -70621,7 +70642,7 @@ function TasksPanel({
   onClear,
   onCreate
 }) {
-  const [title, setTitle] = import_react42.useState("");
+  const [title, setTitle] = import_react43.useState("");
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const open = tasks.filter((t) => !isFinishedStatus(t.status));
   const done = tasks.filter((t) => isFinishedStatus(t.status));
@@ -70707,7 +70728,7 @@ function TasksPanel({
 }
 
 // src/kit/chat/TaskToasts.tsx
-var import_react43 = __toESM(require_react(), 1);
+var import_react44 = __toESM(require_react(), 1);
 var SHOW_TASKS_ACTION = {
   label: "Show tasks",
   ariaLabel: "Open the conversation column on the Tasks tab"
@@ -70718,13 +70739,13 @@ function TaskToasts({
   onShowTasks,
   startsInView = false
 }) {
-  const seen = import_react43.useRef(null);
-  const started = import_react43.useRef(null);
-  const showTasks = import_react43.useRef(onShowTasks);
+  const seen = import_react44.useRef(null);
+  const started = import_react44.useRef(null);
+  const showTasks = import_react44.useRef(onShowTasks);
   showTasks.current = onShowTasks;
-  const inView = import_react43.useRef(startsInView);
+  const inView = import_react44.useRef(startsInView);
   inView.current = startsInView;
-  import_react43.useEffect(() => {
+  import_react44.useEffect(() => {
     const finished = new Set(tasks.filter((t) => t.status === "done" || t.status === "failed").map((t) => t.id));
     const cancelled = tasks.filter((t) => t.status === "cancelled").map((t) => t.id);
     const underway = tasks.filter((t) => t.status !== "open").map((t) => t.id);
@@ -70756,7 +70777,7 @@ function TaskToasts({
 }
 
 // src/kit/context/ContextSidebar.tsx
-var import_react49 = __toESM(require_react(), 1);
+var import_react50 = __toESM(require_react(), 1);
 
 // node_modules/@headless-tree/core/dist/index.mjs
 var __defProp2 = Object.defineProperty;
@@ -72310,12 +72331,12 @@ var __spreadValues2 = (a, b) => {
 var __spreadProps2 = (a, b) => __defProps2(a, __getOwnPropDescs2(b));
 
 // node_modules/@headless-tree/react/dist/index.mjs
-var import_react44 = __toESM(require_react(), 1);
 var import_react45 = __toESM(require_react(), 1);
+var import_react46 = __toESM(require_react(), 1);
 var useTree = (config) => {
-  const [tree] = import_react45.useState(() => ({ current: createTree(config) }));
-  const [state, setState] = import_react45.useState(() => tree.current.getState());
-  import_react45.useEffect(() => {
+  const [tree] = import_react46.useState(() => ({ current: createTree(config) }));
+  const [state, setState] = import_react46.useState(() => tree.current.getState());
+  import_react46.useEffect(() => {
     tree.current.setMounted(true);
     tree.current.rebuildTree();
     return () => {
@@ -72334,7 +72355,7 @@ var useTree = (config) => {
 };
 
 // src/kit/context/EntryTree.tsx
-var import_react47 = __toESM(require_react(), 1);
+var import_react48 = __toESM(require_react(), 1);
 var import_react_dom5 = __toESM(require_react_dom(), 1);
 
 // src/kit/context/menus.tsx
@@ -72478,9 +72499,9 @@ function EntryTree({
   onLinkDrop,
   userHome = null
 }) {
-  const index = import_react47.useMemo(() => indexTree(entry.nodes), [entry.nodes]);
+  const index = import_react48.useMemo(() => indexTree(entry.nodes), [entry.nodes]);
   const shownRel = activeRel === null ? null : activeRaw && index.byId.get(activeRel)?.kind === "file" ? activeRel : index.imageOf.get(activeRel) ?? index.bundleOf.get(activeRel) ?? activeRel;
-  const indexRef = import_react47.useRef(index);
+  const indexRef = import_react48.useRef(index);
   indexRef.current = index;
   const pathOf = (id) => id === ROOT_ID ? entry.root : joinPath(entry.root, id);
   const dirFor = (id) => {
@@ -72489,11 +72510,11 @@ function EntryTree({
     const node = indexRef.current.byId.get(id);
     return node ? dropDirOf(entry.root, node) : dirOf(joinPath(entry.root, id));
   };
-  const foreignHandled = import_react47.useRef(false);
-  const selectedIds = import_react47.useMemo(() => selected.filter((p) => p.startsWith(`${entry.root}/`)).map((p) => p.slice(entry.root.length + 1)).filter((id) => index.byId.has(id)), [selected, entry.root, index]);
-  const plainClick = import_react47.useRef(false);
-  const unreported = import_react47.useRef(false);
-  const selectedRef = import_react47.useRef(selected);
+  const foreignHandled = import_react48.useRef(false);
+  const selectedIds = import_react48.useMemo(() => selected.filter((p) => p.startsWith(`${entry.root}/`)).map((p) => p.slice(entry.root.length + 1)).filter((id) => index.byId.has(id)), [selected, entry.root, index]);
+  const plainClick = import_react48.useRef(false);
+  const unreported = import_react48.useRef(false);
+  const selectedRef = import_react48.useRef(selected);
   selectedRef.current = selected;
   const tree = useTree({
     rootItemId: ROOT_ID,
@@ -72590,10 +72611,10 @@ function EntryTree({
       renamingFeature
     ]
   });
-  import_react47.useEffect(() => {
+  import_react48.useEffect(() => {
     tree.rebuildTree();
   }, [index, tree]);
-  import_react47.useEffect(() => {
+  import_react48.useEffect(() => {
     if (!focusPath?.startsWith(`${entry.root}/`))
       return;
     const rel = focusPath.slice(entry.root.length + 1);
@@ -72605,7 +72626,7 @@ function EntryTree({
     tree.updateDomFocus();
     onFocused?.();
   }, [focusPath, index, entry.root, tree, onFocused]);
-  import_react47.useEffect(() => {
+  import_react48.useEffect(() => {
     if (!renamePath?.startsWith(`${entry.root}/`))
       return;
     const rel = renamePath.slice(entry.root.length + 1);
@@ -72616,9 +72637,9 @@ function EntryTree({
     tree.getItemInstance(rel)?.startRenaming();
     onRenameStarted();
   }, [renamePath, index, entry.root, tree, onRenameStarted]);
-  const revealed = import_react47.useRef(null);
-  const [scrollTo, setScrollTo] = import_react47.useState(null);
-  import_react47.useEffect(() => {
+  const revealed = import_react48.useRef(null);
+  const [scrollTo, setScrollTo] = import_react48.useState(null);
+  import_react48.useEffect(() => {
     if (shownRel === revealed.current)
       return;
     if (shownRel !== null && !index.byId.has(shownRel))
@@ -72633,7 +72654,7 @@ function EntryTree({
     }
     setScrollTo(shownRel);
   }, [shownRel, index, tree]);
-  import_react47.useEffect(() => {
+  import_react48.useEffect(() => {
     if (scrollTo === null)
       return;
     let timer;
@@ -72671,8 +72692,8 @@ function EntryTree({
       watcher?.disconnect();
     };
   }, [scrollTo, tree]);
-  const [menuFor, setMenuFor] = import_react47.useState(null);
-  const [bgDrop, setBgDrop] = import_react47.useState(false);
+  const [menuFor, setMenuFor] = import_react48.useState(null);
+  const [bgDrop, setBgDrop] = import_react48.useState(false);
   const renameItem = (rel) => tree.getItemInstance(rel)?.startRenaming();
   const onBgDragOver = (e) => {
     if (e.target.closest('[role="treeitem"]'))
@@ -73178,11 +73199,11 @@ function isLinkNode(node) {
 }
 var PEEK_DELAY_MS = 450;
 function ImagePeek({ src }) {
-  const anchor = import_react47.useRef(null);
-  const [at, setAt] = import_react47.useState(null);
-  const [failed, setFailed] = import_react47.useState(false);
-  import_react47.useEffect(() => setFailed(false), [src]);
-  import_react47.useEffect(() => {
+  const anchor = import_react48.useRef(null);
+  const [at, setAt] = import_react48.useState(null);
+  const [failed, setFailed] = import_react48.useState(false);
+  import_react48.useEffect(() => setFailed(false), [src]);
+  import_react48.useEffect(() => {
     const row = anchor.current?.parentElement;
     if (!row)
       return;
@@ -73228,7 +73249,7 @@ function ImagePeek({ src }) {
 }
 
 // src/kit/context/MoveToDialog.tsx
-var import_react48 = __toESM(require_react(), 1);
+var import_react49 = __toESM(require_react(), 1);
 var jsx_runtime43 = __toESM(require_jsx_runtime(), 1);
 function MoveToDialog({
   path,
@@ -73237,13 +73258,13 @@ function MoveToDialog({
   onMove,
   onClose
 }) {
-  const [query, setQuery] = import_react48.useState("");
-  const [at, setAt] = import_react48.useState(-1);
-  const shown = import_react48.useMemo(() => filterMoveTargets(targets, query), [targets, query]);
-  const listId = import_react48.useId();
-  const listRef = import_react48.useRef(null);
-  import_react48.useEffect(() => setAt(query.trim() === "" ? -1 : 0), [query]);
-  import_react48.useEffect(() => {
+  const [query, setQuery] = import_react49.useState("");
+  const [at, setAt] = import_react49.useState(-1);
+  const shown = import_react49.useMemo(() => filterMoveTargets(targets, query), [targets, query]);
+  const listId = import_react49.useId();
+  const listRef = import_react49.useRef(null);
+  import_react49.useEffect(() => setAt(query.trim() === "" ? -1 : 0), [query]);
+  import_react49.useEffect(() => {
     listRef.current?.querySelector(`[data-index="${at}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [at]);
   const choose = (t) => {
@@ -73501,18 +73522,18 @@ function ContextSidebar({
   beforeMoveTimeoutMs,
   uncheckedMoveNote
 }) {
-  const badgeFor = import_react49.useMemo(() => rowMarker ? withRowMarker(appBadgeFor, rowMarker) : appBadgeFor, [appBadgeFor, rowMarker]);
-  const [drilled, setDrilled] = import_react49.useState(null);
+  const badgeFor = import_react50.useMemo(() => rowMarker ? withRowMarker(appBadgeFor, rowMarker) : appBadgeFor, [appBadgeFor, rowMarker]);
+  const [drilled, setDrilled] = import_react50.useState(null);
   const drilledEntry = drilled ? entries.find((e) => e.id === drilled) : undefined;
-  const [renamePath, setRenamePath] = import_react49.useState(null);
-  const [localNotice, setLocalNotice] = import_react49.useState(null);
-  import_react49.useEffect(() => {
+  const [renamePath, setRenamePath] = import_react50.useState(null);
+  const [localNotice, setLocalNotice] = import_react50.useState(null);
+  import_react50.useEffect(() => {
     if (drilled && !drilledEntry)
       setDrilled(null);
   }, [drilled, drilledEntry]);
-  const entriesRef = import_react49.useRef(entries);
+  const entriesRef = import_react50.useRef(entries);
   entriesRef.current = entries;
-  import_react49.useEffect(() => {
+  import_react50.useEffect(() => {
     if (!created)
       return;
     const all = entriesRef.current;
@@ -73523,13 +73544,13 @@ function ContextSidebar({
       setDrilled(inSet.id);
     setRenamePath(created.path);
   }, [created]);
-  const renameStarted = import_react49.useCallback(() => setRenamePath(null), []);
-  const [openSetAt, setOpenSetAt] = import_react49.useState(null);
-  const openAsSet = import_react49.useCallback((path) => {
+  const renameStarted = import_react50.useCallback(() => setRenamePath(null), []);
+  const [openSetAt, setOpenSetAt] = import_react50.useState(null);
+  const openAsSet = import_react50.useCallback((path) => {
     setOpenSetAt(path);
     onAddPath(path);
   }, [onAddPath]);
-  import_react49.useEffect(() => {
+  import_react50.useEffect(() => {
     if (!openSetAt)
       return;
     const set = entries.find((e) => e.membership === "mirrored" && e.root === openSetAt);
@@ -73538,8 +73559,8 @@ function ContextSidebar({
     setDrilled(set.id);
     setOpenSetAt(null);
   }, [openSetAt, entries]);
-  const lastActive = import_react49.useRef(activeDoc ? `${activeDoc.entryId}/${activeDoc.rel}` : null);
-  import_react49.useEffect(() => {
+  const lastActive = import_react50.useRef(activeDoc ? `${activeDoc.entryId}/${activeDoc.rel}` : null);
+  import_react50.useEffect(() => {
     const key = activeDoc ? `${activeDoc.entryId}/${activeDoc.rel}` : null;
     if (key === lastActive.current)
       return;
@@ -73550,18 +73571,18 @@ function ContextSidebar({
     if (holder?.membership === "mirrored")
       setDrilled(holder.id);
   }, [activeDoc, drilled]);
-  const [moving, setMoving] = import_react49.useState(null);
-  const onAskMove = import_react49.useCallback((path) => setMoving(path), []);
-  const [focusPath, setFocusPath] = import_react49.useState(null);
-  const focused = import_react49.useCallback(() => setFocusPath(null), []);
-  const expectMove = import_react49.useRef(null);
-  import_react49.useEffect(() => {
+  const [moving, setMoving] = import_react50.useState(null);
+  const onAskMove = import_react50.useCallback((path) => setMoving(path), []);
+  const [focusPath, setFocusPath] = import_react50.useState(null);
+  const focused = import_react50.useCallback(() => setFocusPath(null), []);
+  const expectMove = import_react50.useRef(null);
+  import_react50.useEffect(() => {
     if (!moved || moved.path !== expectMove.current)
       return;
     expectMove.current = null;
     setFocusPath(moved.path);
   }, [moved]);
-  import_react49.useEffect(() => {
+  import_react50.useEffect(() => {
     if (!focusPath)
       return;
     if (entries.some((e) => entryPath(e) === focusPath))
@@ -73571,8 +73592,8 @@ function ContextSidebar({
       setDrilled(holder.id);
   }, [focusPath, entries]);
   const { confirm, dialog } = useConfirm();
-  const moves = import_react49.useRef(Promise.resolve());
-  const move = import_react49.useCallback((path, into) => {
+  const moves = import_react50.useRef(Promise.resolve());
+  const move = import_react50.useCallback((path, into) => {
     if (!beforeMove) {
       onStructure({ op: "move", path, into });
       return true;
@@ -73588,7 +73609,7 @@ function ContextSidebar({
     moves.current = asked.catch(() => {});
     return asked;
   }, [onStructure, beforeMove, beforeMoveTimeoutMs, uncheckedMoveNote, confirm]);
-  const moveToWorkspace = import_react49.useCallback((rows) => {
+  const moveToWorkspace = import_react50.useCallback((rows) => {
     if (!workspace)
       return;
     for (const r of rows) {
@@ -73599,7 +73620,7 @@ function ContextSidebar({
         move(r.path, workspace);
     }
   }, [workspace, move]);
-  const importOneImage = import_react49.useCallback(async (f, into) => {
+  const importOneImage = import_react50.useCallback(async (f, into) => {
     if (!importImage)
       return `${f.name}: this app does not take images.`;
     const dir = into ? { dir: into } : {};
@@ -73619,13 +73640,13 @@ function ContextSidebar({
       return r.kept && r.note ? `${f.name} was ${r.note}.` : null;
     return `${f.name} was not brought in: ${r.error}`;
   }, [importImage, confirm]);
-  const addWhereItLives = import_react49.useCallback((path) => {
+  const addWhereItLives = import_react50.useCallback((path) => {
     if (rowsShown(entriesRef.current, [path]).length > 0)
       onSelect?.([path]);
     else
       onAddPath(path);
   }, [onAddPath, onSelect]);
-  const beforeCopy = import_react49.useCallback(async (f, into, image) => {
+  const beforeCopy = import_react50.useCallback(async (f, into, image) => {
     if (!fileAt)
       return "copy";
     const there = joinPath(into, f.name);
@@ -73659,7 +73680,7 @@ function ContextSidebar({
     });
     return copy ? "copy" : "skip";
   }, [fileAt, userHome, confirm, addWhereItLives]);
-  const importDropped = import_react49.useCallback(({ files, folders }, into) => {
+  const importDropped = import_react50.useCallback(({ files, folders }, into) => {
     const { docs, images, svg, skipped } = splitDropped(files);
     setLocalNotice(dropNotice(skipped, folders, svg));
     (async () => {
@@ -73682,9 +73703,9 @@ function ContextSidebar({
         setLocalNotice(refused.join(" "));
     })();
   }, [onStructure, importOneImage, beforeCopy]);
-  const importFiles = import_react49.useCallback((dt, into) => importDropped(droppedFiles(dt), into), [importDropped]);
+  const importFiles = import_react50.useCallback((dt, into) => importDropped(droppedFiles(dt), into), [importDropped]);
   const asks = !workspace && askLocation ? askLocation : undefined;
-  const askAndCreate = import_react49.useCallback(async (what, extension, label) => {
+  const askAndCreate = import_react50.useCallback(async (what, extension, label) => {
     if (!asks)
       return;
     const name = what === "bundle" ? label ?? "bundle" : what;
@@ -73698,7 +73719,7 @@ function ContextSidebar({
     else
       onStructure({ op: "bundle.create", dir, ...extension ? { extension } : {} });
   }, [asks, onStructure]);
-  const importOnList = import_react49.useCallback((dt, into) => {
+  const importOnList = import_react50.useCallback((dt, into) => {
     if (into || !asks)
       return importFiles(dt, into);
     const dropped = droppedFiles(dt);
@@ -73714,7 +73735,7 @@ function ContextSidebar({
         importDropped(dropped, dir);
     });
   }, [asks, importFiles, importDropped, addWhereItLives]);
-  const askDelete = import_react49.useCallback(async (path) => {
+  const askDelete = import_react50.useCallback(async (path) => {
     if (!trashPreview || !onTrash)
       return;
     let pre;
@@ -73736,7 +73757,7 @@ function ContextSidebar({
       onTrash(pre.path);
   }, [trashPreview, onTrash, confirm]);
   const onDelete = trashPreview && onTrash ? askDelete : undefined;
-  const linkDrop = import_react49.useCallback(async (path, linkTo) => {
+  const linkDrop = import_react50.useCallback(async (path, linkTo) => {
     const ok = await confirm({
       title: "Nothing is dropped into a linked folder",
       message: `${baseName(path)} is a link${linkTo ? ` to ${tildify(linkTo, userHome)}` : ""}. What is dropped there would land outside this set. Open it as its own set, then drop there.`,
@@ -73889,7 +73910,7 @@ function WorkspaceRow({
   onSetWorkspace,
   onStructure
 }) {
-  const [editing, setEditing] = import_react49.useState(false);
+  const [editing, setEditing] = import_react50.useState(false);
   return /* @__PURE__ */ jsx_runtime44.jsxs("div", {
     className: "shrink-0 border-b border-edge px-1.5 py-1",
     children: [
@@ -73954,7 +73975,7 @@ function RenameBox({
   whole = false,
   onDone
 }) {
-  const [value, setValue] = import_react49.useState(initial);
+  const [value, setValue] = import_react50.useState(initial);
   return /* @__PURE__ */ jsx_runtime44.jsx("input", {
     value,
     onChange: (e) => setValue(e.target.value),
@@ -74006,12 +74027,12 @@ function ListView({
   onFocused,
   onAskCreate
 }) {
-  const [menuFor, setMenuFor] = import_react49.useState(null);
+  const [menuFor, setMenuFor] = import_react50.useState(null);
   const { entries: rows, described } = foldListedSidecars(entries);
-  const [renaming, setRenaming] = import_react49.useState(null);
-  const [dropOn, setDropOn] = import_react49.useState(null);
-  const listRef = import_react49.useRef(null);
-  import_react49.useEffect(() => {
+  const [renaming, setRenaming] = import_react50.useState(null);
+  const [dropOn, setDropOn] = import_react50.useState(null);
+  const listRef = import_react50.useRef(null);
+  import_react50.useEffect(() => {
     if (!focusPath)
       return;
     const row = [...listRef.current?.querySelectorAll("[data-row-path]") ?? []].find((b) => b.dataset.rowPath === focusPath);
@@ -74020,7 +74041,7 @@ function ListView({
     row.focus();
     onFocused();
   }, [focusPath, entries, onFocused]);
-  import_react49.useEffect(() => {
+  import_react50.useEffect(() => {
     if (!renamePath)
       return;
     if (entries.some((e) => entryPath(e) === renamePath)) {
@@ -74443,14 +74464,14 @@ function SetView({
   onOpenAsSet,
   onLinkDrop
 }) {
-  const [backDrop, setBackDrop] = import_react49.useState(false);
-  const spring = import_react49.useRef(null);
+  const [backDrop, setBackDrop] = import_react50.useState(false);
+  const spring = import_react50.useRef(null);
   const unspring = () => {
     if (spring.current)
       clearTimeout(spring.current);
     spring.current = null;
   };
-  import_react49.useEffect(() => () => {
+  import_react50.useEffect(() => () => {
     if (spring.current)
       clearTimeout(spring.current);
   }, []);
@@ -74639,7 +74660,7 @@ function listed(names) {
 }
 
 // src/kit/context/RelinkBar.tsx
-var import_react50 = __toESM(require_react(), 1);
+var import_react51 = __toESM(require_react(), 1);
 var jsx_runtime46 = __toESM(require_jsx_runtime(), 1);
 var plural2 = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function RelinkBar({
@@ -74648,8 +74669,8 @@ function RelinkBar({
   onLeave,
   focusAfter
 }) {
-  const [shown, setShown] = import_react50.useState(false);
-  const bar = import_react50.useRef(null);
+  const [shown, setShown] = import_react51.useState(false);
+  const bar = import_react51.useRef(null);
   const links = plural2(offer.count, "link");
   const answer = (act) => () => {
     const inside = bar.current?.contains(document.activeElement) ?? false;
@@ -74786,7 +74807,7 @@ var THEME_PREPAINT = `(() => {
 })();`;
 
 // src/kit/shell/ColumnChrome.tsx
-var import_react51 = __toESM(require_react(), 1);
+var import_react52 = __toESM(require_react(), 1);
 var jsx_runtime47 = __toESM(require_jsx_runtime(), 1);
 var FLOAT_INPUT = '[data-slot="floating-composer"] [data-slot="composer-input"]';
 var COLUMN_INPUT = '[data-pane="chat"] [data-slot="composer-input"]';
@@ -74799,7 +74820,7 @@ function ColumnButton({
   className,
   children
 }) {
-  const whyId = import_react51.useId();
+  const whyId = import_react52.useId();
   const why = disabled ? disabledReason : undefined;
   return /* @__PURE__ */ jsx_runtime47.jsxs(jsx_runtime47.Fragment, {
     children: [
@@ -75081,7 +75102,7 @@ function ChatColumn({
 }
 
 // src/kit/shell/ImageDescription.tsx
-var import_react52 = __toESM(require_react(), 1);
+var import_react53 = __toESM(require_react(), 1);
 var jsx_runtime49 = __toESM(require_jsx_runtime(), 1);
 var ICON = { user: Upload, web: Globe };
 function paragraphs(body) {
@@ -75091,7 +75112,7 @@ function openPage(href) {
   window.open(href, "_blank", "noopener,noreferrer");
 }
 function OriginMark({ description }) {
-  const [open, setOpen] = import_react52.useState(false);
+  const [open, setOpen] = import_react53.useState(false);
   const source = description.source;
   const amber = description.licenceUnknown === true;
   const Icon = source ? ICON[source] : TriangleAlert;
@@ -75179,7 +75200,7 @@ function ImageDescriptionPanel({
   onEdit,
   onAsk
 }) {
-  const [asked, setAsked] = import_react52.useState(false);
+  const [asked, setAsked] = import_react53.useState(false);
   if (!description)
     return /* @__PURE__ */ jsx_runtime49.jsxs("aside", {
       "data-slot": "image-description",
@@ -75277,7 +75298,7 @@ function ImageDescriptionPanel({
 }
 
 // src/kit/shell/ImageLinkedFrom.tsx
-var import_react53 = __toESM(require_react(), 1);
+var import_react54 = __toESM(require_react(), 1);
 var jsx_runtime50 = __toESM(require_jsx_runtime(), 1);
 function folderOf3(shown) {
   const slash = shown.lastIndexOf("/");
@@ -75287,7 +75308,7 @@ function ImageLinkedFrom({
   data,
   onOpen
 }) {
-  const [open, setOpen] = import_react53.useState(false);
+  const [open, setOpen] = import_react54.useState(false);
   if (!data || data.count === 0)
     return null;
   const label = `Linked from ${data.count === 1 ? "1 place" : `${data.count} places`}`;
@@ -75368,7 +75389,7 @@ function ImageLinkedFrom({
 }
 
 // src/kit/shell/ImageViewer.tsx
-var import_react55 = __toESM(require_react(), 1);
+var import_react56 = __toESM(require_react(), 1);
 
 // src/kit/lib/viewport.ts
 var ZOOM_MIN = 0.2;
@@ -75430,10 +75451,10 @@ function wheelView(view, e, cx, cy, limits = MAP_ZOOM) {
 }
 
 // src/kit/shell/usePaneSize.ts
-var import_react54 = __toESM(require_react(), 1);
+var import_react55 = __toESM(require_react(), 1);
 function usePaneSize(ref) {
-  const [size, setSize] = import_react54.useState(FALLBACK_SIZE);
-  import_react54.useLayoutEffect(() => {
+  const [size, setSize] = import_react55.useState(FALLBACK_SIZE);
+  import_react55.useLayoutEffect(() => {
     const el = ref.current;
     if (!el)
       return;
@@ -75476,22 +75497,22 @@ function ImageViewer({
   aside,
   className
 }) {
-  const pane = import_react55.useRef(null);
+  const pane = import_react56.useRef(null);
   const paneSize = usePaneSize(pane);
-  const [natural, setNatural] = import_react55.useState(null);
-  const [failed, setFailed] = import_react55.useState(false);
-  import_react55.useEffect(() => {
+  const [natural, setNatural] = import_react56.useState(null);
+  const [failed, setFailed] = import_react56.useState(false);
+  import_react56.useEffect(() => {
     setNatural(null);
     setFailed(false);
   }, [src]);
   const fit = () => natural ? fitView(paneSize, natural, { ceil: 1, floor: IMAGE_ZOOM.min, limits: IMAGE_ZOOM }) : { k: 1, x: 0, y: 0 };
-  const [view, setView] = import_react55.useState({ k: 1, x: 0, y: 0 });
-  const viewRef = import_react55.useRef(view);
+  const [view, setView] = import_react56.useState({ k: 1, x: 0, y: 0 });
+  const viewRef = import_react56.useRef(view);
   viewRef.current = view;
-  import_react55.useLayoutEffect(() => {
+  import_react56.useLayoutEffect(() => {
     setView(fit());
   }, [paneSize.w, paneSize.h, natural?.w, natural?.h]);
-  import_react55.useEffect(() => {
+  import_react56.useEffect(() => {
     const el = pane.current;
     if (!el)
       return;
@@ -75505,8 +75526,8 @@ function ImageViewer({
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
-  const pan = import_react55.useRef(null);
-  const [panning, setPanning] = import_react55.useState(false);
+  const pan = import_react56.useRef(null);
+  const [panning, setPanning] = import_react56.useState(false);
   const zoomBy = (factor) => setView((v) => zoomAt(v, factor, paneSize.w / 2, paneSize.h / 2, IMAGE_ZOOM));
   const actualAt = (cx, cy) => setView((v) => zoomAt(v, 1 / v.k, cx, cy, IMAGE_ZOOM));
   const onKeyDown = (e) => {
@@ -75704,7 +75725,7 @@ function ImageViewer({
 }
 
 // src/kit/shell/SessionEnd.tsx
-var import_react56 = __toESM(require_react(), 1);
+var import_react57 = __toESM(require_react(), 1);
 var jsx_runtime52 = __toESM(require_jsx_runtime(), 1);
 var FIT = "grid-cols-[minmax(0,1fr)]";
 var WRAP = "wrap-anywhere";
@@ -75740,7 +75761,7 @@ function CopyCommand({
   command,
   codeRef
 }) {
-  const [state, setState] = import_react56.useState("idle");
+  const [state, setState] = import_react57.useState("idle");
   const selectIt = () => {
     const code = codeRef.current;
     const sel = typeof window !== "undefined" ? window.getSelection() : null;
@@ -75776,7 +75797,7 @@ function CopyCommand({
   });
 }
 function EndedDetails({ command, by }) {
-  const codeRef = import_react56.useRef(null);
+  const codeRef = import_react57.useRef(null);
   return /* @__PURE__ */ jsx_runtime52.jsxs("div", {
     "data-slot": "session-ended-details",
     className: cn("grid gap-3", FIT),
@@ -75805,7 +75826,7 @@ function SessionEndDialog({
   warning,
   finalFocus
 }) {
-  const codeRef = import_react56.useRef(null);
+  const codeRef = import_react57.useRef(null);
   return /* @__PURE__ */ jsx_runtime52.jsx(Dialog, {
     open: phase !== null,
     onOpenChange,
@@ -75926,7 +75947,7 @@ function EndedChip({
 }
 
 // src/kit/shell/SettingsDialog.tsx
-var import_react57 = __toESM(require_react(), 1);
+var import_react58 = __toESM(require_react(), 1);
 
 // src/kit/lib/imageImport.ts
 var IMAGE_PREF_KEYS = {
@@ -76002,19 +76023,19 @@ function SettingsDialog({
   send,
   connected
 }) {
-  const [draft, setDraft] = import_react57.useState(() => draftOf(prefs));
-  const [touched, setTouched] = import_react57.useState(() => new Set);
+  const [draft, setDraft] = import_react58.useState(() => draftOf(prefs));
+  const [touched, setTouched] = import_react58.useState(() => new Set);
   const edit = (field, change) => {
     setTouched((t) => t.has(field) ? t : new Set([...t, field]));
     setDraft((d) => ({ ...d, ...change }));
   };
-  import_react57.useEffect(() => {
+  import_react58.useEffect(() => {
     if (!open)
       return;
     setDraft(draftOf(prefs));
     setTouched(new Set);
   }, [open]);
-  import_react57.useEffect(() => {
+  import_react58.useEffect(() => {
     if (!open)
       return;
     const now = draftOf(prefs);
@@ -76025,7 +76046,7 @@ function SettingsDialog({
       maxSide: touched.has("maxSide") ? d.maxSide : now.maxSide
     }));
   }, [prefs]);
-  const ids = { quality: import_react57.useId(), capped: import_react57.useId(), maxSide: import_react57.useId() };
+  const ids = { quality: import_react58.useId(), capped: import_react58.useId(), maxSide: import_react58.useId() };
   const qualityWhy = imagePrefRefusal(IMAGE_PREF_KEYS.quality, draft.quality.trim());
   const maxSideWhy = draft.capped ? imagePrefRefusal(IMAGE_PREF_KEYS.maxSide, draft.maxSide.trim() || "x") : null;
   const valid = qualityWhy === null && maxSideWhy === null;
@@ -76203,7 +76224,7 @@ function isDefault(key, value) {
 }
 
 // src/kit/shell/LinkCheck.tsx
-var import_react58 = __toESM(require_react(), 1);
+var import_react59 = __toESM(require_react(), 1);
 var jsx_runtime54 = __toESM(require_jsx_runtime(), 1);
 var LINK_CHECK_PAUSE_MS = 1200;
 var LINK_CHECK_FALLBACK_MS = 300000;
@@ -76835,22 +76856,22 @@ function LinkCheck({
   onOpen,
   className
 }) {
-  const [data, setData] = import_react58.useState(null);
-  const [open, setOpen] = import_react58.useState(false);
-  const last = import_react58.useRef("");
-  const [pushed, setPushed] = import_react58.useState(0);
-  import_react58.useEffect(() => onFrame((f) => {
+  const [data, setData] = import_react59.useState(null);
+  const [open, setOpen] = import_react59.useState(false);
+  const last = import_react59.useRef("");
+  const [pushed, setPushed] = import_react59.useState(0);
+  import_react59.useEffect(() => onFrame((f) => {
     if (f.op === "context.changed")
       setPushed((n) => n + 1);
   }), [onFrame]);
-  const [tick, setTick] = import_react58.useState(0);
-  import_react58.useEffect(() => {
+  const [tick, setTick] = import_react59.useState(0);
+  import_react59.useEffect(() => {
     if (!connected)
       return;
     const i = setInterval(() => setTick((n) => n + 1), LINK_CHECK_FALLBACK_MS);
     return () => clearInterval(i);
   }, [connected]);
-  import_react58.useEffect(() => {
+  import_react59.useEffect(() => {
     if (!connected)
       return;
     let current = true;
@@ -77044,7 +77065,7 @@ function keptTheme(raw) {
 }
 
 // src/kit/shell/SearchBox.tsx
-var import_react59 = __toESM(require_react(), 1);
+var import_react60 = __toESM(require_react(), 1);
 var jsx_runtime56 = __toESM(require_jsx_runtime(), 1);
 var SEARCH_DEBOUNCE_MS = 140;
 var ASK_LIMIT = 30;
@@ -77079,18 +77100,18 @@ function SearchBox({
   onOpen,
   className
 }) {
-  const [query, setQuery] = import_react59.useState("");
-  const [open, setOpen] = import_react59.useState(false);
-  const [report, setReport] = import_react59.useState(null);
-  const [failure, setFailure] = import_react59.useState(null);
-  const [active, setActive] = import_react59.useState(0);
-  const [focusSeq, setFocusSeq] = import_react59.useState(0);
-  const box = import_react59.useRef(null);
-  const field = import_react59.useRef(null);
-  const listId = import_react59.useId();
+  const [query, setQuery] = import_react60.useState("");
+  const [open, setOpen] = import_react60.useState(false);
+  const [report, setReport] = import_react60.useState(null);
+  const [failure, setFailure] = import_react60.useState(null);
+  const [active, setActive] = import_react60.useState(0);
+  const [focusSeq, setFocusSeq] = import_react60.useState(0);
+  const box = import_react60.useRef(null);
+  const field = import_react60.useRef(null);
+  const listId = import_react60.useId();
   const mac = onMac();
   const q = query.trim();
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     const onKey = (e) => {
       if (!isSearchShortcut(e))
         return;
@@ -77102,13 +77123,13 @@ function SearchBox({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     if (focusSeq === 0)
       return;
     field.current?.focus();
     field.current?.select();
   }, [focusSeq]);
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     const onDown = (e) => {
       if (box.current && !box.current.contains(e.target))
         setOpen(false);
@@ -77116,7 +77137,7 @@ function SearchBox({
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
   }, []);
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     if (q === "") {
       setReport(null);
       setFailure(null);
@@ -77146,7 +77167,7 @@ function SearchBox({
   const grouped = groupResults(fresh?.results ?? []);
   const results = grouped.ordered;
   const showing = open && q !== "";
-  const choose = import_react59.useCallback((r) => {
+  const choose = import_react60.useCallback((r) => {
     setOpen(false);
     field.current?.blur();
     onOpen(r);
@@ -77172,7 +77193,7 @@ function SearchBox({
         choose(r);
     }
   };
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     if (!showing)
       return;
     document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
@@ -77515,7 +77536,7 @@ function TopBar({
 }
 
 // src/kit/shell/useDaemonNotices.ts
-var import_react60 = __toESM(require_react(), 1);
+var import_react61 = __toESM(require_react(), 1);
 function useDaemonNotices({
   daemon,
   toasts,
@@ -77526,21 +77547,21 @@ function useDaemonNotices({
   collapsed
 }) {
   const { lastError, lastErrorTitle, lastErrorSeq, clearError, done } = daemon;
-  const endedToastAt = import_react60.useRef(0);
-  import_react60.useEffect(() => {
+  const endedToastAt = import_react61.useRef(0);
+  import_react61.useEffect(() => {
     if (lastError)
       setPendingShow(null);
   }, [lastError, setPendingShow]);
   const noticeOwned = notice !== undefined;
-  const ownedToast = import_react60.useRef(null);
+  const ownedToast = import_react61.useRef(null);
   const { dismiss: dismissToast } = toasts;
-  const letOwnedToastGo = import_react60.useCallback(() => {
+  const letOwnedToastGo = import_react61.useCallback(() => {
     if (ownedToast.current === null)
       return;
     dismissToast(ownedToast.current);
     ownedToast.current = null;
   }, [dismissToast]);
-  import_react60.useEffect(() => {
+  import_react61.useEffect(() => {
     if (!lastError)
       return;
     if (noticeOwned && lastError !== SESSION_ENDED) {
@@ -77559,7 +77580,7 @@ function useDaemonNotices({
     clearError();
   }, [lastError, lastErrorSeq, lastErrorTitle, clearError, toasts, noticeOwned, letOwnedToastGo]);
   const linkRefused = lastError !== null && lastErrorTitle === LINK_REFUSED;
-  import_react60.useEffect(() => {
+  import_react61.useEffect(() => {
     if (!linkRefused)
       return;
     const onKey = (e) => {
@@ -77569,13 +77590,13 @@ function useDaemonNotices({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [linkRefused, clearError]);
-  import_react60.useEffect(() => {
+  import_react61.useEffect(() => {
     if (!lastError || !collapsed.context)
       letOwnedToastGo();
   }, [lastError, collapsed.context, letOwnedToastGo]);
-  const moved = import_react60.useMemo(() => done?.of === "move" ? { path: done.path, seq: done.seq } : null, [done]);
-  const created = import_react60.useMemo(() => done && (done.of === "doc.create" || done.of === "folder.create" || done.of === "bundle.create") ? { path: done.path, seq: done.seq } : null, [done]);
-  import_react60.useEffect(() => {
+  const moved = import_react61.useMemo(() => done?.of === "move" ? { path: done.path, seq: done.seq } : null, [done]);
+  const created = import_react61.useMemo(() => done && (done.of === "doc.create" || done.of === "folder.create" || done.of === "bundle.create") ? { path: done.path, seq: done.seq } : null, [done]);
+  import_react61.useEffect(() => {
     if (done?.stay === "rename")
       return;
     if (done?.of === "doc.create" || done?.of === "bundle.create")
@@ -77585,29 +77606,29 @@ function useDaemonNotices({
 }
 
 // src/kit/shell/useHeldSelection.ts
-var import_react61 = __toESM(require_react(), 1);
+var import_react62 = __toESM(require_react(), 1);
 function useHeldSelection({
   daemon,
   state,
   send
 }) {
-  const openDoc = import_react61.useMemo(() => state.docs.find((d) => d.slug === state.openDoc) ?? null, [state.docs, state.openDoc]);
+  const openDoc = import_react62.useMemo(() => state.docs.find((d) => d.slug === state.openDoc) ?? null, [state.docs, state.openDoc]);
   const openImage = state.openImage ?? null;
-  const [rawMain, setRawMain] = import_react61.useState(null);
+  const [rawMain, setRawMain] = import_react62.useState(null);
   const openOriginal = openDoc?.original ?? null;
-  const rawRef = import_react61.useRef(rawMain);
+  const rawRef = import_react62.useRef(rawMain);
   rawRef.current = rawMain;
-  import_react61.useEffect(() => {
+  import_react62.useEffect(() => {
     if (rawRef.current !== null && openOriginal !== rawRef.current)
       setRawMain(null);
   }, [openOriginal]);
-  const [selection, setSelection] = import_react61.useState(null);
-  const [clearSeq, setClearSeq] = import_react61.useState(0);
-  const [reveal, setReveal] = import_react61.useState(null);
-  const revealSeq = import_react61.useRef(0);
-  const selectionRef = import_react61.useRef(selection);
+  const [selection, setSelection] = import_react62.useState(null);
+  const [clearSeq, setClearSeq] = import_react62.useState(0);
+  const [reveal, setReveal] = import_react62.useState(null);
+  const revealSeq = import_react62.useRef(0);
+  const selectionRef = import_react62.useRef(selection);
   selectionRef.current = selection;
-  const onSelectionEvent = import_react61.useCallback((event) => {
+  const onSelectionEvent = import_react62.useCallback((event) => {
     const { held, clearPaint } = applySelectionEvent(selectionRef.current, event);
     selectionRef.current = held;
     setSelection(held);
@@ -77620,13 +77641,13 @@ function useHeldSelection({
   }, []);
   const shownDoc = openDoc?.slug ?? null;
   const shownVersion = openDoc?.active ?? null;
-  import_react61.useEffect(() => {
+  import_react62.useEffect(() => {
     onSelectionEvent({ type: "shown", doc: shownDoc, version: shownVersion });
   }, [shownDoc, shownVersion, onSelectionEvent]);
-  const [pointedAt, setPointedAt] = import_react61.useState(null);
+  const [pointedAt, setPointedAt] = import_react62.useState(null);
   const focusedNote = pointedAt && pointedAt.doc === shownDoc && pointedAt.version === shownVersion ? pointedAt.id : null;
   const pickedState = focusedNote === null ? undefined : openDoc?.notes.find((n) => n.id === focusedNote)?.resolved;
-  import_react61.useEffect(() => {
+  import_react62.useEffect(() => {
     if (!pointedAt || pickedState === undefined)
       return;
     if (pickedState && !pointedAt.resolved)
@@ -77634,11 +77655,11 @@ function useHeldSelection({
     else if (!pickedState && pointedAt.resolved)
       setPointedAt({ ...pointedAt, resolved: false });
   }, [pickedState, pointedAt]);
-  const [showResolvedNotes, setShowResolvedNotes] = import_react61.useState(false);
+  const [showResolvedNotes, setShowResolvedNotes] = import_react62.useState(false);
   const connected = daemon.connection === "open";
-  const docsRef = import_react61.useRef(state.docs);
+  const docsRef = import_react62.useRef(state.docs);
   docsRef.current = state.docs;
-  import_react61.useEffect(() => {
+  import_react62.useEffect(() => {
     if (!connected)
       return;
     if (!selection) {
@@ -77661,28 +77682,28 @@ function useHeldSelection({
       }
     });
   }, [selection, send, connected]);
-  const [pointedDocs, setPointedDocs] = import_react61.useState(null);
-  const reportSelection = import_react61.useCallback((s) => {
+  const [pointedDocs, setPointedDocs] = import_react62.useState(null);
+  const reportSelection = import_react62.useCallback((s) => {
     if (s.from !== s.to)
       setPointedDocs(null);
     onSelectionEvent({ type: "report", selection: s });
   }, [onSelectionEvent]);
-  const dropSelection = import_react61.useCallback(() => onSelectionEvent({ type: "drop" }), [onSelectionEvent]);
-  const pointDocs = import_react61.useCallback((p) => {
+  const dropSelection = import_react62.useCallback(() => onSelectionEvent({ type: "drop" }), [onSelectionEvent]);
+  const pointDocs = import_react62.useCallback((p) => {
     const next = p && (p.docs.length > 0 || p.label) ? p : null;
     if (next && selectionRef.current)
       onSelectionEvent({ type: "drop" });
     setPointedDocs(next);
   }, [onSelectionEvent]);
-  const [treeSelected, setTreeSelected] = import_react61.useState([]);
-  const [addedRefs, setAddedRefs] = import_react61.useState([]);
-  const addRef = import_react61.useCallback((ref) => setAddedRefs((rs) => rs.some((r) => r.path === ref.path) ? rs : [...rs, ref]), []);
-  const removeRef = import_react61.useCallback((path) => setAddedRefs((rs) => rs.filter((r) => r.path !== path)), []);
-  const clearRefs = import_react61.useCallback(() => setAddedRefs([]), []);
-  const requestReveal = import_react61.useCallback((target) => {
+  const [treeSelected, setTreeSelected] = import_react62.useState([]);
+  const [addedRefs, setAddedRefs] = import_react62.useState([]);
+  const addRef = import_react62.useCallback((ref) => setAddedRefs((rs) => rs.some((r) => r.path === ref.path) ? rs : [...rs, ref]), []);
+  const removeRef = import_react62.useCallback((path) => setAddedRefs((rs) => rs.filter((r) => r.path !== path)), []);
+  const clearRefs = import_react62.useCallback(() => setAddedRefs([]), []);
+  const requestReveal = import_react62.useCallback((target) => {
     setReveal({ ...target, seq: ++revealSeq.current });
   }, []);
-  const revealApplied = import_react61.useCallback((seq) => setReveal((r) => revealAfter(r, { type: "applied", seq })), []);
+  const revealApplied = import_react62.useCallback((seq) => setReveal((r) => revealAfter(r, { type: "applied", seq })), []);
   return {
     openDoc,
     openImage,
@@ -77711,7 +77732,7 @@ function useHeldSelection({
 }
 
 // src/kit/shell/usePaneKeys.ts
-var import_react62 = __toESM(require_react(), 1);
+var import_react63 = __toESM(require_react(), 1);
 function usePaneKeys({
   collapsed,
   collapse,
@@ -77720,15 +77741,15 @@ function usePaneKeys({
   floating,
   floatClosed
 }) {
-  const focusPane = import_react62.useCallback((pane) => {
+  const focusPane = import_react63.useCallback((pane) => {
     if (pane === "context" && collapsed.context)
       expand("context");
     if (pane === "chat" && collapsed.chat)
       expand("chat");
     requestAnimationFrame(() => document.querySelector(`[data-pane="${pane}"]`)?.focus());
   }, [collapsed.context, collapsed.chat, expand]);
-  const showChatTab = import_react62.useRef(() => {});
-  const focusComposer = import_react62.useCallback(() => {
+  const showChatTab = import_react63.useRef(() => {});
+  const focusComposer = import_react63.useCallback(() => {
     if (floating) {
       requestAnimationFrame(() => document.querySelector(FLOAT_INPUT)?.focus());
       return;
@@ -77738,8 +77759,8 @@ function usePaneKeys({
     showChatTab.current();
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('[data-pane="chat"] [data-slot="composer-input"]')?.focus()));
   }, [collapsed.chat, expand, floating]);
-  const rootRef = import_react62.useRef(null);
-  import_react62.useEffect(() => {
+  const rootRef = import_react63.useRef(null);
+  import_react63.useEffect(() => {
     const onKey = (e) => {
       const root = rootRef.current;
       if (!root)
@@ -77788,7 +77809,7 @@ function usePaneKeys({
 }
 
 // src/kit/shell/useReveal.ts
-var import_react63 = __toESM(require_react(), 1);
+var import_react64 = __toESM(require_react(), 1);
 function useReveal({
   daemon,
   toasts,
@@ -77796,8 +77817,8 @@ function useReveal({
   openDoc,
   requestReveal
 }) {
-  const [pendingShow, setPendingShow] = import_react63.useState(null);
-  const openAt = import_react63.useCallback((path, at) => {
+  const [pendingShow, setPendingShow] = import_react64.useState(null);
+  const openAt = import_react64.useCallback((path, at) => {
     if (openDoc && openDoc.original === path) {
       setPendingShow(null);
       if (at)
@@ -77807,7 +77828,7 @@ function useReveal({
     setPendingShow(at ? { path, from: at.from, to: at.to, since: openDoc?.original ?? null } : null);
     send({ op: "open", path });
   }, [send, requestReveal, openDoc]);
-  const openResult = import_react63.useCallback((r) => {
+  const openResult = import_react64.useCallback((r) => {
     if (r.image) {
       setPendingShow(null);
       send({ op: "open", path: r.image });
@@ -77815,7 +77836,7 @@ function useReveal({
     }
     openAt(r.path, r.kind === "text" && r.from !== undefined && r.to !== undefined ? { from: r.from, to: r.to } : undefined);
   }, [openAt, send]);
-  import_react63.useEffect(() => {
+  import_react64.useEffect(() => {
     if (!pendingShow)
       return;
     if (openDoc?.original !== pendingShow.path) {
@@ -77832,11 +77853,11 @@ function useReveal({
       ...pendingShow.heading ? { heading: pendingShow.heading } : {}
     });
   }, [pendingShow, openDoc, requestReveal]);
-  const openDocRef = import_react63.useRef(openDoc);
+  const openDocRef = import_react64.useRef(openDoc);
   openDocRef.current = openDoc;
   const { onFrame: onDaemonFrame } = daemon;
   const { announce: announceToast } = toasts;
-  import_react63.useEffect(() => onDaemonFrame((frame) => {
+  import_react64.useEffect(() => onDaemonFrame((frame) => {
     if (frame.op !== "link.target")
       return;
     const f = frame;
@@ -77857,7 +77878,7 @@ function useReveal({
 }
 
 // src/kit/shell/useRightColumn.ts
-var import_react64 = __toESM(require_react(), 1);
+var import_react65 = __toESM(require_react(), 1);
 
 // src/kit/workspace/waiting.ts
 function askOutstanding(note, chat) {
@@ -78073,12 +78094,12 @@ function useRightColumn({
   const openNotes = notes.filter((n) => !n.resolved);
   const tasks = state.tasks;
   const outstanding = tasks.filter((t) => !isFinishedStatus(t.status));
-  const docName = import_react64.useCallback((slug) => state.docs.find((d) => d.slug === slug)?.name ?? slug, [state.docs]);
-  const pathName = import_react64.useCallback((path) => bundleLabelAt(state.context, path) ?? pathLabel(path), [state.context]);
+  const docName = import_react65.useCallback((slug) => state.docs.find((d) => d.slug === slug)?.name ?? slug, [state.docs]);
+  const pathName = import_react65.useCallback((path) => bundleLabelAt(state.context, path) ?? pathLabel(path), [state.context]);
   const heldHere = selection && openDoc && selection.doc === openDoc.slug && selection.version === openDoc.active ? selection : null;
   const agentListening = state.agentListening !== false;
   const owedNotes = state.notesWaiting ?? [];
-  const [askPressed, setAskPressed] = import_react64.useState(() => new Map);
+  const [askPressed, setAskPressed] = import_react65.useState(() => new Map);
   const notesAsked = askedAbout(owedNotes, state.docs, state.chat);
   if (daemon.connection === "open") {
     for (const [id, at] of askPressed)
@@ -78102,7 +78123,7 @@ function useRightColumn({
     if (sent !== null)
       setAskPressed((p) => new Map(p).set(noteId, state.chat.length));
   } : undefined;
-  const noteReplies = import_react64.useMemo(() => repliesByNote(state.chat), [state.chat]);
+  const noteReplies = import_react65.useMemo(() => repliesByNote(state.chat), [state.chat]);
   const noteName = (noteId) => {
     for (const d of state.docs) {
       const n = d.notes.find((x) => x.id === noteId);
@@ -78136,7 +78157,7 @@ function useRightColumn({
   const pointedLabel = pointedDocs?.label ?? null;
   const dropPointed = () => pointDocs(null);
   const activePath = openDoc?.versions.find((v) => v.n === openDoc.active)?.path;
-  const treeRefs = import_react64.useMemo(() => rowRefs(state.context, treeSelected), [state.context, treeSelected]);
+  const treeRefs = import_react65.useMemo(() => rowRefs(state.context, treeSelected), [state.context, treeSelected]);
   const parts = messageParts({
     selection: attachable !== null && !pointedDocs,
     pointed: pointedDocs?.inAppPart ? [] : pointedDocs?.docs ?? [],
@@ -78214,14 +78235,14 @@ function useRightColumn({
 }
 
 // src/kit/shell/useRightTab.ts
-var import_react65 = __toESM(require_react(), 1);
+var import_react66 = __toESM(require_react(), 1);
 function useRightTab({
   storage,
   tabs,
   showChatTab
 }) {
   const TAB_KEY = "tab";
-  const [panelId, setPanelIdState] = import_react65.useState(() => storage.getItem(TAB_KEY));
+  const [panelId, setPanelIdState] = import_react66.useState(() => storage.getItem(TAB_KEY));
   const setPanelId = (id) => {
     setPanelIdState(id);
     storage.setItem(TAB_KEY, id);
@@ -78232,7 +78253,7 @@ function useRightTab({
 }
 
 // src/kit/shell/useShellColumns.ts
-var import_react66 = __toESM(require_react(), 1);
+var import_react67 = __toESM(require_react(), 1);
 var PANES = ["context", "centre", "chat"];
 var HANDLE_REACH = 6;
 function useShellColumns({
@@ -78240,25 +78261,25 @@ function useShellColumns({
   storageKey,
   state
 }) {
-  const storage = import_react66.useMemo(() => storageProp ?? localShellStorage(storageKey), [storageProp, storageKey]);
-  const layoutStorage = import_react66.useMemo(() => guardedLayoutStorage(storage, "panes", PANES), [storage]);
+  const storage = import_react67.useMemo(() => storageProp ?? localShellStorage(storageKey), [storageProp, storageKey]);
+  const layoutStorage = import_react67.useMemo(() => guardedLayoutStorage(storage, "panes", PANES), [storage]);
   const layout = an({ id: "panes", panelIds: [...PANES], storage: layoutStorage });
-  const [collapsed, setCollapsed] = import_react66.useState(() => collapsedSides(layout.defaultLayout));
-  const collapsedRef = import_react66.useRef(collapsed);
+  const [collapsed, setCollapsed] = import_react67.useState(() => collapsedSides(layout.defaultLayout));
+  const collapsedRef = import_react67.useRef(collapsed);
   collapsedRef.current = collapsed;
-  const reopening = import_react66.useRef(new Set);
-  const openSizesRef = import_react66.useRef(decodeOpenSizes(readKept(storage.getItem, OPEN_KEY) ?? undefined));
+  const reopening = import_react67.useRef(new Set);
+  const openSizesRef = import_react67.useRef(decodeOpenSizes(readKept(storage.getItem, OPEN_KEY) ?? undefined));
   const contextPanel = fn();
   const chatPanel = fn();
-  const panelFor = import_react66.useCallback((side) => (side === "context" ? contextPanel : chatPanel).current, [contextPanel, chatPanel]);
-  const collapse = import_react66.useCallback((side) => {
+  const panelFor = import_react67.useCallback((side) => (side === "context" ? contextPanel : chatPanel).current, [contextPanel, chatPanel]);
+  const collapse = import_react67.useCallback((side) => {
     const panel = panelFor(side);
     if (!panel || panel.isCollapsed())
       return false;
     panel.collapse();
     return true;
   }, [panelFor]);
-  const expand = import_react66.useCallback((side) => {
+  const expand = import_react67.useCallback((side) => {
     const panel = panelFor(side);
     if (!panel?.isCollapsed())
       return false;
@@ -78303,12 +78324,12 @@ function useShellColumns({
     else
       collapse(side);
   };
-  const focusNext = import_react66.useRef(null);
-  const toggleFrom = import_react66.useCallback((side, act, then) => {
+  const focusNext = import_react67.useRef(null);
+  const toggleFrom = import_react67.useCallback((side, act, then) => {
     const acted = act === "collapse" ? collapse(side) : expand(side);
     focusNext.current = acted ? then ?? `[data-column-control="${side}-${act === "collapse" ? "reopen" : "collapse"}"]` : null;
   }, [collapse, expand]);
-  import_react66.useEffect(() => {
+  import_react67.useEffect(() => {
     const sel = focusNext.current;
     if (!sel)
       return;
@@ -78318,7 +78339,7 @@ function useShellColumns({
     focusNext.current = null;
     el.focus();
   });
-  const onLayoutChanged = import_react66.useCallback((next, meta) => {
+  const onLayoutChanged = import_react67.useCallback((next, meta) => {
     layout.onLayoutChanged(next, meta);
     const panels = { context: contextPanel.current, chat: chatPanel.current };
     const now = collapsedFrom(next, panels);
@@ -78338,17 +78359,17 @@ function useShellColumns({
       storage.setItem(OPEN_KEY, encodeOpenSizes(remembered));
     }
   }, [layout, storage, contextPanel, chatPanel]);
-  const columns = import_react66.useMemo(() => ({
+  const columns = import_react67.useMemo(() => ({
     collapsed: { context: collapsed.context, chat: collapsed.chat },
     collapse: (side) => void collapse(side),
     expand: (side) => void expand(side)
   }), [collapsed.context, collapsed.chat, collapse, expand]);
-  const [quietWanted, setQuiet] = import_react66.useState(false);
+  const [quietWanted, setQuiet] = import_react67.useState(false);
   const quiet = quietWanted && !state.openImage;
   const fade = quiet ? QUIET_FADE : undefined;
   const newestMessage = lastMessageId(state.chat);
-  const [seenMessage, setSeenMessage] = import_react66.useState(newestMessage);
-  import_react66.useEffect(() => {
+  const [seenMessage, setSeenMessage] = import_react67.useState(newestMessage);
+  import_react67.useEffect(() => {
     if (!collapsed.chat && seenMessage !== newestMessage)
       setSeenMessage(newestMessage);
   }, [collapsed.chat, newestMessage, seenMessage]);
@@ -78455,31 +78476,31 @@ function ShellBody({
   const { send } = daemon;
   const toasts = useToastStore();
   const restoreCommand = `${state.launcher ? `${state.launcher} ` : ""}open --restore ${state.sessionId}`;
-  const [endPhase, setEndPhase] = import_react67.useState(null);
+  const [endPhase, setEndPhase] = import_react68.useState(null);
   const ended = daemon.connection === "ended";
-  const endedBefore = import_react67.useRef(ended);
-  import_react67.useEffect(() => {
+  const endedBefore = import_react68.useRef(ended);
+  import_react68.useEffect(() => {
     if (ended && !endedBefore.current)
       setEndPhase("ended");
     endedBefore.current = ended;
   }, [ended]);
-  const [endNotice, setEndNotice] = import_react67.useState(null);
-  import_react67.useEffect(() => {
+  const [endNotice, setEndNotice] = import_react68.useState(null);
+  import_react68.useEffect(() => {
     if (endPhase === "ending" && daemon.connection !== "open" && !ended) {
       setEndPhase("confirm");
       setEndNotice(UNREACHABLE);
     }
   }, [endPhase, daemon.connection, ended]);
-  const chipRef = import_react67.useRef(null);
-  const [settingsOpen, setSettingsOpen] = import_react67.useState(false);
-  const [theme, setThemeState] = import_react67.useState(() => readAppliedTheme());
-  const setTheme = import_react67.useCallback((next) => {
+  const chipRef = import_react68.useRef(null);
+  const [settingsOpen, setSettingsOpen] = import_react68.useState(false);
+  const [theme, setThemeState] = import_react68.useState(() => readAppliedTheme());
+  const setTheme = import_react68.useCallback((next) => {
     applyTheme(next);
     setThemeState(next);
     storageProp?.setItem(THEME_KEY, next);
   }, [storageProp]);
   const themeKept = keptTheme(storageProp?.getItem(THEME_KEY));
-  import_react67.useEffect(() => {
+  import_react68.useEffect(() => {
     if (themeKept && themeKept !== readAppliedTheme()) {
       applyTheme(themeKept);
       setThemeState(themeKept);
@@ -78505,20 +78526,20 @@ function ShellBody({
     fade,
     chatUnseen
   } = useShellColumns({ storageProp, storageKey, state });
-  const [draft, setDraft] = import_react67.useState("");
-  const [floatClosed, setFloatClosedState] = import_react67.useState(() => decodeFloatClosed(readKept(storage.getItem, FLOAT_KEY)));
-  const setFloatClosed = import_react67.useCallback((closed) => {
+  const [draft, setDraft] = import_react68.useState("");
+  const [floatClosed, setFloatClosedState] = import_react68.useState(() => decodeFloatClosed(readKept(storage.getItem, FLOAT_KEY)));
+  const setFloatClosed = import_react68.useCallback((closed) => {
     setFloatClosedState(closed);
     storage.setItem(FLOAT_KEY, encodeFloatClosed(closed));
   }, [storage]);
-  const chatWasCollapsed = import_react67.useRef(collapsed.chat);
-  import_react67.useEffect(() => {
+  const chatWasCollapsed = import_react68.useRef(collapsed.chat);
+  import_react68.useEffect(() => {
     if (chatWasCollapsed.current && !collapsed.chat && floatClosed)
       setFloatClosed(false);
     chatWasCollapsed.current = collapsed.chat;
   }, [collapsed.chat, floatClosed, setFloatClosed]);
   const floating = floatShown(collapsed, floatClosed);
-  const [dock, setDock] = import_react67.useState(null);
+  const [dock, setDock] = import_react68.useState(null);
   const floatIcon = floatOnRail(collapsed, floatClosed);
   const sessionLabel = `session ${state.sessionId}${daemon.connection === "ended" ? " (ended)" : ""}`;
   const { focusPane, showChatTab, focusComposer, rootRef } = usePaneKeys({
@@ -78561,10 +78582,10 @@ function ShellBody({
     openDoc,
     requestReveal
   });
-  const [imageLinks, setImageLinks] = import_react67.useState(null);
+  const [imageLinks, setImageLinks] = import_react68.useState(null);
   const openImagePath = openImage?.path ?? null;
   const { request } = daemon;
-  import_react67.useEffect(() => {
+  import_react68.useEffect(() => {
     if (openImagePath === null) {
       setImageLinks(null);
       return;
@@ -78593,7 +78614,7 @@ function ShellBody({
     collapsedRef,
     collapsed
   });
-  const workspace = import_react67.useMemo(() => ({
+  const workspace = import_react68.useMemo(() => ({
     daemon,
     state,
     openDoc,
@@ -78662,7 +78683,7 @@ function ShellBody({
   } : null;
   const userHome = state.userHome || null;
   const contextEntries = state.context;
-  const askDescribe = import_react67.useCallback((path) => {
+  const askDescribe = import_react68.useCallback((path) => {
     const set = contextEntries.find((e) => e.membership === "mirrored" && path.startsWith(`${e.root}/`));
     const shown = set ? `${set.label}/${path.slice(set.root.length + 1)}` : tildify(path, userHome);
     send({
@@ -78673,7 +78694,7 @@ function ShellBody({
       about: { path }
     });
   }, [send, userHome, contextEntries]);
-  import_react67.useEffect(() => {
+  import_react68.useEffect(() => {
     setTreeSelected((rows) => {
       if (rows.length === 0)
         return rows;
@@ -79486,10 +79507,10 @@ function scriptoriumTextOffer(daemon, noFrontmatter) {
 }
 
 // src/scriptorium/surface/useMapView.tsx
-var import_react70 = __toESM(require_react(), 1);
+var import_react71 = __toESM(require_react(), 1);
 
 // src/scriptorium/surface/MapView.tsx
-var import_react69 = __toESM(require_react(), 1);
+var import_react70 = __toESM(require_react(), 1);
 
 // node_modules/d3-force/src/center.js
 function center_default(x, y) {
@@ -80463,14 +80484,14 @@ function manyBody_default() {
   return force;
 }
 // src/scriptorium/surface/forceLayout.ts
-var import_react68 = __toESM(require_react(), 1);
+var import_react69 = __toESM(require_react(), 1);
 var bodyRadius = (linksIn) => 5 + Math.min(11, Math.sqrt(linksIn) * 2.4);
 function useForceLayout(nodes, edges, size, enabled) {
-  const [positions, setPositions] = import_react68.useState(new Map);
-  const sim = import_react68.useRef(null);
-  const bodies = import_react68.useRef(new Map);
-  const [dragging, setDragging] = import_react68.useState(null);
-  import_react68.useEffect(() => {
+  const [positions, setPositions] = import_react69.useState(new Map);
+  const sim = import_react69.useRef(null);
+  const bodies = import_react69.useRef(new Map);
+  const [dragging, setDragging] = import_react69.useState(null);
+  import_react69.useEffect(() => {
     if (!enabled || nodes.length === 0) {
       sim.current?.stop();
       sim.current = null;
@@ -80493,7 +80514,7 @@ function useForceLayout(nodes, edges, size, enabled) {
       simulation.stop();
     };
   }, [nodes, edges, size.width, size.height, enabled]);
-  const onDragStart = import_react68.useCallback((path, at) => {
+  const onDragStart = import_react69.useCallback((path, at) => {
     const body = bodies.current.get(path);
     if (!body)
       return;
@@ -80502,7 +80523,7 @@ function useForceLayout(nodes, edges, size, enabled) {
     body.fy = at.y;
     sim.current?.alphaTarget(0.3).restart();
   }, []);
-  const onDragMove = import_react68.useCallback((at) => {
+  const onDragMove = import_react69.useCallback((at) => {
     if (!dragging)
       return;
     const body = bodies.current.get(dragging);
@@ -80511,7 +80532,7 @@ function useForceLayout(nodes, edges, size, enabled) {
     body.fx = at.x;
     body.fy = at.y;
   }, [dragging]);
-  const onDragEnd = import_react68.useCallback(() => {
+  const onDragEnd = import_react69.useCallback(() => {
     if (!dragging)
       return;
     const body = bodies.current.get(dragging);
@@ -80587,10 +80608,10 @@ function MapView({
   onOpenDoc,
   onClose
 }) {
-  const root = import_react69.useRef(null);
-  const close = import_react69.useRef(onClose);
+  const root = import_react70.useRef(null);
+  const close = import_react70.useRef(onClose);
   close.current = onClose;
-  import_react69.useEffect(() => {
+  import_react70.useEffect(() => {
     const onKey = (e) => {
       if (e.key !== "Escape" || e.defaultPrevented)
         return;
@@ -80605,15 +80626,15 @@ function MapView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const [hover, setHover] = import_react69.useState(null);
-  const [alwaysEdges, setAlwaysEdges] = import_react69.useState(null);
-  const { placed, width, height, headings } = import_react69.useMemo(() => graph ? layout(graph.nodes) : { placed: [], width: 0, height: 0, headings: new Map }, [graph]);
-  const at = import_react69.useMemo(() => new Map(placed.map((p) => [p.path, p])), [placed]);
-  const drawn = import_react69.useMemo(() => (graph?.edges ?? []).filter((e) => at.has(e.from) && at.has(e.to)), [graph, at]);
+  const [hover, setHover] = import_react70.useState(null);
+  const [alwaysEdges, setAlwaysEdges] = import_react70.useState(null);
+  const { placed, width, height, headings } = import_react70.useMemo(() => graph ? layout(graph.nodes) : { placed: [], width: 0, height: 0, headings: new Map }, [graph]);
+  const at = import_react70.useMemo(() => new Map(placed.map((p) => [p.path, p])), [placed]);
+  const drawn = import_react70.useMemo(() => (graph?.edges ?? []).filter((e) => at.has(e.from) && at.has(e.to)), [graph, at]);
   const links = drawn.reduce((sum, e) => sum + e.count, 0);
   const dense = links > DENSE_EDGES;
   const showAll = alwaysEdges ?? !dense;
-  const connected = import_react69.useMemo(() => {
+  const connected = import_react70.useMemo(() => {
     if (!hover)
       return null;
     const set = new Set([hover]);
@@ -80627,7 +80648,7 @@ function MapView({
   }, [hover, drawn]);
   const lit = (path) => connected === null || connected.has(path);
   const forceSize = { width: 1500, height: 1000 };
-  const force = useForceLayout(import_react69.useMemo(() => (graph?.nodes ?? []).map((n) => ({ path: n.path, linksIn: n.linksIn })), [graph]), import_react69.useMemo(() => drawn.map((e) => ({ from: e.from, to: e.to })), [drawn]), forceSize, mode === "force");
+  const force = useForceLayout(import_react70.useMemo(() => (graph?.nodes ?? []).map((n) => ({ path: n.path, linksIn: n.linksIn })), [graph]), import_react70.useMemo(() => drawn.map((e) => ({ from: e.from, to: e.to })), [drawn]), forceSize, mode === "force");
   return /* @__PURE__ */ jsx_runtime60.jsxs("div", {
     ref: root,
     "data-slot": "map",
@@ -80888,7 +80909,7 @@ function ForceCanvas({
   showAll,
   onOpen
 }) {
-  const svg = import_react69.useRef(null);
+  const svg = import_react70.useRef(null);
   const { positions, onDragStart, onDragMove, onDragEnd, dragging } = force;
   const at = (e) => {
     const box = svg.current?.getBoundingClientRect();
@@ -81036,12 +81057,12 @@ var MAP_VIEW = "scriptorium.map";
 var MAP_LABEL = "Show the map of this set";
 var messageOf = (e) => e instanceof Error ? e.message : String(e);
 function useMapView(daemon) {
-  const [showing, setShowing] = import_react70.useState(null);
-  const [active, setActive] = import_react70.useState(false);
-  const [mode, setMode] = import_react70.useState("columns");
+  const [showing, setShowing] = import_react71.useState(null);
+  const [active, setActive] = import_react71.useState(false);
+  const [mode, setMode] = import_react71.useState("columns");
   const { request, send, state } = daemon;
-  const asked = import_react70.useRef(0);
-  const fetch2 = import_react70.useCallback((entry) => {
+  const asked = import_react71.useRef(0);
+  const fetch2 = import_react71.useCallback((entry) => {
     const seq = ++asked.current;
     setShowing({ entryId: entry.id, graph: null });
     const keep = (next) => {
@@ -81055,18 +81076,18 @@ function useMapView(daemon) {
   }, [request]);
   const entry = showing ? state?.context.find((e) => e.id === showing.entryId) : undefined;
   const gone = showing !== null && state !== null && entry === undefined;
-  import_react70.useEffect(() => {
+  import_react71.useEffect(() => {
     if (!gone)
       return;
     asked.current++;
     setShowing(null);
     setActive(false);
   }, [gone]);
-  const show = import_react70.useCallback((e) => {
+  const show = import_react71.useCallback((e) => {
     fetch2(e);
     setActive(true);
   }, [fetch2]);
-  const appView = import_react70.useMemo(() => {
+  const appView = import_react71.useMemo(() => {
     if (!showing || !entry)
       return;
     return {
@@ -81096,7 +81117,7 @@ function useMapView(daemon) {
       })
     };
   }, [showing, entry, active, mode, fetch2, send]);
-  const menuActions = import_react70.useCallback(({ kind, entry }) => kind === "entry" && entry && !singleDoc(entry) ? [
+  const menuActions = import_react71.useCallback(({ kind, entry }) => kind === "entry" && entry && !singleDoc(entry) ? [
     {
       id: MAP_VIEW,
       label: MAP_LABEL,
@@ -81206,18 +81227,18 @@ function scriptoriumEndWarning(state) {
 }
 function Frame({ daemon }) {
   const { state, send } = daemon;
-  const prefs = import_react71.useRef(state?.prefs ?? NO_PREFS);
+  const prefs = import_react72.useRef(state?.prefs ?? NO_PREFS);
   prefs.current = state?.prefs ?? NO_PREFS;
-  const connection = import_react71.useRef(daemon.connection);
+  const connection = import_react72.useRef(daemon.connection);
   connection.current = daemon.connection;
-  const sendRef = import_react71.useRef(send);
+  const sendRef = import_react72.useRef(send);
   sendRef.current = send;
-  const storage = import_react71.useMemo(() => prefsStorage({
+  const storage = import_react72.useMemo(() => prefsStorage({
     read: () => prefs.current,
     write: (key, value) => sendRef.current({ op: "prefs.set", key, value }),
     ended: () => connection.current === "ended"
   }), []);
-  import_react71.useEffect(() => {
+  import_react72.useEffect(() => {
     const flush = () => storage.flush();
     window.addEventListener("pagehide", flush);
     return () => {
@@ -81225,15 +81246,15 @@ function Frame({ daemon }) {
       flush();
     };
   }, [storage]);
-  const hints = import_react71.useRef(new Map);
-  import_react71.useEffect(() => daemon.onFrame((f) => {
+  const hints = import_react72.useRef(new Map);
+  import_react72.useEffect(() => daemon.onFrame((f) => {
     if (f.op === "error" && typeof f.hint === "string" && typeof f.message === "string")
       hints.current.set(f.message, f.hint);
   }), [daemon.onFrame]);
   const userHome = state?.userHome || null;
-  const beforeMove = import_react71.useMemo(() => scriptoriumBeforeMove(daemon, { userHome }), [daemon.request, userHome]);
+  const beforeMove = import_react72.useMemo(() => scriptoriumBeforeMove(daemon, { userHome }), [daemon.request, userHome]);
   const noBlock = noFrontmatterOf(state);
-  const textOffer = import_react71.useMemo(() => scriptoriumTextOffer(daemon, noBlock), [daemon.request, noBlock]);
+  const textOffer = import_react72.useMemo(() => scriptoriumTextOffer(daemon, noBlock), [daemon.request, noBlock]);
   const ask = useAskLocation({
     entries: state?.context ?? NO_ENTRIES,
     userHome,
@@ -81244,12 +81265,12 @@ function Frame({ daemon }) {
     hint: MAKE_ROOM
   });
   const docMeta = docMetaOf(state);
-  const rowMarker = import_react71.useMemo(() => scriptoriumRowMarker(docMeta), [docMeta]);
+  const rowMarker = import_react72.useMemo(() => scriptoriumRowMarker(docMeta), [docMeta]);
   const map = useMapView(daemon);
   const hidden = state ? hiddenOf(state) : null;
-  const menuActions = import_react71.useCallback((t) => [...scriptoriumMenuActions(send, hidden ?? {})(t), ...map.menuActions(t)], [send, hidden, map.menuActions]);
-  const [showDiff, setShowDiff] = import_react71.useState(null);
-  const requestDiff = import_react71.useCallback((doc, against) => setShowDiff((was) => ({ doc, version: against, seq: (was?.seq ?? 0) + 1 })), []);
+  const menuActions = import_react72.useCallback((t) => [...scriptoriumMenuActions(send, hidden ?? {})(t), ...map.menuActions(t)], [send, hidden, map.menuActions]);
+  const [showDiff, setShowDiff] = import_react72.useState(null);
+  const requestDiff = import_react72.useCallback((doc, against) => setShowDiff((was) => ({ doc, version: against, seq: (was?.seq ?? 0) + 1 })), []);
   const notice = daemon.lastError ? [daemon.lastError, hints.current.get(daemon.lastError)].filter(Boolean).join(". To go on: ") : null;
   return /* @__PURE__ */ jsx_runtime62.jsx(WorkspaceShell, {
     daemon,
