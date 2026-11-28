@@ -5,7 +5,7 @@ description:
   The pane's header and its controls move to PaneHeader.tsx, rendering exactly
   as today.
 status: stable
-lifecycle: active
+lifecycle: review
 id: 01a20f86-9dc7-71e7-9c8f-bf60ff08a8ac
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
