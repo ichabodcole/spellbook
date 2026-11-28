@@ -74,7 +74,7 @@ export function createViews(n: ViewsNeeds) {
 
   /** The snapshot; `pre` is the app's view when the caller already asked for it. */
   const viewState = (pre?: { appState: unknown }): PublicState => {
-    const base = session.view();
+    const base = session.views.view();
     return {
       app: app.name,
       ...(app.title ? { appTitle: app.title } : {}),
@@ -96,7 +96,7 @@ export function createViews(n: ViewsNeeds) {
       }),
       // The same rule for notes, over the whole conversation: a reply that
       // answers a note may be older than the chat a snapshot carries.
-      notesWaiting: notesWaiting(session.noteFacts(), session.messages(), Date.now(), {
+      notesWaiting: notesWaiting(session.notes.noteFacts(), session.chats.messages(), Date.now(), {
         acknowledgedUntil: acknowledgedUntil(),
         stallMs: opts.stallMs,
       }),
@@ -178,7 +178,7 @@ export function createViews(n: ViewsNeeds) {
 
   /** A line in the chat. */
   const line = (text: string, about?: MessageAbout): Message => {
-    const m = session.addMessage({
+    const m = session.chats.addMessage({
       from: "system",
       type: "info",
       text,
@@ -196,13 +196,13 @@ export function createViews(n: ViewsNeeds) {
    * to `--doc`.
    */
   const announce = (text: string, fact: Record<string, unknown> = {}, agentText = text) => {
-    const m = session.addMessage({ from: "system", type: "info", text });
+    const m = session.chats.addMessage({ from: "system", type: "info", text });
     core.emit("system", { text: agentText, ts: m.ts, ...fact });
     core.broadcastState();
   };
 
   const revealPath = (raw: string): string => {
-    const target = session.revealTarget(raw);
+    const target = session.places.revealTarget(raw);
     const argv = revealCommand(platform, target);
     if (!argv)
       throw new SessionError(`no file manager to reveal in on this system (${platform})`, 409);
