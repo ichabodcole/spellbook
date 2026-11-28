@@ -16274,7 +16274,7 @@ function commandLine(argv) {
 }
 
 // src/kit/workspace/server.ts
-import { closeSync as closeSync8, existsSync as existsSync13, readFileSync as readFileSync20, statSync as statSync20, unlinkSync as unlinkSync4 } from "fs";
+import { closeSync as closeSync8, existsSync as existsSync13, readFileSync as readFileSync20, statSync as statSync21, unlinkSync as unlinkSync4 } from "fs";
 import { basename as basename23, dirname as dirname27, extname as extname7, isAbsolute as isAbsolute17, join as join28, relative as relative18, sep as sep26 } from "path";
 import { parseArgs as nodeParseArgs } from "util";
 
@@ -20218,479 +20218,67 @@ function createMessages(n) {
   };
 }
 
-// src/kit/workspace/daemon/prefs.ts
-import { readFileSync as readFileSync4 } from "fs";
-function createPrefs(n) {
-  const { core, prefsFile } = n;
-  const PREF_KEY = /^[a-z][a-z0-9:._-]{0,63}$/;
-  const PREF_VALUE_MAX = 4096;
-  const PREF_KEYS_MAX = 64;
-  const readPrefs = () => {
-    const out = {};
-    try {
-      const raw = JSON.parse(readFileSync4(prefsFile, "utf8"));
-      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-        for (const [k, v] of Object.entries(raw))
-          if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX)
-            out[k] = v;
-      }
-    } catch {}
-    return out;
-  };
-  const setPrefs = (entries) => {
-    for (const [key, value] of Object.entries(entries)) {
-      if (!PREF_KEY.test(key) || typeof value !== "string" || value.length > PREF_VALUE_MAX)
-        throw new SessionError(`refused pref ${JSON.stringify(key)}`, 400);
-      const why = imagePrefRefusal(key, value);
-      if (why)
-        throw new SessionError(why, 400);
-    }
-    const current = readPrefs();
-    const next = { ...current, ...entries };
-    if (Object.entries(entries).every(([k, v]) => current[k] === v))
-      return false;
-    if (Object.keys(next).length > PREF_KEYS_MAX && Object.keys(next).length > Object.keys(current).length)
-      throw new SessionError(`refused prefs ${Object.keys(entries).join(", ")}: ${PREF_KEYS_MAX} keys already kept`, 400);
-    writeFileAtomic(prefsFile, `${JSON.stringify(next, null, 2)}
+// src/kit/workspace/daemon/picker.ts
+import { statSync as statSync20 } from "fs";
+
+// src/kit/workspace/picker.ts
+function appleScript(kind, prompt, defaultName) {
+  const quoted = prompt.replace(/["\\]/g, "");
+  if (kind === "save") {
+    const name = (defaultName ?? "").replace(/["\\\n]/g, "");
+    return [
+      `set chosen to choose file name with prompt "${quoted}"${name ? ` default name "${name}"` : ""}`,
+      "return POSIX path of chosen"
+    ].join(`
 `);
-    core.broadcastState();
-    return true;
-  };
-  return { readPrefs, setPrefs };
+  }
+  const choose = kind === "file" ? `choose file with prompt "${quoted}" with multiple selections allowed` : `{choose folder with prompt "${quoted}"}`;
+  return [
+    `set chosen to ${choose}`,
+    'set out to ""',
+    "repeat with f in chosen",
+    "set out to out & POSIX path of f & linefeed",
+    "end repeat",
+    "return out"
+  ].join(`
+`);
 }
-
-// src/kit/workspace/selection.ts
-function selectionOnScreen(sel, screen) {
-  if (!sel || !screen)
-    return null;
-  return sel.doc === screen.doc && sel.version === screen.version ? sel : null;
-}
-
-// src/kit/workspace/daemon/presence.ts
-function createPresence(n) {
-  const { core, session, opts } = n;
-  let selection = null;
-  const screen = () => {
-    const d = session.openDocSlug ? session.documents.findDoc(session.openDocSlug) : undefined;
-    return d ? { doc: d.slug, version: d.active } : null;
-  };
-  const heldSelection = () => {
-    selection = selectionOnScreen(selection, screen());
-    return selection;
-  };
-  let agentTails = 0;
-  let agentHeldUntil = 0;
-  let agentGraceTimer = null;
-  const agentGraceMs = opts.agentGraceMs ?? AGENT_GRACE_MS;
-  const agentOnceGraceMs = opts.agentOnceGraceMs ?? AGENT_ONCE_GRACE_MS;
-  const agentListening = () => agentTails > 0 || performance.now() < agentHeldUntil;
-  const presenceMaybeChanged = () => {
-    if (!core.closed() && agentListening() !== core.presenceShown())
-      core.broadcastState();
-  };
-  const holdAgent = (ms) => {
-    if (core.closed())
-      return;
-    agentHeldUntil = Math.max(agentHeldUntil, performance.now() + ms);
-    if (agentGraceTimer)
-      clearTimeout(agentGraceTimer);
-    agentGraceTimer = setTimeout(() => {
-      agentGraceTimer = null;
-      presenceMaybeChanged();
-    }, agentHeldUntil - performance.now() + 5);
-    agentGraceTimer.unref?.();
-    presenceMaybeChanged();
-  };
-  const agentTailOpened = () => {
-    agentTails++;
-    agentHeldUntil = 0;
-    if (agentGraceTimer)
-      clearTimeout(agentGraceTimer);
-    agentGraceTimer = null;
-    presenceMaybeChanged();
-  };
-  const agentTailClosed = (woken) => {
-    agentTails = Math.max(0, agentTails - 1);
-    if (agentTails > 0)
-      return;
-    holdAgent(woken ? agentOnceGraceMs : agentGraceMs);
-  };
-  return {
-    heldSelection,
-    select: (sel) => {
-      selection = selectionOnScreen(sel, screen());
-    },
-    agentListening,
-    agentGraceMs: () => agentGraceMs,
-    holdAgent,
-    agentTailOpened,
-    agentTailClosed,
-    stop() {
-      if (agentGraceTimer)
-        clearTimeout(agentGraceTimer);
-    }
-  };
-}
-
-// src/kit/workspace/reveal.ts
-import { dirname as dirname3 } from "path";
-function revealCommand(platform, path) {
+function pickerCommand(platform, kind, prompt, zenityAt, defaultName) {
   if (platform === "darwin")
-    return ["open", "-R", path];
-  if (platform === "linux")
-    return ["xdg-open", dirname3(path)];
+    return ["osascript", "-e", appleScript(kind, prompt, defaultName)];
+  if (platform === "win32")
+    return null;
+  if (zenityAt && kind === "save")
+    return [
+      zenityAt,
+      "--file-selection",
+      "--save",
+      "--confirm-overwrite",
+      ...defaultName ? [`--filename=${defaultName}`] : [],
+      `--title=${prompt}`
+    ];
+  if (zenityAt)
+    return [
+      zenityAt,
+      "--file-selection",
+      ...kind === "folder" ? ["--directory"] : ["--multiple"],
+      `--separator=
+`,
+      `--title=${prompt}`
+    ];
   return null;
 }
-
-// src/kit/workspace/daemon/views.ts
-function createViews(n) {
-  const {
-    core,
-    session,
-    opts,
-    app,
-    sessionId,
-    mode,
-    platform,
-    agentListening,
-    heldSelection,
-    engine,
-    acknowledgedUntil,
-    history,
-    relinkView,
-    readPrefs,
-    userHome,
-    hasPicker,
-    appCtx
-  } = n;
-  const viewState = (pre) => {
-    const base = session.views.view();
-    return {
-      app: app.name,
-      ...app.title ? { appTitle: app.title } : {},
-      sessionId,
-      dir: session.dir,
-      ...session.hasHome ? { workspace: session.workspace } : {},
-      mode,
-      agentListening: agentListening(),
-      context: base.context,
-      docs: base.docs,
-      openDoc: base.openDoc,
-      openImage: base.openImage,
-      selection: heldSelection(),
-      chat: base.chat,
-      tasks: engine.view(),
-      waiting: waitingOn(base.chat, Date.now(), {
-        acknowledgedUntil: acknowledgedUntil(),
-        stallMs: opts.stallMs
-      }),
-      notesWaiting: notesWaiting(session.notes.noteFacts(), session.chats.messages(), Date.now(), {
-        acknowledgedUntil: acknowledgedUntil(),
-        stallMs: opts.stallMs
-      }),
-      history: history.view(),
-      ...((offer) => offer ? { relink: offer } : {})(relinkView()),
-      prefs: readPrefs(),
-      userHome,
-      picker: hasPicker,
-      ...app.launcher ? { launcher: app.launcher } : {},
-      appState: pre ? pre.appState : opts.appState?.(appCtx()) ?? null
-    };
-  };
-  const viewSent = new WeakMap;
-  const sendState = (ws, state, view, frames) => {
-    const same = view !== null && viewSent.get(ws) === view;
-    let text;
-    if (same) {
-      if (frames.same === undefined) {
-        const { appState: _, ...rest } = state;
-        const marked = { ...rest, appStateUnchanged: true };
-        frames.same = JSON.stringify({ op: "state", state: marked });
-      }
-      text = frames.same;
-    } else {
-      const whole = state;
-      frames.full ??= JSON.stringify({ op: "state", state: whole });
-      text = frames.full;
-    }
-    try {
-      const n = ws.send(text);
-      if (view === null || n === 0)
-        viewSent.delete(ws);
-      else
-        viewSent.set(ws, view);
-    } catch {
-      viewSent.delete(ws);
-    }
-  };
-  const refreshAppView = () => {
-    const sockets = core.sockets();
-    if (!opts.appState || sockets.size === 0)
-      return;
-    let appState;
-    try {
-      appState = opts.appState(appCtx()) ?? null;
-    } catch (e) {
-      process.stderr.write(`${app.name}: appState: ${e}
-`);
-      return;
-    }
-    const view = JSON.stringify(appState);
-    let stale = false;
-    for (const ws of sockets)
-      if (viewSent.get(ws) !== view)
-        stale = true;
-    if (!stale)
-      return;
-    core.markPresenceShown();
-    const state = viewState({ appState });
-    const frames = {};
-    for (const ws of sockets)
-      sendState(ws, state, view, frames);
-  };
-  const line = (text, about) => {
-    const m = session.chats.addMessage({
-      from: "system",
-      type: "info",
-      text,
-      ...about ? { about } : {}
-    });
-    core.broadcastState();
-    return m;
-  };
-  const announce = (text, fact = {}, agentText = text) => {
-    const m = session.chats.addMessage({ from: "system", type: "info", text });
-    core.emit("system", { text: agentText, ts: m.ts, ...fact });
-    core.broadcastState();
-  };
-  const revealPath = (raw) => {
-    const target = session.places.revealTarget(raw);
-    const argv = revealCommand(platform, target);
-    if (!argv)
-      throw new SessionError(`no file manager to reveal in on this system (${platform})`, 409);
-    if (opts.reveal)
-      opts.reveal(argv);
-    else {
-      const [cmd, ...args] = argv;
-      Bun.spawn([cmd, ...args], { stdio: ["ignore", "ignore", "ignore"] }).unref();
-    }
-    return target;
-  };
-  return { viewState, sendState, refreshAppView, line, announce, revealPath };
+function parsePickerOutput(stdout) {
+  return stdout.split(`
+`).map((l) => l.trim()).filter((l) => l.startsWith("/")).map((l) => l.length > 1 && l.endsWith("/") ? l.slice(0, -1) : l);
+}
+function wasCancelled(exitCode, stdout) {
+  return exitCode !== 0 && parsePickerOutput(stdout).length === 0;
 }
 
-// src/kit/workspace/daemon/watching.ts
-import { watch } from "fs";
-import { join as join9 } from "path";
-
-// src/kit/lib/json.ts
-class Stop extends Error {
-  at;
-  problem;
-  constructor(at, problem) {
-    super(problem);
-    this.at = at;
-    this.problem = problem;
-  }
-}
-var WS = new Set([" ", "\t", `
-`, "\r"]);
-function shown(ch) {
-  if (ch === undefined)
-    return "the end of the text";
-  if (ch === `
-` || ch === "\r")
-    return "a line break";
-  if (ch === "\t")
-    return "a tab";
-  const code = ch.charCodeAt(0);
-  if (code < 32)
-    return `the control character U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
-  if (code === BOM)
-    return "a byte-order mark";
-  if (ch === '"')
-    return "a quote mark";
-  return `"${ch}"`;
-}
-var BOM = 65279;
-var VALUE_START = /^["{[\-0-9tfn]/;
-function validate(text) {
-  let i = 0;
-  const skip = () => {
-    while (i < text.length && WS.has(text[i]))
-      i++;
-  };
-  const unexpected = (expected) => {
-    const ch = text[i];
-    if (ch === undefined)
-      throw new Stop(i, `the text ends too soon: expected ${expected}`);
-    if (ch === "/" && (text[i + 1] === "/" || text[i + 1] === "*"))
-      throw new Stop(i, "comments are not allowed in JSON");
-    if (ch === "'")
-      throw new Stop(i, "strings must use double quotes, not single quotes");
-    if (ch.charCodeAt(0) === BOM)
-      throw new Stop(i, "the file starts with an invisible byte-order mark (U+FEFF): delete the first character, or save the file as UTF-8 without a BOM");
-    throw new Stop(i, `found ${shown(ch)}, expected ${expected}`);
-  };
-  const string = () => {
-    const start = i;
-    i++;
-    for (;; ) {
-      const ch = text[i];
-      if (ch === undefined)
-        throw new Stop(start, "this string is never closed");
-      if (ch === '"') {
-        i++;
-        return;
-      }
-      if (ch.charCodeAt(0) < 32)
-        throw new Stop(i, ch === `
-` || ch === "\r" ? "a line break inside a string: close the string first, or write \\n" : `${shown(ch)} inside a string must be escaped`);
-      if (ch === "\\") {
-        const e = text[i + 1];
-        if (e !== undefined && '"\\/bfnrt'.includes(e)) {
-          i += 2;
-          continue;
-        }
-        if (e === "u") {
-          const hex = text.slice(i + 2, i + 6);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex))
-            throw new Stop(i, "\\u must be followed by four hex digits");
-          i += 6;
-          continue;
-        }
-        if (e === undefined)
-          throw new Stop(start, "this string is never closed");
-        throw new Stop(i, `"\\${e}" is not an escape JSON knows`);
-      }
-      i++;
-    }
-  };
-  const number = () => {
-    const start = i;
-    const m = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(text.slice(i));
-    if (!m || m[0] === "-" || m[0] === "")
-      throw new Stop(start, "this is not a number JSON knows");
-    i += m[0].length;
-    const next = text[i];
-    if (next !== undefined && /[0-9.eE+-]/.test(next))
-      throw new Stop(start, "this is not a number JSON knows");
-  };
-  const literal = (word) => {
-    if (text.startsWith(word, i)) {
-      i += word.length;
-      return;
-    }
-    throw new Stop(i, `found ${shown(text[i])} where ${word} was expected`);
-  };
-  const stack = [];
-  const value = (expected = "a value") => {
-    skip();
-    const ch = text[i];
-    switch (ch) {
-      case "{":
-      case "[":
-        stack.push(ch);
-        i++;
-        return "open";
-      case '"':
-        string();
-        return "done";
-      case "t":
-        literal("true");
-        return "done";
-      case "f":
-        literal("false");
-        return "done";
-      case "n":
-        literal("null");
-        return "done";
-      default:
-        if (ch === "-" || ch !== undefined && ch >= "0" && ch <= "9") {
-          number();
-          return "done";
-        }
-        return unexpected(expected);
-    }
-  };
-  skip();
-  if (i >= text.length)
-    throw new Stop(i, "the file is empty: a JSON file holds one value, such as {}");
-  if (text.startsWith("---", i))
-    throw new Stop(i, "a JSON file has no frontmatter: remove the --- block");
-  let state = value();
-  let fresh = state === "open";
-  while (stack.length > 0) {
-    const top = stack[stack.length - 1];
-    const close = top === "{" ? "}" : "]";
-    const ended = i;
-    skip();
-    if (fresh) {
-      fresh = false;
-      if (text[i] === close) {
-        i++;
-        stack.pop();
-        continue;
-      }
-    } else {
-      if (text[i] === close) {
-        i++;
-        stack.pop();
-        continue;
-      }
-      if (text[i] !== "," && VALUE_START.test(text.slice(i, i + 1)))
-        throw new Stop(ended, `a "," is missing here, after the ${top === "{" ? "property" : "item"} before it`);
-      if (text[i] !== ",")
-        unexpected(top === "{" ? `"," or "}" after a property` : `"," or "]" after an item`);
-      const comma = i;
-      i++;
-      skip();
-      if (text[i] === close)
-        throw new Stop(comma, `a comma before "${close}" is not allowed in JSON`);
-    }
-    if (top === "{") {
-      skip();
-      if (text[i] !== '"')
-        unexpected("a property name in double quotes");
-      string();
-      skip();
-      if (text[i] !== ":")
-        unexpected('":" after the property name');
-      i++;
-    }
-    state = value();
-    if (state === "open")
-      fresh = true;
-  }
-  skip();
-  if (i < text.length)
-    unexpected("nothing after the end of the JSON value");
-}
-function placeOf(text, offset) {
-  let line = 1;
-  let start = 0;
-  for (let k = 0;k < offset && k < text.length; k++)
-    if (text[k] === `
-`) {
-      line++;
-      start = k + 1;
-    }
-  return { line, column: offset - start + 1 };
-}
-function jsonProblem(text) {
-  try {
-    validate(text);
-    return null;
-  } catch (e) {
-    if (!(e instanceof Stop))
-      throw e;
-    const offset = Math.min(e.at, text.length);
-    return { ...placeOf(text, offset), offset, problem: e.problem };
-  }
-}
-function describeJsonProblem(p) {
-  return `line ${p.line}, column ${p.column}: ${p.problem}`;
-}
+// src/kit/workspace/session.ts
+import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync18 } from "fs";
+import { basename as basename22, isAbsolute as isAbsolute15, join as join26, resolve as resolve16, sep as sep25 } from "path";
 
 // src/kit/workspace/images.ts
 import { randomUUID } from "crypto";
@@ -20724,11 +20312,11 @@ import {
   writeFileSync as writeFileSync3,
   writeSync
 } from "fs";
-import { dirname as dirname5, resolve as resolve4 } from "path";
+import { dirname as dirname4, resolve as resolve4 } from "path";
 
 // src/kit/workspace/noHome.ts
 import { lstatSync as lstatSync3, readlinkSync, realpathSync as realpathSync2 } from "fs";
-import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join7, parse as parse2, relative as relative3, resolve as resolve3, sep as sep3 } from "path";
+import { basename as basename3, dirname as dirname3, isAbsolute as isAbsolute3, join as join7, parse as parse2, relative as relative3, resolve as resolve3, sep as sep3 } from "path";
 var hasHomeWorkspace = (app) => app.homeWorkspace !== false;
 var DEFAULT_LOCATION_HINT = "name a folder inside a set (`state` lists the sets), or add a folder that exists with `add <folder>`";
 var locationHint = (app) => app.locationHint ?? DEFAULT_LOCATION_HINT;
@@ -20779,7 +20367,7 @@ function notAddedWhole(path, sessionsRoot, appHome) {
   const home = realOr(homeDir());
   if (at === home)
     return `${path} is your home folder, which is not added whole`;
-  if (at === dirname4(at) || home.startsWith(at + sep3))
+  if (at === dirname3(at) || home.startsWith(at + sep3))
     return `${path} holds your home folder, which is not added whole`;
   const sessions = realOr(sessionsRoot);
   if (at === sessions || at.startsWith(sessions + sep3))
@@ -20797,7 +20385,7 @@ var MAX_LINKS = 40;
 function onDisk(p) {
   const raw = isAbsolute3(p) ? p : `${process.cwd()}${sep3}${p}`;
   if (isPlainFile(raw))
-    return join7(onDisk(dirname4(raw)), basename3(raw));
+    return join7(onDisk(dirname3(raw)), basename3(raw));
   try {
     return realpathSync2(raw);
   } catch {}
@@ -20810,7 +20398,7 @@ function onDisk(p) {
     if (name === "" || name === ".")
       continue;
     if (name === "..") {
-      at = dirname4(at);
+      at = dirname3(at);
       continue;
     }
     const next = join7(at, name);
@@ -20847,7 +20435,7 @@ function exceptionOf(own) {
       return null;
   } catch {}
   const real = onDisk(written);
-  const expected = own.exceptReal ?? join7(onDisk(dirname4(written)), basename3(written));
+  const expected = own.exceptReal ?? join7(onDisk(dirname3(written)), basename3(written));
   return real === expected ? { written, real } : null;
 }
 var ownRoots = (own) => [
@@ -20887,7 +20475,7 @@ function notASet(path, own) {
     return inside;
   const at = onDisk(path);
   const home = onDisk(homeDir());
-  if (at === dirname4(at))
+  if (at === dirname3(at))
     return `${path} is the top of the disk, which is not added whole`;
   if (at !== home && within(home, at))
     return `${path} holds your home folder, which is not added whole`;
@@ -21021,7 +20609,7 @@ function deviceOf(p) {
     try {
       return statSync3(at).dev;
     } catch {
-      const up = dirname5(at);
+      const up = dirname4(at);
       if (up === at)
         return null;
       at = up;
@@ -21959,666 +21547,8 @@ function pruneThumbs(sessionDir, keep, now = Date.now()) {
   return gone;
 }
 
-// src/kit/workspace/daemon/watching.ts
-function createWatching(n) {
-  const { core, session, opts, app, refreshAppView, line, announce, docName } = n;
-  const { send, emit, broadcastState } = core;
-  const watchers = new Map;
-  const pending = new Map;
-  let contextChanged = null;
-  let contextChangedSince = 0;
-  const cueContextChanged = () => {
-    if (contextChanged)
-      clearTimeout(contextChanged);
-    else
-      contextChangedSince = performance.now();
-    const capLeft = contextChangedSince + CONTEXT_CHANGED_MAX_WAIT_MS - performance.now();
-    contextChanged = setTimeout(() => {
-      contextChanged = null;
-      if (core.closed())
-        return;
-      send({ op: "context.changed" });
-      pruneImageThumbs();
-      refreshAppView();
-    }, Math.max(0, Math.min(CONTEXT_CHANGED_SETTLE_MS, capLeft)));
-    contextChanged.unref?.();
-  };
-  const pruneImageThumbs = () => {
-    try {
-      pruneThumbs(session.dir, session.media.imageStamps());
-    } catch {}
-  };
-  const onFs = (abs, inContext = true) => {
-    if (inContext)
-      cueContextChanged();
-    const t = pending.get(abs);
-    if (t)
-      clearTimeout(t);
-    pending.set(abs, setTimeout(() => {
-      pending.delete(abs);
-      let evs = [];
-      try {
-        evs = session.reconcile.onFileEvents(abs);
-      } catch (e) {
-        process.stderr.write(`${app.name}: watcher: ${e}
-`);
-      }
-      for (const ev of evs)
-        handleFileEvent(ev);
-      const prev = rechecks.get(abs);
-      if (prev)
-        clearTimeout(prev);
-      rechecks.set(abs, setTimeout(() => {
-        rechecks.delete(abs);
-        if (core.closed())
-          return;
-        try {
-          for (const gone of session.reconcile.originalsUnder(abs))
-            handleFileEvent(gone);
-        } catch (e) {
-          process.stderr.write(`${app.name}: watcher: ${e}
-`);
-        }
-      }, MISSING_RECHECK_MS));
-    }, WATCH_SETTLE_MS));
-  };
-  const rechecks = new Map;
-  let resync = null;
-  const resyncSoon = () => {
-    if (resync)
-      clearTimeout(resync);
-    resync = setTimeout(() => {
-      resync = null;
-      if (!core.closed())
-        syncWatchers();
-    }, CONTEXT_CHANGED_SETTLE_MS);
-    resync.unref();
-  };
-  const syncWatchers = () => {
-    const want = new Map(session.contextPart.watchRoots().map((r) => [`${r.recursive ? "R" : "F"}:${r.watch}>${r.path}`, r]));
-    for (const [key, w] of watchers)
-      if (!want.has(key)) {
-        w.close();
-        watchers.delete(key);
-      }
-    for (const [key, r] of want) {
-      if (watchers.has(key))
-        continue;
-      try {
-        const inContext = r.path !== session.docsDir;
-        const w = (opts.watch ?? watch)(r.watch, { recursive: r.recursive }, (_event, name) => {
-          if (name && !r.recursive && r.entryId && name.toString() === "_meta")
-            resyncSoon();
-          if (name)
-            onFs(join9(r.path, name.toString()), inContext && !isDotPath(name.toString()));
-          else if (r.entryId)
-            onFs(r.path, inContext);
-        });
-        w.on("error", () => {});
-        watchers.set(key, w);
-      } catch {}
-    }
-  };
-  const announceOutside = (doc, version, path, preservedAs, preservedPath) => {
-    emit("version.created", {
-      doc,
-      version: preservedAs,
-      fromVersion: version,
-      by: "agent",
-      path: preservedPath,
-      preserved: true
-    });
-    announce(`v${version} of ${docName(doc)} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`, { fact: "active.outside", doc, version, path, preservedAs, preservedPath }, `v${version} of ${doc} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`);
-  };
-  const tellInvalidJson = (doc, version) => {
-    let p;
-    let view;
-    try {
-      p = session.documents.jsonProblemOf(doc, version);
-      view = session.views.doc(doc);
-    } catch {
-      return;
-    }
-    if (!p)
-      return;
-    const { name } = view;
-    const path = view.versions.find((v) => v.n === version)?.path ?? "";
-    emit("system", {
-      text: `v${version} of ${name} is not valid JSON (${describeJsonProblem(p)}). Save, and your activate and merge, refuse it until it parses: fix ${path}.`,
-      fact: "json.invalid",
-      doc,
-      version,
-      path,
-      line: p.line,
-      column: p.column,
-      problem: p.problem
-    });
-  };
-  const handleFileEvent = (ev) => {
-    switch (ev.kind) {
-      case "version.changed":
-        send({
-          op: "version.text",
-          doc: ev.doc,
-          version: ev.version,
-          text: ev.text,
-          origin: "remote"
-        });
-        broadcastState();
-        tellInvalidJson(ev.doc, ev.version);
-        return;
-      case "version.created":
-        emit("version.created", {
-          doc: ev.doc,
-          version: ev.version,
-          by: "agent",
-          path: ev.path,
-          adopted: true,
-          ...ev.renamedFrom !== undefined ? { renamedFrom: ev.renamedFrom } : {}
-        });
-        line(ev.renamedFrom !== undefined ? `A file written directly as v${ev.renamedFrom} of ${docName(ev.doc)} reused a number that was already taken, so it is kept as v${ev.version} (${ev.path}).` : `v${ev.version} of ${docName(ev.doc)} appeared (written directly to ${ev.path})`);
-        tellInvalidJson(ev.doc, ev.version);
-        return;
-      case "active.outside": {
-        announceOutside(ev.doc, ev.version, ev.path, ev.preservedAs, ev.preservedPath);
-        tellInvalidJson(ev.doc, ev.preservedAs);
-        return;
-      }
-      case "original.reloaded":
-        send({
-          op: "version.text",
-          doc: ev.doc,
-          version: ev.version,
-          text: ev.text,
-          origin: "remote"
-        });
-        announce(`${session.places.display(ev.original)} changed on disk: reloaded (you had no unsaved edits).`, {
-          fact: "original.reloaded",
-          doc: ev.doc
-        }, `${ev.original} changed on disk: reloaded (you had no unsaved edits).`);
-        return;
-      case "original.conflict":
-        announce(`${session.places.display(ev.original)} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`, { fact: "original.conflict", doc: ev.doc }, `${ev.original} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`);
-        return;
-      case "original.missing":
-        announce(ev.folder ? `${session.places.display(ev.original)} is gone from disk, and so is its folder (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save makes the folder and the file again only when asked.` : `${session.places.display(ev.original)} is gone from disk (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save recreates the file only when asked.`, { fact: "original.missing", doc: ev.doc, original: ev.original, folder: ev.folder });
-        return;
-      case "original.back":
-        announce(`${session.places.display(ev.original)} is back on disk, as it was.`, {
-          fact: "original.back",
-          doc: ev.doc,
-          original: ev.original
-        });
-        return;
-      case "tree":
-        broadcastState();
-        return;
-      case "bundle": {
-        send({ op: "bundle.changed", path: ev.path, file: ev.file });
-        emit("system", {
-          text: `${session.places.display(ev.file)} changed on disk, in ${session.places.display(ev.path)}.`,
-          fact: "bundle.changed",
-          path: ev.path,
-          file: ev.file
-        }, { wake: false });
-        broadcastState();
-        return;
-      }
-    }
-  };
-  return {
-    syncWatchers,
-    pruneImageThumbs,
-    handleFileEvent,
-    announceOutside,
-    tellInvalidJson,
-    closeWatchers() {
-      for (const w of watchers.values())
-        w.close();
-      watchers.clear();
-    },
-    stop() {
-      for (const w of watchers.values())
-        w.close();
-      watchers.clear();
-      for (const t of pending.values())
-        clearTimeout(t);
-      for (const t of rechecks.values())
-        clearTimeout(t);
-      if (contextChanged)
-        clearTimeout(contextChanged);
-      if (resync)
-        clearTimeout(resync);
-    }
-  };
-}
-
-// src/kit/workspace/doctor.ts
-var LINK_CHECK_VERB = "link-check";
-var PROFILE_CHECK_VERB = "profile-check";
-var RELATIONS_VERB = "relations";
-function parentOf(p) {
-  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-  return i <= 0 ? p.slice(0, 1) : p.slice(0, i);
-}
-function overlapMessage(o) {
-  return `The workspace folder (${o.workspace}) is ${o.same ? "the folder of" : "inside"} the set ${o.label}, so a file there belongs to both, and a drop on the list lands in the set. Set the workspace to a folder outside ${o.label}, such as ${parentOf(o.root)}, with the pencil in the sidebar or \`workspace <dir>\`, or remove ${o.label} from the context.`;
-}
-var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-function findings(c) {
-  const out = [];
-  for (const d of c.docs) {
-    if (d.exists)
-      continue;
-    out.push({
-      kind: "original.missing",
-      subject: d.original,
-      message: `${d.name} is in this session but its file is gone from disk. ${d.versions === 1 ? "1 version is" : `${d.versions} versions are`} still held here, and saving would recreate the file, once the human chooses to.`,
-      fix: "ask the human: Save in the document's banner would recreate the file, and Close puts it away",
-      count: d.versions
-    });
-  }
-  const o = c.overlap;
-  if (o)
-    out.push({
-      kind: "workspace.overlap",
-      subject: o.workspace,
-      message: overlapMessage(o),
-      fix: `ask the human to set the workspace to a folder outside ${o.label} (the pencil in the sidebar, or \`workspace <dir>\`), or to remove ${o.label} from the context`
-    });
-  for (const n of c.nodes) {
-    if (n.exists)
-      continue;
-    out.push({
-      kind: "context.ghost",
-      subject: n.path,
-      message: `${n.shown} is in the context but not on disk.`,
-      fix: "remove its entry from the context pane, or restore the file"
-    });
-  }
-  const l = c.links;
-  if (l && l.duplicates > 0) {
-    out.push({
-      kind: "names.shared",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.duplicates, "shared file name:", "shared file names:")} more than one document has it, so a link to that name may open the wrong one.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for the files and a suggested name for each; rename with \`rename\` only if the human agrees, then offer to update the links to the old name`,
-      count: l.duplicates
-    });
-  }
-  if (l && l.dangling > 0)
-    out.push({
-      kind: "links.dangling",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.dangling, "broken link:", "broken links:")} ${l.dangling === 1 ? "it points" : "they point"} at nothing in this session.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line, target as written and where it looked; a broken link is not an error, so fix or keep each one as the human prefers`,
-      count: l.dangling
-    });
-  if (l && l.unsupported > 0) {
-    const schemes = l.schemes.map((s) => `${s}:`).join(", ");
-    out.push({
-      kind: "links.unsupported",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.unsupported, "unsupported link:", "unsupported links:")} ${l.unsupported === 1 ? "it uses" : "they use"} a scheme nothing here opens${schemes ? ` (${schemes})` : ""}.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line and target as written; such a link names no file here, so it may need rewriting as a path, or keeping as it is`,
-      count: l.unsupported
-    });
-  }
-  if (l?.headings) {
-    out.push({
-      kind: "links.heading",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.headings, "link to a heading that is not there:", "links to a heading that is not there:")} ${l.headings === 1 ? "its document opens" : "their documents open"}, but no heading has that name.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each link and the nearest remaining heading (often the heading reworded); offer to update the anchor in a new version the human saves`,
-      count: l.headings
-    });
-  }
-  if (l?.proposed) {
-    out.push({
-      kind: "links.proposed",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.proposed, "broken link in a version you proposed:", "broken links in versions you proposed:")} activated as ${l.proposed === 1 ? "it is, it points" : "they are, they point"} at nothing, often because a move updated only the active version.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each one's \`proposed\` entry and its \`act\`: propose that version again with the link fixed (\`version-new --from vN\`), then delete the old proposal (\`version-delete vN\`)`,
-      count: l.proposed
-    });
-  }
-  const p = c.profiles;
-  if (p && p.broken > 0)
-    out.push({
-      kind: "profiles.broken",
-      subject: PROFILE_CHECK_VERB,
-      message: `${plural(p.broken, "broken profile file:", "broken profile files:")} ${p.broken === 1 ? "it does" : "they do"} not parse or ${p.broken === 1 ? "is" : "are"} not a usable schema, so documents of ${p.broken === 1 ? "its kind match" : "their kinds match"} no profile.`,
-      fix: `run \`${PROFILE_CHECK_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
-      count: p.broken
-    });
-  if (p && p.warnings > 0)
-    out.push({
-      kind: "profiles.warnings",
-      subject: PROFILE_CHECK_VERB,
-      message: `${plural(p.warnings, "profile warning", "profile warnings")} in ${plural(p.documents, "document", "documents")}: frontmatter that does not match its kind's profile.`,
-      fix: `run \`${PROFILE_CHECK_VERB}\` for each document, field and fix; offer to fix them in new versions, or to change the profile if the convention changed, as the human prefers`,
-      count: p.warnings
-    });
-  const r = c.relations;
-  if (r && r.broken > 0)
-    out.push({
-      kind: "relations.broken",
-      subject: RELATIONS_VERB,
-      message: `${plural(r.broken, "broken relation vocabulary file", "broken relation vocabulary files")} (_relations.json): until fixed, ${r.broken === 1 ? "it defines" : "they define"} no relation, and the relations declared above ${r.broken === 1 ? "it" : "them"} apply instead.`,
-      fix: `run \`${RELATIONS_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
-      count: r.broken
-    });
-  const folded = r?.folded ?? [];
-  const unread = (r?.warnings ?? 0) - folded.length;
-  if (r && unread > 0)
-    out.push({
-      kind: "relations.warnings",
-      subject: RELATIONS_VERB,
-      message: r.folded === undefined ? `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} ignored: one a relation does not read (perhaps a typo of label, means, symmetric, inverse or color), or a relation repeated in another case.` : `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} not read and ignored, perhaps a typo of label, means, symmetric, inverse or color.`,
-      fix: `run \`${RELATIONS_VERB}\` for each file's warnings; offer to fix the key in a new version the human saves`,
-      count: unread
-    });
-  if (folded.length > 0)
-    out.push({
-      kind: "relations.folded",
-      subject: RELATIONS_VERB,
-      message: `${plural(folded.length, "key", "keys")} in the relation vocabulary (_relations.json) ${folded.length === 1 ? "repeats" : "repeat"} an earlier key in another case, and ${folded.length === 1 ? "is" : "are"} ignored (a relation is read case-insensitively): ${folded.map((f) => `${f.key} in ${f.file}, after ${f.earlier}`).join("; ")}.`,
-      fix: "offer to merge each into the key that stands, or remove it, in a new version the human saves",
-      count: folded.length
-    });
-  return out;
-}
-var SUMMARY_LEAVES_OUT = [
-  "links.dangling",
-  "links.unsupported",
-  "links.proposed",
-  "names.shared",
-  "profiles.warnings",
-  "relations.warnings",
-  "relations.folded",
-  "workspace.overlap"
-];
-function summary(list) {
-  const said = list.filter((f) => !SUMMARY_LEAVES_OUT.includes(f.kind));
-  if (said.length === 0)
-    return null;
-  const byKind = new Map;
-  for (const f of said)
-    byKind.set(f.kind, (byKind.get(f.kind) ?? 0) + 1);
-  const label = {
-    "original.missing": ["missing file", "missing files"],
-    "context.ghost": ["ghost in the context", "ghosts in the context"],
-    "profiles.broken": ["broken profile file", "broken profile files"],
-    "relations.broken": ["broken relation vocabulary file", "broken relation vocabulary files"]
-  };
-  const parts = [...byKind].map(([kind, n]) => `${n} ${label[kind]?.[n === 1 ? 0 : 1] ?? kind}`);
-  return `Startup check: ${parts.join(", ")}. Run \`doctor\` for the detail.`;
-}
-
-// src/kit/workspace/events.ts
-var KIT_EVENT_TAIL = {
-  ready: "wake",
-  message: "wake",
-  waiting: "wake",
-  "doc.opened": "quiet",
-  "version.created": "wake",
-  "version.deleted": "wake",
-  activated: "wake",
-  saved: "quiet",
-  reverted: "wake",
-  merged: "wake",
-  "note.added": "wake",
-  "note.resolved": "wake",
-  "task.created": "wake",
-  "task.started": "wake",
-  "task.progress": "wake",
-  "task.done": "wake",
-  "task.failed": "wake",
-  "task.cancelled": "wake",
-  system: "wake",
-  doctor: "wake",
-  closed: "wake"
-};
-
-// src/kit/wire/heartbeat.ts
-var MAX_IDLE_TIMEOUT_SEC = 255;
-var DEFAULT_HEARTBEAT_MS = 15000;
-var MISSED_BEATS = 3;
-function tailIdleMs(beatMs) {
-  return beatMs * MISSED_BEATS;
-}
-
-// src/kit/workspace/heartbeat.ts
-var IDLE_TIMEOUT_SEC = MAX_IDLE_TIMEOUT_SEC;
-var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
-var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
-var AGENT_TAIL_PARAM = "agent";
-var AGENT_ONCE_PARAM = "once";
-var AGENT_ALL_PARAM = "all";
-var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
-
-// src/kit/workspace/history.ts
-class FollowError extends Error {
-  follow;
-  constructor(message, follow) {
-    super(message);
-    this.follow = follow;
-    this.name = "FollowError";
-  }
-}
-function reverseLinkEdits(edits) {
-  return edits.map((e) => ({
-    at: e.was,
-    was: e.at,
-    swaps: e.swaps.map(([a, b]) => [b, a])
-  }));
-}
-var base = (p) => p.split("/").pop() ?? p;
-var parent = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || "/";
-function planInverse(op, after) {
-  const fromName = (p) => after.names?.from ?? base(p ?? "");
-  const toName = (p) => after.names?.to ?? base(p ?? "");
-  switch (op.op) {
-    case "doc.create":
-      return {
-        label: `created ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: false }
-      };
-    case "folder.create":
-      return {
-        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true }
-      };
-    case "folder.add":
-      return {
-        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true }
-      };
-    case "set.make":
-      return after.inverse ? { label: after.inverse.label, inverse: after.inverse } : null;
-    case "import":
-      return {
-        label: `copied in ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: false }
-      };
-    case "bundle.create":
-      if (after.hash === undefined)
-        return null;
-      return {
-        label: `created ${toName(after.path)}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true, unchanged: after.hash }
-      };
-    case "duplicate":
-      if (after.hash === undefined)
-        return null;
-      return {
-        label: `duplicated ${fromName(after.from)} as ${toName(after.path)}`,
-        inverse: {
-          kind: "delete",
-          path: after.path ?? "",
-          dir: after.dir === true,
-          unchanged: after.hash
-        }
-      };
-    case "workspace.set":
-      return null;
-    case "move": {
-      if (after.path === undefined || after.from === undefined)
-        return null;
-      return {
-        label: `moved ${fromName(after.from)} into ${base(parent(after.path))}`,
-        inverse: { kind: "move", path: after.path, into: parent(after.from) }
-      };
-    }
-    case "rename": {
-      if (after.path === undefined || after.from === undefined)
-        return null;
-      return {
-        label: `renamed ${fromName(after.from)} to ${toName(after.path)}`,
-        inverse: {
-          kind: "rename",
-          path: after.path,
-          name: base(after.from),
-          ...after.title ? { title: { ...after.title.from !== undefined ? { to: after.title.from } : {} } } : {}
-        }
-      };
-    }
-  }
-}
-function deletesOf(act) {
-  const inv = act?.inverse;
-  if (inv?.kind === "delete")
-    return { path: inv.path, dir: inv.dir };
-  if (inv?.kind !== "app" || !inv.creates || inv.creates.length === 0)
-    return;
-  const [first, ...rest] = inv.creates;
-  return {
-    path: first.path,
-    dir: first.dir,
-    ...rest.length > 0 ? { also: rest.map((c) => c.path) } : {}
-  };
-}
-
-class History {
-  undos = [];
-  redos = [];
-  did(act) {
-    if (!act)
-      return;
-    this.undos.push(act);
-    this.redos = [];
-  }
-  peekUndo() {
-    return this.undos[this.undos.length - 1] ?? null;
-  }
-  peekRedo() {
-    return this.redos[this.redos.length - 1] ?? null;
-  }
-  tookUndo(redo) {
-    const act = this.undos.pop();
-    if (!act)
-      return;
-    if (redo)
-      this.redos.push(redo);
-  }
-  tookRedo(undo) {
-    const act = this.redos.pop();
-    if (!act)
-      return;
-    if (undo)
-      this.undos.push(undo);
-  }
-  dropUndo() {
-    return this.undos.pop() ?? null;
-  }
-  dropRedo() {
-    return this.redos.pop() ?? null;
-  }
-  view() {
-    const undo = this.peekUndo();
-    const redo = this.peekRedo();
-    const deletes = deletesOf(undo);
-    return {
-      canUndo: undo !== null,
-      canRedo: redo !== null,
-      ...undo ? { undoLabel: undo.label } : {},
-      ...redo ? { redoLabel: redo.label } : {},
-      ...deletes ? { undoDeletes: deletes } : {}
-    };
-  }
-  depth() {
-    return { undo: this.undos.length, redo: this.redos.length };
-  }
-}
-
-// src/kit/workspace/picker.ts
-function appleScript(kind, prompt, defaultName) {
-  const quoted = prompt.replace(/["\\]/g, "");
-  if (kind === "save") {
-    const name = (defaultName ?? "").replace(/["\\\n]/g, "");
-    return [
-      `set chosen to choose file name with prompt "${quoted}"${name ? ` default name "${name}"` : ""}`,
-      "return POSIX path of chosen"
-    ].join(`
-`);
-  }
-  const choose = kind === "file" ? `choose file with prompt "${quoted}" with multiple selections allowed` : `{choose folder with prompt "${quoted}"}`;
-  return [
-    `set chosen to ${choose}`,
-    'set out to ""',
-    "repeat with f in chosen",
-    "set out to out & POSIX path of f & linefeed",
-    "end repeat",
-    "return out"
-  ].join(`
-`);
-}
-function pickerCommand(platform, kind, prompt, zenityAt, defaultName) {
-  if (platform === "darwin")
-    return ["osascript", "-e", appleScript(kind, prompt, defaultName)];
-  if (platform === "win32")
-    return null;
-  if (zenityAt && kind === "save")
-    return [
-      zenityAt,
-      "--file-selection",
-      "--save",
-      "--confirm-overwrite",
-      ...defaultName ? [`--filename=${defaultName}`] : [],
-      `--title=${prompt}`
-    ];
-  if (zenityAt)
-    return [
-      zenityAt,
-      "--file-selection",
-      ...kind === "folder" ? ["--directory"] : ["--multiple"],
-      `--separator=
-`,
-      `--title=${prompt}`
-    ];
-  return null;
-}
-function parsePickerOutput(stdout) {
-  return stdout.split(`
-`).map((l) => l.trim()).filter((l) => l.startsWith("/")).map((l) => l.length > 1 && l.endsWith("/") ? l.slice(0, -1) : l);
-}
-function wasCancelled(exitCode, stdout) {
-  return exitCode !== 0 && parsePickerOutput(stdout).length === 0;
-}
-
-// src/kit/workspace/protocol/frames.ts
-var PICK_WANTS = [
-  "context-file",
-  "context-folder",
-  "choose-folder",
-  "choose-file"
-];
-// src/kit/workspace/session.ts
-import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync19 } from "fs";
-import { basename as basename22, isAbsolute as isAbsolute15, join as join27, resolve as resolve16, sep as sep25 } from "path";
-
 // src/kit/workspace/manifestMigrate.ts
-import { join as join10 } from "path";
+import { join as join9 } from "path";
 var PRE_MIGRATE_FILE = "manifest.pre-migrate.json";
 function migrateRefusal(app, sessionId, reason) {
   return `session ${sessionId} could not be converted for ${app}: ${reason}. Nothing was changed`;
@@ -22640,27 +21570,27 @@ function runManifestMigrate(hook, raw, at, refuse) {
   return { raw: m, migration: out };
 }
 function keepPreMigrate(dir, originalText, disk = sessionDiskAt(dir)) {
-  const kept = join10(dir, PRE_MIGRATE_FILE);
+  const kept = join9(dir, PRE_MIGRATE_FILE);
   disk.writeAtomic(kept, originalText);
   return kept;
 }
 
 // src/kit/workspace/session/names.ts
 import { lstatSync as lstatSync5, statSync as statSync5 } from "fs";
-import { basename as basename4, dirname as dirname6, join as join11, sep as sep4 } from "path";
+import { basename as basename4, dirname as dirname5, join as join10, sep as sep4 } from "path";
 function caseInsensitiveAt(path) {
   const flip = (s) => {
     const up = s.toUpperCase();
     return up !== s ? up : s.toLowerCase();
   };
-  for (let p = path;dirname6(p) !== p; p = dirname6(p)) {
+  for (let p = path;dirname5(p) !== p; p = dirname5(p)) {
     const name = basename4(p);
     const other = flip(name);
     if (other === name)
       continue;
     try {
       const a = statSync5(p);
-      const b = statSync5(join11(dirname6(p), other));
+      const b = statSync5(join10(dirname5(p), other));
       return a.ino === b.ino && a.dev === b.dev;
     } catch {
       return false;
@@ -22709,7 +21639,7 @@ function copyName(dir, name, ext) {
   for (let i = 1;i < 1 + COPY_NAME_TRIES; i++) {
     const suffix = i === 1 ? " copy" : ` copy ${i}`;
     const n = fitName(stem, `${suffix}${ext}`);
-    if (!entryAt(join11(dir, n)))
+    if (!entryAt(join10(dir, n)))
       return { name: n, suffix };
   }
   throw new SessionError(`no free name for a copy of ${name} is left in ${tilde(dir)}`, 409);
@@ -22755,7 +21685,218 @@ class Chats {
 }
 
 // src/kit/workspace/session/compare.ts
-import { readFileSync as readFileSync5 } from "fs";
+import { readFileSync as readFileSync4 } from "fs";
+
+// src/kit/lib/json.ts
+class Stop extends Error {
+  at;
+  problem;
+  constructor(at, problem) {
+    super(problem);
+    this.at = at;
+    this.problem = problem;
+  }
+}
+var WS = new Set([" ", "\t", `
+`, "\r"]);
+function shown(ch) {
+  if (ch === undefined)
+    return "the end of the text";
+  if (ch === `
+` || ch === "\r")
+    return "a line break";
+  if (ch === "\t")
+    return "a tab";
+  const code = ch.charCodeAt(0);
+  if (code < 32)
+    return `the control character U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
+  if (code === BOM)
+    return "a byte-order mark";
+  if (ch === '"')
+    return "a quote mark";
+  return `"${ch}"`;
+}
+var BOM = 65279;
+var VALUE_START = /^["{[\-0-9tfn]/;
+function validate(text) {
+  let i = 0;
+  const skip = () => {
+    while (i < text.length && WS.has(text[i]))
+      i++;
+  };
+  const unexpected = (expected) => {
+    const ch = text[i];
+    if (ch === undefined)
+      throw new Stop(i, `the text ends too soon: expected ${expected}`);
+    if (ch === "/" && (text[i + 1] === "/" || text[i + 1] === "*"))
+      throw new Stop(i, "comments are not allowed in JSON");
+    if (ch === "'")
+      throw new Stop(i, "strings must use double quotes, not single quotes");
+    if (ch.charCodeAt(0) === BOM)
+      throw new Stop(i, "the file starts with an invisible byte-order mark (U+FEFF): delete the first character, or save the file as UTF-8 without a BOM");
+    throw new Stop(i, `found ${shown(ch)}, expected ${expected}`);
+  };
+  const string = () => {
+    const start = i;
+    i++;
+    for (;; ) {
+      const ch = text[i];
+      if (ch === undefined)
+        throw new Stop(start, "this string is never closed");
+      if (ch === '"') {
+        i++;
+        return;
+      }
+      if (ch.charCodeAt(0) < 32)
+        throw new Stop(i, ch === `
+` || ch === "\r" ? "a line break inside a string: close the string first, or write \\n" : `${shown(ch)} inside a string must be escaped`);
+      if (ch === "\\") {
+        const e = text[i + 1];
+        if (e !== undefined && '"\\/bfnrt'.includes(e)) {
+          i += 2;
+          continue;
+        }
+        if (e === "u") {
+          const hex = text.slice(i + 2, i + 6);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex))
+            throw new Stop(i, "\\u must be followed by four hex digits");
+          i += 6;
+          continue;
+        }
+        if (e === undefined)
+          throw new Stop(start, "this string is never closed");
+        throw new Stop(i, `"\\${e}" is not an escape JSON knows`);
+      }
+      i++;
+    }
+  };
+  const number = () => {
+    const start = i;
+    const m = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(text.slice(i));
+    if (!m || m[0] === "-" || m[0] === "")
+      throw new Stop(start, "this is not a number JSON knows");
+    i += m[0].length;
+    const next = text[i];
+    if (next !== undefined && /[0-9.eE+-]/.test(next))
+      throw new Stop(start, "this is not a number JSON knows");
+  };
+  const literal = (word) => {
+    if (text.startsWith(word, i)) {
+      i += word.length;
+      return;
+    }
+    throw new Stop(i, `found ${shown(text[i])} where ${word} was expected`);
+  };
+  const stack = [];
+  const value = (expected = "a value") => {
+    skip();
+    const ch = text[i];
+    switch (ch) {
+      case "{":
+      case "[":
+        stack.push(ch);
+        i++;
+        return "open";
+      case '"':
+        string();
+        return "done";
+      case "t":
+        literal("true");
+        return "done";
+      case "f":
+        literal("false");
+        return "done";
+      case "n":
+        literal("null");
+        return "done";
+      default:
+        if (ch === "-" || ch !== undefined && ch >= "0" && ch <= "9") {
+          number();
+          return "done";
+        }
+        return unexpected(expected);
+    }
+  };
+  skip();
+  if (i >= text.length)
+    throw new Stop(i, "the file is empty: a JSON file holds one value, such as {}");
+  if (text.startsWith("---", i))
+    throw new Stop(i, "a JSON file has no frontmatter: remove the --- block");
+  let state = value();
+  let fresh = state === "open";
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    const close = top === "{" ? "}" : "]";
+    const ended = i;
+    skip();
+    if (fresh) {
+      fresh = false;
+      if (text[i] === close) {
+        i++;
+        stack.pop();
+        continue;
+      }
+    } else {
+      if (text[i] === close) {
+        i++;
+        stack.pop();
+        continue;
+      }
+      if (text[i] !== "," && VALUE_START.test(text.slice(i, i + 1)))
+        throw new Stop(ended, `a "," is missing here, after the ${top === "{" ? "property" : "item"} before it`);
+      if (text[i] !== ",")
+        unexpected(top === "{" ? `"," or "}" after a property` : `"," or "]" after an item`);
+      const comma = i;
+      i++;
+      skip();
+      if (text[i] === close)
+        throw new Stop(comma, `a comma before "${close}" is not allowed in JSON`);
+    }
+    if (top === "{") {
+      skip();
+      if (text[i] !== '"')
+        unexpected("a property name in double quotes");
+      string();
+      skip();
+      if (text[i] !== ":")
+        unexpected('":" after the property name');
+      i++;
+    }
+    state = value();
+    if (state === "open")
+      fresh = true;
+  }
+  skip();
+  if (i < text.length)
+    unexpected("nothing after the end of the JSON value");
+}
+function placeOf(text, offset) {
+  let line = 1;
+  let start = 0;
+  for (let k = 0;k < offset && k < text.length; k++)
+    if (text[k] === `
+`) {
+      line++;
+      start = k + 1;
+    }
+  return { line, column: offset - start + 1 };
+}
+function jsonProblem(text) {
+  try {
+    validate(text);
+    return null;
+  } catch (e) {
+    if (!(e instanceof Stop))
+      throw e;
+    const offset = Math.min(e.at, text.length);
+    return { ...placeOf(text, offset), offset, problem: e.problem };
+  }
+}
+function describeJsonProblem(p) {
+  return `line ${p.line}, column ${p.column}: ${p.problem}`;
+}
+
+// src/kit/workspace/session/compare.ts
 class Compare {
   core;
   documents;
@@ -22765,13 +21906,13 @@ class Compare {
   }
   sideText(d, side) {
     if (side === "original")
-      return readFileSync5(d.original, "utf8");
+      return readFileSync4(d.original, "utf8");
     this.documents.versionOrDie(d, side);
-    return readFileSync5(this.core.versionPath(d, side), "utf8");
+    return readFileSync4(this.core.versionPath(d, side), "utf8");
   }
   compare(opts) {
     const d = this.documents.docOrDie(opts.doc);
-    const left = readFileSync5(this.core.versionPath(d, d.active), "utf8");
+    const left = readFileSync4(this.core.versionPath(d, d.active), "utf8");
     if (opts.pick) {
       const sides = [
         "original",
@@ -22811,7 +21952,7 @@ class Compare {
     const missing = opts.hunks.filter((id) => !known.has(id));
     if (missing.length)
       throw new SessionError(`${d.slug} has no hunk ${missing.join(", ")} against ${sideName(opts.against, d.name)}: ` + `it has ${known.size === 0 ? "none" : `1..${Math.max(...known)}`}. Run diff again: ` + `the text changed under the numbers.`, 409);
-    const before = readFileSync5(this.core.versionPath(d, d.active), "utf8");
+    const before = readFileSync4(this.core.versionPath(d, d.active), "utf8");
     const text = applyHunks(before, payload.diff.hunks, opts.hunks);
     if (opts.json === "refuse" && docFormat(d.original) === "json") {
       const p = jsonProblem(text);
@@ -22832,14 +21973,14 @@ class Compare {
 }
 
 // src/kit/workspace/session/context.ts
-import { basename as basename6, dirname as dirname8, isAbsolute as isAbsolute5, join as join14, relative as relative5, resolve as resolve6, sep as sep7 } from "path";
+import { basename as basename6, dirname as dirname7, isAbsolute as isAbsolute5, join as join13, relative as relative5, resolve as resolve6, sep as sep7 } from "path";
 
 // src/kit/workspace/profiles.ts
-import { readdirSync as readdirSync5, readFileSync as readFileSync6, statSync as statSync6 } from "fs";
-import { basename as basename5, dirname as dirname7, isAbsolute as isAbsolute4, join as join12, relative as relative4, resolve as resolve5, sep as sep5 } from "path";
+import { readdirSync as readdirSync5, readFileSync as readFileSync5, statSync as statSync6 } from "fs";
+import { basename as basename5, dirname as dirname6, isAbsolute as isAbsolute4, join as join11, relative as relative4, resolve as resolve5, sep as sep5 } from "path";
 var META_DIR = "_meta";
 var PROFILES_NAME = "profiles";
-var PROFILES_DIR = join12(META_DIR, PROFILES_NAME);
+var PROFILES_DIR = join11(META_DIR, PROFILES_NAME);
 function listOf(dir) {
   try {
     return readdirSync5(dir);
@@ -22851,7 +21992,7 @@ function hasFolder(dir, name) {
   if (!listOf(dir).includes(name))
     return false;
   try {
-    return statSync6(join12(dir, name)).isDirectory();
+    return statSync6(join11(dir, name)).isDirectory();
   } catch {
     return false;
   }
@@ -23158,9 +22299,9 @@ function profileFolders(dir, root) {
   if (dir !== root && !dir.startsWith(root.endsWith(sep5) ? root : root + sep5))
     return [];
   const out = [];
-  for (let d = dir;; d = dirname7(d)) {
+  for (let d = dir;; d = dirname6(d)) {
     out.push(d);
-    if (d === root || dirname7(d) === d)
+    if (d === root || dirname6(d) === d)
       break;
   }
   return out;
@@ -23191,7 +22332,7 @@ class ProfileReader {
       return hit.read;
     let text;
     try {
-      text = readFileSync6(path, "utf8");
+      text = readFileSync5(path, "utf8");
     } catch (e) {
       const why = e && typeof e === "object" && "code" in e ? String(e.code) : String(e);
       return { broken: `cannot be read (${why})` };
@@ -23233,13 +22374,13 @@ class ProfileLookup {
     if (known)
       return known;
     const kinds = new Map;
-    const at = join12(dir, PROFILES_DIR);
-    const names = hasFolder(dir, META_DIR) && hasFolder(join12(dir, META_DIR), PROFILES_NAME) ? listOf(at) : [];
+    const at = join11(dir, PROFILES_DIR);
+    const names = hasFolder(dir, META_DIR) && hasFolder(join11(dir, META_DIR), PROFILES_NAME) ? listOf(at) : [];
     for (const name of names.sort()) {
       const kind = kindOfFile(name);
       if (kind === null)
         continue;
-      const load = this.load(join12(at, name), kind, root);
+      const load = this.load(join11(at, name), kind, root);
       if (load)
         kinds.set(kind, load);
     }
@@ -23270,11 +22411,11 @@ class ProfileLookup {
     return { path, kind, profile: { ...own.profile, shared, refs } };
   }
   follow(from, refs, root, chain, out) {
-    const named = (p) => relative4(dirname7(chain[0]), p) || basename5(p);
+    const named = (p) => relative4(dirname6(chain[0]), p) || basename5(p);
     const via = (to) => [...chain, to].map(named).join(" \u2192 ");
     const here = (own, why = own) => ({ why, blame: from, own });
     for (const ref of refs) {
-      const to = resolve5(dirname7(from), ref);
+      const to = resolve5(dirname6(from), ref);
       if (to !== root && !to.startsWith(root.endsWith(sep5) ? root : root + sep5))
         return here(`refers to ${JSON.stringify(ref)}, which is outside the folder the human opened`);
       if (chain.includes(to))
@@ -23343,8 +22484,8 @@ class ProfileLookup {
 }
 
 // src/kit/workspace/session/paths.ts
-import { lstatSync as lstatSync6, readdirSync as readdirSync6, readFileSync as readFileSync7, realpathSync as realpathSync4, statSync as statSync7 } from "fs";
-import { join as join13, sep as sep6 } from "path";
+import { lstatSync as lstatSync6, readdirSync as readdirSync6, readFileSync as readFileSync6, realpathSync as realpathSync4, statSync as statSync7 } from "fs";
+import { join as join12, sep as sep6 } from "path";
 function isFolder(p) {
   try {
     return statSync7(p).isDirectory();
@@ -23382,11 +22523,11 @@ var movedPairs = (from, to, sidecar, sidecarTo) => sidecar && sidecarTo ? [
 ] : [[from, to]];
 function treeHash(abs) {
   if (!lstatSync6(abs).isDirectory())
-    return contentHash(readFileSync7(abs, "utf8"));
+    return contentHash(readFileSync6(abs, "utf8"));
   const parts = [];
   const walk = (dir, rel) => {
     for (const name of readdirSync6(dir).sort()) {
-      const p = join13(dir, name);
+      const p = join12(dir, name);
       const r = rel === "" ? name : `${rel}/${name}`;
       const st = lstatSync6(p);
       if (st.isDirectory()) {
@@ -23395,7 +22536,7 @@ function treeHash(abs) {
       } else if (st.isSymbolicLink())
         parts.push(`${r}@`);
       else
-        parts.push(`${r}:${Bun.hash(readFileSync7(p)).toString(16)}`);
+        parts.push(`${r}:${Bun.hash(readFileSync6(p)).toString(16)}`);
     }
   };
   walk(abs, "");
@@ -23454,12 +22595,12 @@ class Context {
       const only = listedFile(e);
       if (only?.kind === "bundle")
         roots.push({ path: only.abs, watch: realOr3(only.abs), recursive: true, entryId: e.id });
-      const profiles = join14(e.root, PROFILES_DIR);
+      const profiles = join13(e.root, PROFILES_DIR);
       if (e.membership !== "mirrored" && isFolder(profiles))
         roots.push({ path: profiles, watch: realOr3(profiles), recursive: false });
     }
     for (const d of this.core.m.docs) {
-      const realDir = dirname8(realOr3(d.original));
+      const realDir = dirname7(realOr3(d.original));
       if (!roots.some((r) => r.watch === realDir && r.recursive === false) && !roots.some((r) => r.recursive && (realDir === r.watch || realDir.startsWith(r.watch + sep7))))
         roots.push({ path: realDir, watch: realDir, recursive: false });
     }
@@ -23474,7 +22615,7 @@ class Context {
     if (same)
       return { entry: same, added: false };
     if (probe.membership === "mirrored" && this.core.hasHome && overlapOf(this.core.workspace, [probe]))
-      throw new SessionError(`${probe.label} cannot be added as a set: its folder ${realOr3(this.core.workspace) === realOr3(probe.root) ? "is" : "holds"} the workspace folder (${tilde(this.core.workspace)}), so a file there would belong to both. Set the workspace to a folder outside it first, such as ${tilde(dirname8(probe.root))} (the pencil in the sidebar, or \`workspace <dir>\`)`, 409);
+      throw new SessionError(`${probe.label} cannot be added as a set: its folder ${realOr3(this.core.workspace) === realOr3(probe.root) ? "is" : "holds"} the workspace folder (${tilde(this.core.workspace)}), so a file there would belong to both. Set the workspace to a folder outside it first, such as ${tilde(dirname7(probe.root))} (the pencil in the sidebar, or \`workspace <dir>\`)`, 409);
     this.core.m.context.push(probe);
     const only = listedFile(probe);
     const sidecar = only?.kind === "image" ? this.sidecars.sidecarFileOf(only.abs) : null;
@@ -23500,7 +22641,7 @@ class Context {
     if (this.core.m.context.some((e) => e.id === entry.id))
       throw new GoneError(`${entry.label} (${entry.id}) is in the context already`, 409);
     const only = entry.membership === "listed" ? entry.nodes[0] : undefined;
-    const path = entry.membership === "mirrored" ? entry.root : only ? join14(entry.root, only.rel) : null;
+    const path = entry.membership === "mirrored" ? entry.root : only ? join13(entry.root, only.rel) : null;
     if (path === null)
       throw new GoneError(`${entry.label} (${entry.id}) shows nothing to put back`, 409);
     this.places.mayBeASetOrDie(path, true);
@@ -23641,8 +22782,8 @@ class Context {
 }
 
 // src/kit/workspace/session/documents.ts
-import { readFileSync as readFileSync8, statSync as statSync8 } from "fs";
-import { basename as basename7, extname as extname2, isAbsolute as isAbsolute6, join as join15, relative as relative6, resolve as resolve7 } from "path";
+import { readFileSync as readFileSync7, statSync as statSync8 } from "fs";
+import { basename as basename7, extname as extname2, isAbsolute as isAbsolute6, join as join14, relative as relative6, resolve as resolve7 } from "path";
 class Documents {
   core;
   places;
@@ -23761,7 +22902,7 @@ class Documents {
   }
   mainOf(abs) {
     const b = bundleOf(abs);
-    return b && b.inner === "" ? join15(abs, b.type.main) : abs;
+    return b && b.inner === "" ? join14(abs, b.type.main) : abs;
   }
   docName(d) {
     const b = isBundleMain(d.original) ? bundleOf(d.original) : null;
@@ -23805,7 +22946,7 @@ class Documents {
     try {
       if (!statSync8(abs).isFile())
         throw new Error("not a file");
-      text = readFileSync8(abs, "utf8");
+      text = readFileSync7(abs, "utf8");
     } catch {
       throw new SessionError(`cannot open ${abs}: no such file`, 404);
     }
@@ -23841,7 +22982,7 @@ class Documents {
     const d = this.docOrDie(slug);
     this.versionOrDie(d, n);
     const path = this.core.versionPath(d, n);
-    return { text: readFileSync8(path, "utf8"), path };
+    return { text: readFileSync7(path, "utf8"), path };
   }
   activePath(slug) {
     const d = slug ? this.findDoc(slug) : this.core.m.openDoc ? this.findDoc(this.core.m.openDoc) : undefined;
@@ -23860,7 +23001,7 @@ class Documents {
     try {
       let onDisk = null;
       try {
-        onDisk = readFileSync8(path, "utf8");
+        onDisk = readFileSync7(path, "utf8");
       } catch {
         onDisk = null;
       }
@@ -23886,7 +23027,7 @@ class Documents {
       const path = this.core.versionPath(d, n);
       let onDisk = null;
       try {
-        onDisk = readFileSync8(path, "utf8");
+        onDisk = readFileSync7(path, "utf8");
       } catch {
         onDisk = null;
       }
@@ -23913,7 +23054,7 @@ class Documents {
     const d = this.docOrDie(opts.doc, { takesPath: true });
     const from = opts.from ?? d.active;
     this.versionOrDie(d, from);
-    const text = opts.body ?? readFileSync8(this.core.versionPath(d, from), "utf8");
+    const text = opts.body ?? readFileSync7(this.core.versionPath(d, from), "utf8");
     const n = this.takeVersion(d);
     const rec = {
       n,
@@ -23959,25 +23100,25 @@ class Documents {
     const d = this.docOrDie(opts.doc);
     this.versionOrDie(d, opts.version);
     if (opts.json === "refuse")
-      this.refuseInvalidJson(d, opts.version, readFileSync8(this.core.versionPath(d, opts.version), "utf8"), "activated");
+      this.refuseInvalidJson(d, opts.version, readFileSync7(this.core.versionPath(d, opts.version), "utf8"), "activated");
     const previous = d.active;
     for (const v of d.versions)
       if (v.n === previous || v.n === opts.version)
         v.activated = true;
     d.active = opts.version;
-    this.adoptActive(d, readFileSync8(this.core.versionPath(d, d.active), "utf8"));
+    this.adoptActive(d, readFileSync7(this.core.versionPath(d, d.active), "utf8"));
     this.hooks.persist();
     return { slug: d.slug, previous };
   }
   activeText(d) {
-    return readFileSync8(this.core.versionPath(d, d.active), "utf8");
+    return readFileSync7(this.core.versionPath(d, d.active), "utf8");
   }
   jsonProblemOf(slug, version) {
     const d = this.docOrDie(slug);
     if (docFormat(d.original) !== "json")
       return null;
     this.versionOrDie(d, version);
-    return jsonProblem(readFileSync8(this.core.versionPath(d, version), "utf8"));
+    return jsonProblem(readFileSync7(this.core.versionPath(d, version), "utf8"));
   }
   refuseInvalidJson(d, version, text, what) {
     if (docFormat(d.original) !== "json")
@@ -24121,7 +23262,7 @@ var IMPORT_NAMES_MAX = 500;
 
 // src/kit/workspace/session/follow.ts
 import { existsSync as existsSync3 } from "fs";
-import { basename as basename8, dirname as dirname9, join as join16, relative as relative7, sep as sep8 } from "path";
+import { basename as basename8, dirname as dirname8, join as join15, relative as relative7, sep as sep8 } from "path";
 class Follow {
   core;
   places;
@@ -24172,7 +23313,7 @@ class Follow {
         if (this.places.coveringEntry(now, e.id))
           drop.add(e.id);
         else {
-          e.root = dirname9(now);
+          e.root = dirname8(now);
           e.realRoot = realOr3(e.root);
           e.label = basename8(now);
           const bundle = only.kind === "bundle" ? bundleTypeOf(now) : null;
@@ -24226,7 +23367,7 @@ class Follow {
     const looked = [...tried];
     if (wasAt !== src && !raw.startsWith("/"))
       for (const t of tried)
-        looked.push(join16(dirname9(wasAt), relative7(dirname9(src), t)));
+        looked.push(join15(dirname8(wasAt), relative7(dirname8(src), t)));
     for (const at of looked) {
       const now = this.movedTo(at);
       if (!existsSync3(now))
@@ -24242,8 +23383,8 @@ class Follow {
 }
 
 // src/kit/workspace/session/imageImport.ts
-import { closeSync as closeSync4, existsSync as existsSync4, lstatSync as lstatSync7, readFileSync as readFileSync9, statSync as statSync9 } from "fs";
-import { basename as basename9, dirname as dirname10, extname as extname3, isAbsolute as isAbsolute7, join as join17, relative as relative8, resolve as resolve8, sep as sep9 } from "path";
+import { closeSync as closeSync4, existsSync as existsSync4, lstatSync as lstatSync7, readFileSync as readFileSync8, statSync as statSync9 } from "fs";
+import { basename as basename9, dirname as dirname9, extname as extname3, isAbsolute as isAbsolute7, join as join16, relative as relative8, resolve as resolve8, sep as sep9 } from "path";
 class ImageImport {
   core;
   places;
@@ -24279,7 +23420,7 @@ class ImageImport {
       if (dir)
         now = treeHash(path);
       else if (lstatSync7(path).isFile())
-        now = contentHash(readFileSync9(path, "utf8"));
+        now = contentHash(readFileSync8(path, "utf8"));
     } catch {
       now = null;
     }
@@ -24381,14 +23522,14 @@ class ImageImport {
     this.imageBytesOrDie(name, bytes);
     const dir = this.imageDestinationOrDie(opts.dir);
     let file = name;
-    if (existsSync4(join17(dir, file))) {
+    if (existsSync4(join16(dir, file))) {
       if (opts.onTaken === "ask")
         throw new SessionError(`${file} is already in ${this.places.display(dir)}`, 409, ["replace", "keep-both"], "replace it (the old file goes to the Trash), or keep both under a new name");
       file = this.placing.freeImageName(dir, file);
-    } else if (existsSync4(sidecarOf(join17(dir, file)))) {
+    } else if (existsSync4(sidecarOf(join16(dir, file)))) {
       file = this.placing.freeImageName(dir, file);
     }
-    const abs = join17(dir, file);
+    const abs = join16(dir, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     this.placing.adoptNew(abs);
     this.hooks.persist();
@@ -24406,7 +23547,7 @@ class ImageImport {
       throw new SessionError(`${this.places.display(abs)} is not a bundle a set shows`, 404);
     this.places.realInsideOrDie(abs, entry, "not written into");
     this.places.notOwnPlaceOrDie(abs);
-    const assets = join17(abs, "assets");
+    const assets = join16(abs, "assets");
     let st = null;
     try {
       st = lstatSync7(assets);
@@ -24426,7 +23567,7 @@ class ImageImport {
       given = `${given.slice(0, given.length - extname3(given).length)}${EXTENSION_OF[type]}`;
     }
     const file = this.placing.freeImageName(assets, given);
-    const abs = join17(assets, file);
+    const abs = join16(assets, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     return { path: abs, card: `./assets/${file}` };
   }
@@ -24442,14 +23583,14 @@ class ImageImport {
     if (f.abs.startsWith(assets + sep9))
       throw new SessionError(`${basename9(f.abs)} is already this board's own`, 400);
     const file = this.placing.freeImageName(assets, basename9(f.abs));
-    const abs = join17(assets, file);
+    const abs = join16(assets, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     const from = sidecarOf(f.abs);
     const to = sidecarOf(abs);
     let sidecar;
     try {
       if (lstatSync7(from).isFile() && !existsSync4(to)) {
-        this.places.world.writeFile(to, readFileSync9(from), { flag: "wx" });
+        this.places.world.writeFile(to, readFileSync8(from), { flag: "wx" });
         sidecar = to;
       }
     } catch {}
@@ -24468,7 +23609,7 @@ class ImageImport {
     }
     const dir = this.imagesDirBeside(doc);
     file = this.placing.freeImageName(dir, file);
-    const abs = join17(dir, file);
+    const abs = join16(dir, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     const set = this.places.coveringEntry(abs);
     if (set)
@@ -24479,9 +23620,9 @@ class ImageImport {
     return { path: abs, doc, href: relativeHref(doc, abs) };
   }
   imagesDirBeside(doc) {
-    const docDir = dirname10(doc);
+    const docDir = dirname9(doc);
     this.places.notOwnPlaceOrDie(docDir);
-    const dir = join17(docDir, IMAGES_DIR);
+    const dir = join16(docDir, IMAGES_DIR);
     const set = this.places.coveringEntry(docDir);
     if (!set && !this.places.isWorkspace(docDir))
       throw new SessionError(`${this.places.display(doc)} is not in a set${this.core.hasHome ? " or in the workspace folder" : ""}, so an image has nowhere of the session's to go beside it: move the document into one first`, 400);
@@ -24524,14 +23665,14 @@ class ImageImport {
   }
   replaceTargetOrDie(name, rawDir) {
     const dir = this.imageDestinationOrDie(rawDir);
-    const abs = join17(dir, name);
+    const abs = join16(dir, name);
     if (!this.media.imageNodeAt(abs)) {
       if (!this.places.coveringEntry(dir) && !this.places.itemAt(abs) && isImageName(abs)) {
         let st = null;
         try {
           st = lstatSync7(abs);
         } catch {}
-        if (st?.isFile() && realOr3(abs) === join17(realOr3(dir), name)) {
+        if (st?.isFile() && realOr3(abs) === join16(realOr3(dir), name)) {
           const fd = openNoFollow(abs);
           if (fd !== null) {
             let type = null;
@@ -24554,8 +23695,8 @@ class ImageImport {
   }
   stageImage(target, name, bytes) {
     this.imageBytesOrDie(name, bytes);
-    this.places.notOwnPlaceOrDie(dirname10(target));
-    const staged = join17(dirname10(target), `.${basename9(target)}.incoming-${randHex(4)}`);
+    this.places.notOwnPlaceOrDie(dirname9(target));
+    const staged = join16(dirname9(target), `.${basename9(target)}.incoming-${randHex(4)}`);
     this.places.world.writeFile(staged, bytes, { flag: "wx" });
     return staged;
   }
@@ -24578,11 +23719,11 @@ class ImageImport {
 
 // src/kit/workspace/session/linkCheck.ts
 import { existsSync as existsSync5 } from "fs";
-import { basename as basename10, dirname as dirname11, relative as relative9, sep as sep10 } from "path";
+import { basename as basename10, dirname as dirname10, relative as relative9, sep as sep10 } from "path";
 
 // src/kit/workspace/relations.ts
-import { readdirSync as readdirSync7, readFileSync as readFileSync10, statSync as statSync10 } from "fs";
-import { join as join18 } from "path";
+import { readdirSync as readdirSync7, readFileSync as readFileSync9, statSync as statSync10 } from "fs";
+import { join as join17 } from "path";
 var RELATIONS_FILE = "_relations.json";
 var COLOR = /^(?:[1-6]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})$/;
 var RELATION_WORD = RELATION;
@@ -24683,10 +23824,10 @@ function fileIn(dir) {
   const [meta, profiles] = PROFILES_DIR.split(/[\\/]/);
   if (!listOf2(dir).includes(meta))
     return null;
-  if (!listOf2(join18(dir, meta)).includes(profiles))
+  if (!listOf2(join17(dir, meta)).includes(profiles))
     return null;
-  const at = join18(dir, meta, profiles);
-  return listOf2(at).includes(RELATIONS_FILE) ? join18(at, RELATIONS_FILE) : null;
+  const at = join17(dir, meta, profiles);
+  return listOf2(at).includes(RELATIONS_FILE) ? join17(at, RELATIONS_FILE) : null;
 }
 
 class RelationsReader {
@@ -24713,7 +23854,7 @@ class RelationsReader {
       return hit.read;
     let text;
     try {
-      text = readFileSync10(path, "utf8");
+      text = readFileSync9(path, "utf8");
     } catch (e) {
       const why = e && typeof e === "object" && "code" in e ? String(e.code) : String(e);
       return { broken: `cannot be read (${why})` };
@@ -25060,7 +24201,7 @@ class LinkChecker {
     const probed = new Map;
     const names = duplicateNames(all.map((c) => c.path), {
       caseInsensitive: (p) => {
-        const dir = dirname11(p);
+        const dir = dirname10(p);
         let known = probed.get(dir);
         if (known === undefined) {
           known = caseInsensitiveAt(p);
@@ -25078,7 +24219,7 @@ class LinkChecker {
         ...setOf(f.path) !== undefined ? { set: setOf(f.path) } : {}
       }))
     }));
-    const unusedImages = [...index.images].filter((p) => basename10(dirname11(p)) === IMAGES_DIR && !used.has(p)).map((path) => ({
+    const unusedImages = [...index.images].filter((p) => basename10(dirname10(p)) === IMAGES_DIR && !used.has(p)).map((path) => ({
       path,
       shown: shown(path),
       ...setOf(path) !== undefined ? { set: setOf(path) } : {}
@@ -25218,8 +24359,8 @@ class LinkChecker {
 }
 
 // src/kit/workspace/session/linkReports.ts
-import { readFileSync as readFileSync11 } from "fs";
-import { basename as basename11, dirname as dirname12, isAbsolute as isAbsolute8, relative as relative10, sep as sep11 } from "path";
+import { readFileSync as readFileSync10 } from "fs";
+import { basename as basename11, dirname as dirname11, isAbsolute as isAbsolute8, relative as relative10, sep as sep11 } from "path";
 class LinkReports {
   core;
   places;
@@ -25301,7 +24442,7 @@ class LinkReports {
     }, referenceEdges);
     const nodes = g.nodes.map((n) => {
       if (n.bundle) {
-        const root = dirname12(n.path);
+        const root = dirname11(n.path);
         const entry = entryOf(n.path);
         return {
           path: n.path,
@@ -25550,7 +24691,7 @@ class LinkReports {
       if (!d)
         throw new SessionError(`${this.places.display(subject.path)} is not open in the session, so it has no v${version}`, 404);
       this.documents.versionOrDie(d, version);
-      return { text: readFileSync11(this.core.versionPath(d, version), "utf8"), version };
+      return { text: readFileSync10(this.core.versionPath(d, version), "utf8"), version };
     }
     const c = this.readIndex.candidates().find((x) => x.path === subject.path);
     if (!c)
@@ -25615,8 +24756,8 @@ class LinkReports {
 }
 
 // src/kit/workspace/session/linkResolve.ts
-import { closeSync as closeSync5, readFileSync as readFileSync12, statSync as statSync11 } from "fs";
-import { basename as basename12, dirname as dirname13, isAbsolute as isAbsolute9, relative as relative11, resolve as resolve9, sep as sep12 } from "path";
+import { closeSync as closeSync5, readFileSync as readFileSync11, statSync as statSync11 } from "fs";
+import { basename as basename12, dirname as dirname12, isAbsolute as isAbsolute9, relative as relative11, resolve as resolve9, sep as sep12 } from "path";
 
 // src/kit/lib/markdown.ts
 var EMBED_REMOTE = "Remote image, not loaded: only images in this session are shown.";
@@ -25718,7 +24859,7 @@ class LinkResolve {
       return;
     const c = this.readIndex.markdownCandidates().find((x) => x.path === path);
     try {
-      const f = docFacts(c ? this.readIndex.candidateText(c) : readFileSync12(path, "utf8"));
+      const f = docFacts(c ? this.readIndex.candidateText(c) : readFileSync11(path, "utf8"));
       return f.title ?? f.heading ?? undefined;
     } catch {
       return;
@@ -25798,7 +24939,7 @@ class LinkResolve {
           }
         }
         case "not-a-doc":
-          return notShown(target, isImageName(r.path) ? `${basename12(r.path)} is an image no set in this session shows: add its folder, ${this.places.display(dirname13(r.path))}, to show it.` : `${this.places.display(r.path)} is not an image the workspace shows (${IMAGE_EXTENSIONS.join(" ")}).`);
+          return notShown(target, isImageName(r.path) ? `${basename12(r.path)} is an image no set in this session shows: add its folder, ${this.places.display(dirname12(r.path))}, to show it.` : `${this.places.display(r.path)} is not an image the workspace shows (${IMAGE_EXTENSIONS.join(" ")}).`);
         case "outside":
           return notShown(target, `${this.places.display(r.path)} is a document, not an image.`);
         case "folder":
@@ -25809,7 +24950,7 @@ class LinkResolve {
     });
   }
   resolveFrom(target, src, entry, origin, index, kind = "markdown", world) {
-    const root = entry?.root ?? (src ? dirname13(src) : this.core.workspace);
+    const root = entry?.root ?? (src ? dirname12(src) : this.core.workspace);
     const is = (p, what) => {
       const at = world ? world.back(p) : p;
       if (at === null)
@@ -26115,7 +25256,7 @@ class Media {
 
 // src/kit/workspace/session/movePlan.ts
 import { statSync as statSync13 } from "fs";
-import { basename as basename14, dirname as dirname14, join as join19, relative as relative13, sep as sep15 } from "path";
+import { basename as basename14, dirname as dirname13, join as join18, relative as relative13, sep as sep15 } from "path";
 
 // src/kit/workspace/movePlan.ts
 import { sep as sep14 } from "path";
@@ -26203,9 +25344,9 @@ class MovePlanner {
     const into = this.places.destinationOrDie(rawInto);
     if (into === item.abs || into.startsWith(item.abs + sep15))
       throw new SessionError(`cannot move ${this.places.display(item.abs)} into itself`, 400);
-    if (dirname14(item.abs) === into)
+    if (dirname13(item.abs) === into)
       throw new SessionError(`${this.places.display(item.abs)} is already in that folder`, 400);
-    const to = join19(into, basename14(item.abs));
+    const to = join18(into, basename14(item.abs));
     this.placing.refuseExisting(to);
     const sidecar = item.dir ? null : this.sidecars.sidecarFileOf(item.abs);
     const sidecarTo = sidecar ? sidecarOf(to) : null;
@@ -26247,7 +25388,7 @@ class MovePlanner {
       const now = world.forward(was);
       if (now !== was && this.places.coveringEntry(now, e.id))
         continue;
-      entries.push({ e: { ...e, root: only ? dirname14(now) : now }, file: only ? now : null });
+      entries.push({ e: { ...e, root: only ? dirname13(now) : now }, file: only ? now : null });
     }
     for (const p of adopted) {
       const shown = entries.some(({ e, file }) => file !== null ? p === file || p.startsWith(file + sep15) : e.membership === "mirrored" && (p === e.root || p.startsWith(e.root + sep15)));
@@ -26264,10 +25405,10 @@ class MovePlanner {
       const e = {
         id: `c-plan-${entries.length}`,
         label: basename14(p),
-        root: set ? p : dirname14(p),
+        root: set ? p : dirname13(p),
         membership: set ? "mirrored" : "listed",
         nodes: [],
-        realRoot: set ? p : dirname14(p)
+        realRoot: set ? p : dirname13(p)
       };
       entries.push({ e, file: set ? null : p });
     }
@@ -26504,11 +25645,11 @@ function placeNote(text, note) {
 
 // src/kit/workspace/session/places.ts
 import { existsSync as existsSync6, lstatSync as lstatSync8, realpathSync as realpathSync6, statSync as statSync14 } from "fs";
-import { basename as basename15, dirname as dirname15, isAbsolute as isAbsolute12, join as join21, relative as relative14, resolve as resolve11, sep as sep16 } from "path";
+import { basename as basename15, dirname as dirname14, isAbsolute as isAbsolute12, join as join20, relative as relative14, resolve as resolve11, sep as sep16 } from "path";
 
 // src/kit/workspace/session/state.ts
 import { realpathSync as realpathSync5 } from "fs";
-import { join as join20 } from "path";
+import { join as join19 } from "path";
 var refuseWrite = (message) => new SessionError(message, 409);
 
 class State {
@@ -26521,7 +25662,7 @@ class State {
     this.sessionsRoot = sessionsRoot;
     this.app = app;
     this.m = manifest;
-    this.dir = join20(sessionsRoot, manifest.sessionId);
+    this.dir = join19(sessionsRoot, manifest.sessionId);
   }
   addToRecord(add) {
     this.additions.push(add);
@@ -26530,13 +25671,13 @@ class State {
     return this.m.sessionId;
   }
   get docsDir() {
-    return join20(this.dir, "docs");
+    return join19(this.dir, "docs");
   }
   get hasHome() {
     return hasHomeWorkspace(this.app);
   }
   get workspace() {
-    return this.m.workspace ?? join20(this.dir, IMPORTED_DIR);
+    return this.m.workspace ?? join19(this.dir, IMPORTED_DIR);
   }
   markEnded(by) {
     this.m.ended = { by, at: nowIso() };
@@ -26546,7 +25687,7 @@ class State {
     this.dirStillOrDie();
     for (const add of this.additions)
       add();
-    this.own.writeAtomic(join20(this.dir, "manifest.json"), `${JSON.stringify(this.m, null, 2)}
+    this.own.writeAtomic(join19(this.dir, "manifest.json"), `${JSON.stringify(this.m, null, 2)}
 `);
   }
   realDir;
@@ -26566,7 +25707,7 @@ class State {
   versionPath(d, n) {
     if (safeSlug(d.slug) !== null || safeExt(d.ext) !== null)
       throw new SessionError(`${JSON.stringify(d.slug)} (${JSON.stringify(d.ext)}) does not name a version file inside this session`, 409);
-    return join20(this.docsDir, d.slug, `v${n}${d.ext}`);
+    return join19(this.docsDir, d.slug, `v${n}${d.ext}`);
   }
 }
 
@@ -26586,7 +25727,7 @@ class Places {
     this.notOwnPlaceOrDie(dir);
     if (existsSync6(dir))
       return dir;
-    if (dir === join21(this.core.dir, IMPORTED_DIR)) {
+    if (dir === join20(this.core.dir, IMPORTED_DIR)) {
       this.core.own.mkdir(dir, { recursive: true });
       return dir;
     }
@@ -26602,8 +25743,8 @@ class Places {
       sessionsRoot: this.core.sessionsRoot,
       ...this.core.appHome !== undefined ? { appHome: this.core.appHome } : {},
       ...this.core.hasHome ? {
-        except: join21(this.core.dir, IMPORTED_DIR),
-        ...this.core.realDir !== undefined ? { exceptReal: join21(this.core.realDir, IMPORTED_DIR) } : {}
+        except: join20(this.core.dir, IMPORTED_DIR),
+        ...this.core.realDir !== undefined ? { exceptReal: join20(this.core.realDir, IMPORTED_DIR) } : {}
       } : {}
     };
   }
@@ -26631,7 +25772,7 @@ class Places {
   ownFileOrDie(path) {
     this.core.dirStillOrDie();
     const docs = this.core.docsDir;
-    const real = this.core.realDir !== undefined ? join21(this.core.realDir, "docs") : onDisk(docs);
+    const real = this.core.realDir !== undefined ? join20(this.core.realDir, "docs") : onDisk(docs);
     if (!within(resolve11(path), docs) || resolve11(path) === docs || !within(onDisk(path), real))
       throw new SessionError(`${path} is not inside this session's docs folder (${docs}): nothing was written`, 409);
     return path;
@@ -26664,7 +25805,7 @@ class Places {
     for (const { root, real: realRoot } of index.realRoots) {
       if (!real.startsWith(realRoot + sep16))
         continue;
-      const named = join21(root, relative14(realRoot, real));
+      const named = join20(root, relative14(realRoot, real));
       if (known(named))
         return named;
     }
@@ -26685,7 +25826,7 @@ class Places {
       } catch {}
       if (link)
         throw new SessionError(`${this.display(abs)} is a link: ${what}`, 404);
-      if (dirname15(abs) !== entry.root || dirname15(real) !== root)
+      if (dirname14(abs) !== entry.root || dirname14(real) !== root)
         throw new SessionError(`${this.display(abs)} is not in the folder it was added from (a link there leads elsewhere now): ${what}`, 404);
       if (basename15(real) !== basename15(abs))
         throw new SessionError(`${this.display(abs)} is a link: ${what}`, 404);
@@ -26708,7 +25849,7 @@ class Places {
     if (set)
       return abs === set.root ? set.label : `${set.label}/${toPosix(relative14(set.root, abs))}`;
     for (const e of this.core.m.context)
-      if (e.membership !== "mirrored" && e.nodes.some((n) => join21(e.root, n.rel) === abs))
+      if (e.membership !== "mirrored" && e.nodes.some((n) => join20(e.root, n.rel) === abs))
         return e.label;
     if (abs.startsWith(this.core.dir + sep16))
       return toPosix(relative14(this.core.dir, abs));
@@ -26732,7 +25873,7 @@ class Places {
       if (real === realRoot)
         return e.root;
       if (real.startsWith(realRoot + sep16))
-        return join21(e.root, relative14(realRoot, real));
+        return join20(e.root, relative14(realRoot, real));
     }
     return abs;
   }
@@ -26847,7 +25988,7 @@ class Places {
         else
           for (const n of e.nodes)
             if (n.kind !== "group")
-              roots.push({ root: join21(e.root, n.rel), only: join21(e.root, n.rel) });
+              roots.push({ root: join20(e.root, n.rel), only: join20(e.root, n.rel) });
       }
       return roots.some(({ root }) => {
         const lexical = within(abs, root) || within(abs, realOr3(root));
@@ -26871,7 +26012,7 @@ class Places {
 }
 
 // src/kit/workspace/session/placing.ts
-import { extname as extname4, join as join22, sep as sep17 } from "path";
+import { extname as extname4, join as join21, sep as sep17 } from "path";
 class Placing {
   core;
   places;
@@ -26900,13 +26041,13 @@ class Placing {
     this.context.relink();
   }
   freeName(dir, name, isDir, taken = (abs) => !!entryAt(abs)) {
-    if (!taken(join22(dir, name)))
+    if (!taken(join21(dir, name)))
       return name;
     const ext = isDir ? "" : bundleTypeOf(name)?.extension ?? extname4(name);
     const stem = ext ? name.slice(0, -ext.length) : name;
     for (let i = 2;i < 2 + FREE_NAME_TRIES; i++) {
       const n = fitName(stem, ` ${i}${ext}`);
-      if (!taken(join22(dir, n)))
+      if (!taken(join21(dir, n)))
         return n;
     }
     throw new SessionError(`no free name like "${fitName(stem, ` 2${ext}`)}" is left in ${tilde(dir)}`, 409);
@@ -26921,7 +26062,7 @@ class Placing {
 }
 
 // src/kit/workspace/session/profiles.ts
-import { basename as basename16, dirname as dirname16, relative as relative15, sep as sep18 } from "path";
+import { basename as basename16, dirname as dirname15, relative as relative15, sep as sep18 } from "path";
 class Profiles {
   core;
   places;
@@ -26953,7 +26094,7 @@ class Profiles {
         const entry = entryOf(path);
         if (!entry)
           return NO_MATCH;
-        return lookup.match(dirname16(path), entry.root, facts.type);
+        return lookup.match(dirname15(path), entry.root, facts.type);
       }
     };
   }
@@ -27217,8 +26358,8 @@ class Profiles {
 }
 
 // src/kit/workspace/session/readIndex.ts
-import { readFileSync as readFileSync13, statSync as statSync15 } from "fs";
-import { basename as basename17, dirname as dirname17, isAbsolute as isAbsolute13, relative as relative16, sep as sep19 } from "path";
+import { readFileSync as readFileSync12, statSync as statSync15 } from "fs";
+import { basename as basename17, dirname as dirname16, isAbsolute as isAbsolute13, relative as relative16, sep as sep19 } from "path";
 class ReadIndex {
   core;
   places;
@@ -27274,7 +26415,7 @@ class ReadIndex {
   }
   candidateText(c) {
     const d = c.slug === null ? undefined : this.core.m.docs.find((x) => x.slug === c.slug);
-    return d ? this.documents.activeText(d) : readFileSync13(c.path, "utf8");
+    return d ? this.documents.activeText(d) : readFileSync12(c.path, "utf8");
   }
   headingsAt(path) {
     if (docFormat(path) === "json")
@@ -27293,7 +26434,7 @@ class ReadIndex {
       return hit.headings;
     let headings;
     try {
-      headings = headingsOf(readFileSync13(file, "utf8"));
+      headings = headingsOf(readFileSync12(file, "utf8"));
     } catch {
       return null;
     }
@@ -27325,7 +26466,7 @@ class ReadIndex {
     return {
       main,
       bundle,
-      entryRoot: entry?.root ?? dirname17(bundle),
+      entryRoot: entry?.root ?? dirname16(bundle),
       isDir: (p) => {
         try {
           return statSync15(p).isDirectory();
@@ -27399,7 +26540,7 @@ class ReadIndex {
     let entry;
     if (bundle) {
       try {
-        const refs = bundle.references.read(readFileSync13(file, "utf8"));
+        const refs = bundle.references.read(readFileSync12(file, "utf8"));
         entry = { stamp, links: [], fragments: [], facts: NO_FACTS, refs, edges: [] };
       } catch {
         return null;
@@ -27408,7 +26549,7 @@ class ReadIndex {
       return entry;
     }
     try {
-      const text = readFileSync13(file, "utf8");
+      const text = readFileSync12(file, "utf8");
       const all = extractLinks(text, { schemes: true, fragments: true });
       const facts = docFacts(text);
       const edges = readEdges(this.linkSlot, { path: c.path, text, frontmatter: facts.fields });
@@ -27453,8 +26594,8 @@ class ReadIndex {
 }
 
 // src/kit/workspace/session/reconcile.ts
-import { existsSync as existsSync7, readFileSync as readFileSync14 } from "fs";
-import { dirname as dirname18, sep as sep20 } from "path";
+import { existsSync as existsSync7, readFileSync as readFileSync13 } from "fs";
+import { dirname as dirname17, sep as sep20 } from "path";
 class Reconcile {
   core;
   places;
@@ -27506,7 +26647,7 @@ class Reconcile {
       kind: "original.missing",
       doc: d.slug,
       original: d.original,
-      folder: !existsSync7(dirname18(d.original))
+      folder: !existsSync7(dirname17(d.original))
     };
   }
   originalsUnder(abs) {
@@ -27531,7 +26672,7 @@ class Reconcile {
     const d = this.documents.docOrDie(slug);
     let text;
     try {
-      text = readFileSync14(d.original, "utf8");
+      text = readFileSync13(d.original, "utf8");
     } catch {
       throw new SessionError(`${d.original} is gone from disk: there is no file to revert to`, 409);
     }
@@ -27567,7 +26708,7 @@ class Reconcile {
       const n = Number(match[1]);
       let text;
       try {
-        text = readFileSync14(abs, "utf8");
+        text = readFileSync13(abs, "utf8");
       } catch {
         return null;
       }
@@ -27610,7 +26751,7 @@ class Reconcile {
     if (d) {
       let text;
       try {
-        text = readFileSync14(abs, "utf8");
+        text = readFileSync13(abs, "utf8");
       } catch {
         return null;
       }
@@ -27678,7 +26819,7 @@ class Reconcile {
 }
 
 // src/kit/workspace/session/relations.ts
-import { basename as basename18, dirname as dirname19, relative as relative17 } from "path";
+import { basename as basename18, dirname as dirname18, relative as relative17 } from "path";
 class Relations {
   places;
   readIndex;
@@ -27700,7 +26841,7 @@ class Relations {
     const pass = this.relationPass(index);
     const vocabulary = pass.at(own);
     const entry = this.readIndex.entryFinder(index)(own);
-    const near = entry ? pass.lookup.nearest(dirname19(own), entry.root) : null;
+    const near = entry ? pass.lookup.nearest(dirname18(own), entry.root) : null;
     return {
       vocabulary: vocabulary.any,
       relations: relationOffers(uses, vocabulary),
@@ -27742,7 +26883,7 @@ class Relations {
       lookup,
       at: (path) => {
         const entry = entryOf(path);
-        return entry ? lookup.at(dirname19(path), entry.root) : NO_VOCABULARY;
+        return entry ? lookup.at(dirname18(path), entry.root) : NO_VOCABULARY;
       }
     };
   }
@@ -27829,8 +26970,8 @@ class Relations {
 }
 
 // src/kit/workspace/session/relinkOnMove.ts
-import { readdirSync as readdirSync8, readFileSync as readFileSync15, statSync as statSync16 } from "fs";
-import { join as join23, resolve as resolve12, sep as sep21 } from "path";
+import { readdirSync as readdirSync8, readFileSync as readFileSync14, statSync as statSync16 } from "fs";
+import { join as join22, resolve as resolve12, sep as sep21 } from "path";
 class RelinkOnMove {
   core;
   places;
@@ -28001,7 +27142,7 @@ class RelinkOnMove {
       }
       const read = (p) => {
         try {
-          return readFileSync15(p, "utf8");
+          return readFileSync14(p, "utf8");
         } catch {
           return null;
         }
@@ -28115,7 +27256,7 @@ class RelinkOnMove {
         this.context.rescan(e.id);
         continue;
       }
-      const prune = (nodes) => nodes.filter((n) => !inside(join23(e.root, n.rel))).map((n) => n.kind === "group" ? { ...n, children: prune(n.children) } : n);
+      const prune = (nodes) => nodes.filter((n) => !inside(join22(e.root, n.rel))).map((n) => n.kind === "group" ? { ...n, children: prune(n.children) } : n);
       e.nodes = prune(e.nodes);
       if (e.nodes.length === 0 || inside(e.root))
         this.context.removeContext(e.id);
@@ -28130,8 +27271,8 @@ class RelinkOnMove {
 }
 
 // src/kit/workspace/session/saving.ts
-import { existsSync as existsSync8, readFileSync as readFileSync16 } from "fs";
-import { dirname as dirname20 } from "path";
+import { existsSync as existsSync8, readFileSync as readFileSync15 } from "fs";
+import { dirname as dirname19 } from "path";
 class Saving {
   core;
   places;
@@ -28155,7 +27296,7 @@ class Saving {
     const d = this.documents.docOrDie(slug);
     if (!d.admitted || !(isDocName(d.original) || isBundleMain(d.original)))
       throw new SessionError(`refusing to save ${d.original}: it was not opened from the context`, 409);
-    const folderThere = existsSync8(dirname20(d.original));
+    const folderThere = existsSync8(dirname19(d.original));
     const fileThere = folderThere && existsSync8(d.original);
     if (!fileThere) {
       if (!d.missing) {
@@ -28167,9 +27308,9 @@ class Saving {
       if (!opts.recreate)
         throw new SessionError(`${d.name} is gone from disk, so Save waits: choose "Save to recreate it" in the document's banner to bring it back`, 409);
     }
-    const text = readFileSync16(this.core.versionPath(d, d.active), "utf8");
+    const text = readFileSync15(this.core.versionPath(d, d.active), "utf8");
     this.documents.refuseInvalidJson(d, d.active, text, "saved");
-    const disk = fileThere ? readFileSync16(d.original, "utf8") : null;
+    const disk = fileThere ? readFileSync15(d.original, "utf8") : null;
     if (disk !== null && d.outsideChanged) {
       const h = contentHash(disk);
       if (h !== d.outsideHash && h !== d.originalHash && disk !== text) {
@@ -28187,7 +27328,7 @@ class Saving {
         throw new UnseenChangeError(`${d.name} changed on disk since it was last read, so Save waits and wrote nothing: choose in the document's banner`, event, `"See the difference" compares the file with yours; "Keep mine" saves yours over it; "Take the file's" loads it`);
       }
     }
-    const unchanged = fileThere && readFileSync16(d.original).equals(Buffer.from(text, "utf8"));
+    const unchanged = fileThere && readFileSync15(d.original).equals(Buffer.from(text, "utf8"));
     this.writes.writeOwned(d.original, text, this.places.world);
     d.originalHash = contentHash(text);
     d.outsideChanged = false;
@@ -28393,7 +27534,7 @@ class Search {
 
 // src/kit/workspace/session/sets.ts
 import { readdirSync as readdirSync9, statSync as statSync17 } from "fs";
-import { basename as basename19, dirname as dirname21, extname as extname5, join as join24, resolve as resolve13, sep as sep22 } from "path";
+import { basename as basename19, dirname as dirname20, extname as extname5, join as join23, resolve as resolve13, sep as sep22 } from "path";
 class Sets {
   core;
   places;
@@ -28418,12 +27559,12 @@ class Sets {
       throw new SessionError(`${this.places.display(item.abs)} is already in a set: make a folder there instead`, 400);
     if (listedFile(e)?.kind !== "doc")
       throw new SessionError(`${this.places.display(item.abs)} is not a document: only a document listed on its own becomes a set`, 400);
-    const parent = dirname21(item.abs);
+    const parent = dirname20(item.abs);
     const stem = basename19(item.abs, extname5(item.abs)) || "Untitled";
     const name = this.placing.freeName(parent, stem, true);
     this.structure.refuseBundleName(name, "the set's folder");
-    const folder = join24(parent, name);
-    const to = join24(folder, basename19(item.abs));
+    const folder = join23(parent, name);
+    const to = join23(folder, basename19(item.abs));
     this.places.notOwnSourceOrDie(item.abs);
     this.places.mayBeASetOrDie(folder);
     const pins = opts.links ? this.relinkOnMove.pinLinks([item.abs]) : null;
@@ -28461,7 +27602,7 @@ class Sets {
   }
   unmakeSet(rawPath) {
     const abs = this.places.contextForm(resolve13(rawPath));
-    const folder = dirname21(abs);
+    const folder = dirname20(abs);
     const e = this.core.m.context.find((x) => x.membership === "mirrored" && x.root === folder);
     let left = null;
     try {
@@ -28473,7 +27614,7 @@ class Sets {
       throw new GoneError(`${tilde(abs)} is no longer a document in a set of its own: it cannot be turned back`, 409);
     if (left.length !== 1)
       throw new SessionError(`${this.places.display(folder)} holds more than ${basename19(abs)} now (${left.length} items): move the rest out first`, 409, left.slice(0, 10));
-    const to = join24(dirname21(folder), basename19(abs));
+    const to = join23(dirname20(folder), basename19(abs));
     this.places.mayBeASetOrDie(to, true);
     this.placing.refuseExisting(to);
     this.relinkOnMove.renameOrDie(abs, to);
@@ -28481,7 +27622,7 @@ class Sets {
       this.places.world.rmdir(folder);
     } catch {}
     e.membership = "listed";
-    e.root = dirname21(to);
+    e.root = dirname20(to);
     e.realRoot = realOr3(e.root);
     e.label = basename19(to);
     e.nodes = [docNode(basename19(to), to)];
@@ -28493,13 +27634,13 @@ class Sets {
   addFolder(rawPath) {
     const raw = resolve13(rawPath);
     const name = basename19(raw);
-    const abs = join24(this.places.contextForm(dirname21(raw)), name);
+    const abs = join23(this.places.contextForm(dirname20(raw)), name);
     this.places.notOwnPlaceOrDie(raw, 400);
     this.places.notOwnPlaceOrDie(abs, 400);
     if (this.places.nameOrDie(name) !== name)
       throw new SessionError(`"${name}" is not a usable name: no space at either end`, 400);
     this.structure.refuseBundleName(name, "a new folder");
-    const parent = dirname21(abs);
+    const parent = dirname20(abs);
     let shown = false;
     try {
       this.places.destinationOrDie(parent);
@@ -28509,11 +27650,11 @@ class Sets {
         throw err;
     }
     if (!shown) {
-      const real = join24(realOr3(parent), name);
+      const real = join23(realOr3(parent), name);
       const inBundle = bundleOf(abs) ?? bundleOf(real);
       if (inBundle)
         throw new SessionError(`${tilde(abs)} is inside the ${inBundle.type.label} ${bundleNameAt(inBundle.root)}: ${outsideMembers(inBundle.type)}`, 409);
-      const sessions = dirname21(this.core.dir);
+      const sessions = dirname20(this.core.dir);
       const realSessions = realOr3(sessions);
       const among = (p, root) => p === root || p.startsWith(root + sep22);
       if (among(abs, sessions) || among(real, realSessions))
@@ -28548,7 +27689,7 @@ class Sets {
 
 // src/kit/workspace/session/sidecars.ts
 init_frontmatter();
-import { readFileSync as readFileSync17 } from "fs";
+import { readFileSync as readFileSync16 } from "fs";
 class Sidecars {
   core;
   places;
@@ -28569,7 +27710,7 @@ class Sidecars {
   sidecarText(path) {
     const d = this.core.m.docs.find((x) => x.original === path);
     try {
-      return d ? this.hooks.activeText(d) : readFileSync17(path, "utf8");
+      return d ? this.hooks.activeText(d) : readFileSync16(path, "utf8");
     } catch {
       return null;
     }
@@ -28595,7 +27736,7 @@ class Sidecars {
 
 // src/kit/workspace/session/structure.ts
 import { constants as constants3, existsSync as existsSync9, lstatSync as lstatSync9, readdirSync as readdirSync10, statSync as statSync18 } from "fs";
-import { basename as basename20, dirname as dirname22, extname as extname6, join as join25, resolve as resolve14, sep as sep23 } from "path";
+import { basename as basename20, dirname as dirname21, extname as extname6, join as join24, resolve as resolve14, sep as sep23 } from "path";
 class Structure {
   core;
   places;
@@ -28629,7 +27770,7 @@ class Structure {
     const dir = this.places.destinationOrDie(rawDir);
     const wanted = name === undefined ? "Untitled.md" : this.places.docNameOrDie(name);
     const file = name === undefined || opts.free === true ? this.placing.freeName(dir, wanted, false) : wanted;
-    const abs = join25(dir, file);
+    const abs = join24(dir, file);
     this.placing.refuseExisting(abs);
     if (opts.text !== undefined && Buffer.byteLength(opts.text) > Structure.IMPORT_MAX_BYTES)
       throw new SessionError(`a new document's text is larger than ${Structure.IMPORT_MAX_BYTES / 1024 / 1024} MB: not created`, 400);
@@ -28645,7 +27786,7 @@ class Structure {
     const makesSet = !this.places.coveringEntry(dir) && this.places.isWorkspace(dir);
     const folder = name === undefined ? this.placing.freeName(dir, makesSet ? "New set" : "New folder", true) : this.places.nameOrDie(name);
     this.refuseBundleName(folder, "a new folder");
-    const abs = join25(dir, folder);
+    const abs = join24(dir, folder);
     this.placing.refuseExisting(abs);
     this.places.world.mkdir(abs);
     this.placing.adoptNew(abs);
@@ -28662,30 +27803,30 @@ class Structure {
       throw new SessionError(`a ${type.label} is not made inside the ${holder.type.label} ${bundleNameAt(holder.root)}: make it beside it`, 409);
     const given = name === undefined ? null : this.places.nameOrDie(name);
     const folder = given === null ? this.placing.freeName(dir, `Untitled${type.extension}`, false) : bundleTypeOf(given) === type ? given : fitName(given, type.extension);
-    const abs = join25(dir, folder);
+    const abs = join24(dir, folder);
     this.placing.refuseExisting(abs);
     this.writes.wroteBundle(abs);
     this.places.world.mkdir(abs);
-    this.places.world.writeFile(join25(abs, BUNDLE_INFO), newBundleInfo(type, bundleStem(folder)), {
+    this.places.world.writeFile(join24(abs, BUNDLE_INFO), newBundleInfo(type, bundleStem(folder)), {
       flag: "wx"
     });
-    this.places.world.writeFile(join25(abs, type.main), type.mainTemplate, { flag: "wx" });
+    this.places.world.writeFile(join24(abs, type.main), type.mainTemplate, { flag: "wx" });
     this.placing.adoptNew(abs);
     this.hooks.persist();
     return { path: abs, hash: treeHash(abs) };
   }
   duplicate(rawPath) {
     const item = this.places.itemOrDie(rawPath);
-    this.places.notOwnPlaceOrDie(dirname22(item.abs));
+    this.places.notOwnPlaceOrDie(dirname21(item.abs));
     const isDoc = !item.dir && isDocName(item.abs) && !isImageName(item.abs);
     if (!item.bundle && !isDoc)
       throw new SessionError(`${this.places.display(item.abs)} cannot be duplicated: only a document or a bundle can`, 400);
     if (lstatSync9(item.abs).isSymbolicLink())
       throw new SessionError(`${this.places.display(item.abs)} is a link to ${tilde(realOr3(item.abs))}: duplicate it where it really is`, 409);
-    const dir = dirname22(item.abs);
+    const dir = dirname21(item.abs);
     const ext = item.bundle ? item.bundle.extension : extname6(item.abs);
     const { name, suffix } = copyName(dir, basename20(item.abs), ext);
-    const to = join25(dir, name);
+    const to = join24(dir, name);
     const refused = (e) => new SessionError(`cannot copy ${this.places.display(item.abs)}: ${e.code ?? String(e)}`, 409);
     if (item.bundle) {
       this.writes.wroteBundle(to);
@@ -28698,7 +27839,7 @@ class Structure {
       }
       try {
         for (const name of readdirSync10(item.abs))
-          this.places.world.cp(join25(item.abs, name), join25(to, name), {
+          this.places.world.cp(join24(item.abs, name), join24(to, name), {
             recursive: true,
             errorOnExist: true,
             force: false,
@@ -28713,7 +27854,7 @@ class Structure {
       const info = readBundleInfo(to);
       const title = typeof info?.title === "string" ? info.title : bundleStem(basename20(item.abs));
       if (info !== null)
-        this.places.world.writeFile(join25(to, BUNDLE_INFO), writeBundleInfo(info, item.bundle, { title: `${uncopied(title)}${suffix}` }));
+        this.places.world.writeFile(join24(to, BUNDLE_INFO), writeBundleInfo(info, item.bundle, { title: `${uncopied(title)}${suffix}` }));
     } else {
       this.placing.refuseExisting(to);
       try {
@@ -28737,9 +27878,9 @@ class Structure {
     const into = opts.back ? this.places.folderOrDie(rawInto) : this.places.destinationOrDie(rawInto);
     if (into === item.abs || into.startsWith(item.abs + sep23))
       throw new SessionError(`cannot move ${this.places.display(item.abs)} into itself`, 400);
-    if (dirname22(item.abs) === into)
+    if (dirname21(item.abs) === into)
       throw new SessionError(`${this.places.display(item.abs)} is already in that folder`, 400);
-    const to = join25(into, basename20(item.abs));
+    const to = join24(into, basename20(item.abs));
     this.placing.refuseExisting(to);
     const sidecar = item.dir ? null : this.sidecars.sidecarFileOf(item.abs);
     const sidecarTo = sidecar ? sidecarOf(to) : null;
@@ -28784,7 +27925,7 @@ class Structure {
         next += extname6(item.abs);
     } else if (!item.dir && !isDocName(next))
       next += extname6(item.abs) || ".md";
-    const to = join25(dirname22(item.abs), next);
+    const to = join24(dirname21(item.abs), next);
     if (to === item.abs)
       return { path: to, from: item.abs };
     const caseOnly = to.toLowerCase() === item.abs.toLowerCase();
@@ -28821,7 +27962,7 @@ class Structure {
     const before = readBundleInfo(from);
     const titleFrom = typeof before?.title === "string" ? before.title : undefined;
     const titleTo = before === null ? titleFrom : opts.title === null ? undefined : opts.title ?? (exact ? bundleStem(given) : given);
-    const to = join25(dirname22(from), folder);
+    const to = join24(dirname21(from), folder);
     const caseOnly = to !== from && to.toLowerCase() === from.toLowerCase();
     if (to !== from && !caseOnly)
       this.placing.refuseExisting(to);
@@ -28833,7 +27974,7 @@ class Structure {
     }
     if (titleTo !== titleFrom) {
       this.writes.wroteBundle(to);
-      this.places.world.writeFile(join25(to, BUNDLE_INFO), writeBundleInfo(before, type, { title: titleTo }));
+      this.places.world.writeFile(join24(to, BUNDLE_INFO), writeBundleInfo(before, type, { title: titleTo }));
       this.context.rescanAround(to);
       this.context.refreshListed(to);
     }
@@ -28887,7 +28028,7 @@ class Structure {
     if (Buffer.byteLength(text) > Structure.IMPORT_MAX_BYTES)
       throw new SessionError(`${file} is larger than ${Structure.IMPORT_MAX_BYTES / 1024 / 1024} MB: not imported`, 400);
     const dir = into ? this.places.destinationOrDie(into) : this.places.workspaceOrDie();
-    const abs = join25(dir, this.placing.freeName(dir, file, false));
+    const abs = join24(dir, this.placing.freeName(dir, file, false));
     this.places.world.writeFile(abs, text, { flag: "wx" });
     this.placing.adoptNew(abs);
     this.hooks.persist();
@@ -29002,7 +28143,7 @@ class Tasks {
 
 // src/kit/workspace/session/trash.ts
 import { lstatSync as lstatSync10, readdirSync as readdirSync11 } from "fs";
-import { basename as basename21, dirname as dirname23, isAbsolute as isAbsolute14, join as join26, sep as sep24 } from "path";
+import { basename as basename21, dirname as dirname22, isAbsolute as isAbsolute14, join as join25, sep as sep24 } from "path";
 class Trash {
   core;
   places;
@@ -29036,7 +28177,7 @@ class Trash {
       throw new SessionError(`${item.abs} is not on disk`, 404);
     }
     const within = (p, root) => p === root || p.startsWith(root + sep24);
-    const real = join26(realOr3(dirname23(item.abs)), basename21(item.abs));
+    const real = join25(realOr3(dirname22(item.abs)), basename21(item.abs));
     if (!within(real, rootReal(item.entry)))
       throw new SessionError(`${shown} leads outside ${item.entry.label} through a link: delete it in your file manager if you mean to`, 409);
     const holds = (p) => within(p, item.abs) || within(realOr3(p), real);
@@ -29076,7 +28217,7 @@ class Trash {
               truncated = true;
               break walk;
             }
-            const p = join26(at, name);
+            const p = join25(at, name);
             let isDir = false;
             try {
               isDir = lstatSync10(p).isDirectory();
@@ -29198,8 +28339,172 @@ class Viewer {
 }
 
 // src/kit/workspace/session/views.ts
-import { existsSync as existsSync10, readFileSync as readFileSync18 } from "fs";
-import { dirname as dirname24 } from "path";
+import { existsSync as existsSync10, readFileSync as readFileSync17 } from "fs";
+import { dirname as dirname23 } from "path";
+
+// src/kit/workspace/doctor.ts
+var LINK_CHECK_VERB = "link-check";
+var PROFILE_CHECK_VERB = "profile-check";
+var RELATIONS_VERB = "relations";
+function parentOf(p) {
+  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  return i <= 0 ? p.slice(0, 1) : p.slice(0, i);
+}
+function overlapMessage(o) {
+  return `The workspace folder (${o.workspace}) is ${o.same ? "the folder of" : "inside"} the set ${o.label}, so a file there belongs to both, and a drop on the list lands in the set. Set the workspace to a folder outside ${o.label}, such as ${parentOf(o.root)}, with the pencil in the sidebar or \`workspace <dir>\`, or remove ${o.label} from the context.`;
+}
+var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function findings(c) {
+  const out = [];
+  for (const d of c.docs) {
+    if (d.exists)
+      continue;
+    out.push({
+      kind: "original.missing",
+      subject: d.original,
+      message: `${d.name} is in this session but its file is gone from disk. ${d.versions === 1 ? "1 version is" : `${d.versions} versions are`} still held here, and saving would recreate the file, once the human chooses to.`,
+      fix: "ask the human: Save in the document's banner would recreate the file, and Close puts it away",
+      count: d.versions
+    });
+  }
+  const o = c.overlap;
+  if (o)
+    out.push({
+      kind: "workspace.overlap",
+      subject: o.workspace,
+      message: overlapMessage(o),
+      fix: `ask the human to set the workspace to a folder outside ${o.label} (the pencil in the sidebar, or \`workspace <dir>\`), or to remove ${o.label} from the context`
+    });
+  for (const n of c.nodes) {
+    if (n.exists)
+      continue;
+    out.push({
+      kind: "context.ghost",
+      subject: n.path,
+      message: `${n.shown} is in the context but not on disk.`,
+      fix: "remove its entry from the context pane, or restore the file"
+    });
+  }
+  const l = c.links;
+  if (l && l.duplicates > 0) {
+    out.push({
+      kind: "names.shared",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.duplicates, "shared file name:", "shared file names:")} more than one document has it, so a link to that name may open the wrong one.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for the files and a suggested name for each; rename with \`rename\` only if the human agrees, then offer to update the links to the old name`,
+      count: l.duplicates
+    });
+  }
+  if (l && l.dangling > 0)
+    out.push({
+      kind: "links.dangling",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.dangling, "broken link:", "broken links:")} ${l.dangling === 1 ? "it points" : "they point"} at nothing in this session.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line, target as written and where it looked; a broken link is not an error, so fix or keep each one as the human prefers`,
+      count: l.dangling
+    });
+  if (l && l.unsupported > 0) {
+    const schemes = l.schemes.map((s) => `${s}:`).join(", ");
+    out.push({
+      kind: "links.unsupported",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.unsupported, "unsupported link:", "unsupported links:")} ${l.unsupported === 1 ? "it uses" : "they use"} a scheme nothing here opens${schemes ? ` (${schemes})` : ""}.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line and target as written; such a link names no file here, so it may need rewriting as a path, or keeping as it is`,
+      count: l.unsupported
+    });
+  }
+  if (l?.headings) {
+    out.push({
+      kind: "links.heading",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.headings, "link to a heading that is not there:", "links to a heading that is not there:")} ${l.headings === 1 ? "its document opens" : "their documents open"}, but no heading has that name.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each link and the nearest remaining heading (often the heading reworded); offer to update the anchor in a new version the human saves`,
+      count: l.headings
+    });
+  }
+  if (l?.proposed) {
+    out.push({
+      kind: "links.proposed",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.proposed, "broken link in a version you proposed:", "broken links in versions you proposed:")} activated as ${l.proposed === 1 ? "it is, it points" : "they are, they point"} at nothing, often because a move updated only the active version.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each one's \`proposed\` entry and its \`act\`: propose that version again with the link fixed (\`version-new --from vN\`), then delete the old proposal (\`version-delete vN\`)`,
+      count: l.proposed
+    });
+  }
+  const p = c.profiles;
+  if (p && p.broken > 0)
+    out.push({
+      kind: "profiles.broken",
+      subject: PROFILE_CHECK_VERB,
+      message: `${plural(p.broken, "broken profile file:", "broken profile files:")} ${p.broken === 1 ? "it does" : "they do"} not parse or ${p.broken === 1 ? "is" : "are"} not a usable schema, so documents of ${p.broken === 1 ? "its kind match" : "their kinds match"} no profile.`,
+      fix: `run \`${PROFILE_CHECK_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
+      count: p.broken
+    });
+  if (p && p.warnings > 0)
+    out.push({
+      kind: "profiles.warnings",
+      subject: PROFILE_CHECK_VERB,
+      message: `${plural(p.warnings, "profile warning", "profile warnings")} in ${plural(p.documents, "document", "documents")}: frontmatter that does not match its kind's profile.`,
+      fix: `run \`${PROFILE_CHECK_VERB}\` for each document, field and fix; offer to fix them in new versions, or to change the profile if the convention changed, as the human prefers`,
+      count: p.warnings
+    });
+  const r = c.relations;
+  if (r && r.broken > 0)
+    out.push({
+      kind: "relations.broken",
+      subject: RELATIONS_VERB,
+      message: `${plural(r.broken, "broken relation vocabulary file", "broken relation vocabulary files")} (_relations.json): until fixed, ${r.broken === 1 ? "it defines" : "they define"} no relation, and the relations declared above ${r.broken === 1 ? "it" : "them"} apply instead.`,
+      fix: `run \`${RELATIONS_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
+      count: r.broken
+    });
+  const folded = r?.folded ?? [];
+  const unread = (r?.warnings ?? 0) - folded.length;
+  if (r && unread > 0)
+    out.push({
+      kind: "relations.warnings",
+      subject: RELATIONS_VERB,
+      message: r.folded === undefined ? `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} ignored: one a relation does not read (perhaps a typo of label, means, symmetric, inverse or color), or a relation repeated in another case.` : `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} not read and ignored, perhaps a typo of label, means, symmetric, inverse or color.`,
+      fix: `run \`${RELATIONS_VERB}\` for each file's warnings; offer to fix the key in a new version the human saves`,
+      count: unread
+    });
+  if (folded.length > 0)
+    out.push({
+      kind: "relations.folded",
+      subject: RELATIONS_VERB,
+      message: `${plural(folded.length, "key", "keys")} in the relation vocabulary (_relations.json) ${folded.length === 1 ? "repeats" : "repeat"} an earlier key in another case, and ${folded.length === 1 ? "is" : "are"} ignored (a relation is read case-insensitively): ${folded.map((f) => `${f.key} in ${f.file}, after ${f.earlier}`).join("; ")}.`,
+      fix: "offer to merge each into the key that stands, or remove it, in a new version the human saves",
+      count: folded.length
+    });
+  return out;
+}
+var SUMMARY_LEAVES_OUT = [
+  "links.dangling",
+  "links.unsupported",
+  "links.proposed",
+  "names.shared",
+  "profiles.warnings",
+  "relations.warnings",
+  "relations.folded",
+  "workspace.overlap"
+];
+function summary(list) {
+  const said = list.filter((f) => !SUMMARY_LEAVES_OUT.includes(f.kind));
+  if (said.length === 0)
+    return null;
+  const byKind = new Map;
+  for (const f of said)
+    byKind.set(f.kind, (byKind.get(f.kind) ?? 0) + 1);
+  const label = {
+    "original.missing": ["missing file", "missing files"],
+    "context.ghost": ["ghost in the context", "ghosts in the context"],
+    "profiles.broken": ["broken profile file", "broken profile files"],
+    "relations.broken": ["broken relation vocabulary file", "broken relation vocabulary files"]
+  };
+  const parts = [...byKind].map(([kind, n]) => `${n} ${label[kind]?.[n === 1 ? 0 : 1] ?? kind}`);
+  return `Startup check: ${parts.join(", ")}. Run \`doctor\` for the detail.`;
+}
+
+// src/kit/workspace/session/views.ts
 class Views {
   core;
   places;
@@ -29226,7 +28531,7 @@ class Views {
   docView(d) {
     let hash = "";
     try {
-      hash = contentHash(readFileSync18(this.core.versionPath(d, d.active), "utf8"));
+      hash = contentHash(readFileSync17(this.core.versionPath(d, d.active), "utf8"));
     } catch {
       hash = "";
     }
@@ -29245,7 +28550,7 @@ class Views {
       dirty: !d.missing && this.documents.isDirty(d),
       outsideChanged: d.outsideChanged,
       ...d.outsideChanged && d.outsideHash ? { outsideHash: d.outsideHash } : {},
-      ...d.missing ? { missing: existsSync10(dirname24(d.original)) ? "file" : "folder" } : {},
+      ...d.missing ? { missing: existsSync10(dirname23(d.original)) ? "file" : "folder" } : {},
       notes: this.notes.placedNotes(d)
     };
   }
@@ -29316,7 +28621,7 @@ class Views {
 
 // src/kit/workspace/session/workspace.ts
 import { accessSync, constants as constants4, statSync as statSync19 } from "fs";
-import { dirname as dirname25, resolve as resolve15 } from "path";
+import { dirname as dirname24, resolve as resolve15 } from "path";
 class Workspace {
   core;
   places;
@@ -29348,7 +28653,7 @@ class Workspace {
     }
     const overlap = overlapOf(abs, this.core.m.context);
     if (overlap)
-      throw new SessionError(`the workspace cannot be ${overlap.same ? "the folder of" : "inside"} the set ${overlap.label} (${tilde(overlap.root)}): a file there would belong to both. Choose a folder outside it, such as ${tilde(dirname25(overlap.root))}, or remove ${overlap.label} from the context first`, 409);
+      throw new SessionError(`the workspace cannot be ${overlap.same ? "the folder of" : "inside"} the set ${overlap.label} (${tilde(overlap.root)}): a file there would belong to both. Choose a folder outside it, such as ${tilde(dirname24(overlap.root))}, or remove ${overlap.label} from the context first`, 409);
     const from = this.core.workspace;
     this.core.m.workspace = abs;
     this.hooks.persist();
@@ -29390,7 +28695,7 @@ ${o.root}` : undefined;
 }
 
 // src/kit/workspace/session/writes.ts
-import { dirname as dirname26 } from "path";
+import { dirname as dirname25 } from "path";
 class Writes {
   core;
   places;
@@ -29407,7 +28712,7 @@ class Writes {
     const why = disk.refusal(path);
     if (why !== null)
       throw refuseWrite(why);
-    disk.mkdir(dirname26(path), { recursive: true });
+    disk.mkdir(dirname25(path), { recursive: true });
     this.owned.set(path, contentHash(text));
     disk.writeFile(path, text);
   }
@@ -29529,7 +28834,7 @@ class WorkspaceSession {
   static create(sessionsRoot, app, sessionId = newSessionId(), workspace) {
     checkApp(app);
     checkSessionId(sessionId);
-    if (existsSync11(join27(sessionsRoot, sessionId, "manifest.json")))
+    if (existsSync11(join26(sessionsRoot, sessionId, "manifest.json")))
       throw new SessionError(`session ${sessionId} already exists: restore it instead`, 409);
     const s = new WorkspaceSession(sessionsRoot, app, {
       format: MANIFEST_FORMAT,
@@ -29537,7 +28842,7 @@ class WorkspaceSession {
       appName: app.name,
       createdAt: nowIso(),
       ...hasHomeWorkspace(app) ? {
-        workspace: workspace ? resolve16(workspace) : join27(sessionsRoot, sessionId, IMPORTED_DIR)
+        workspace: workspace ? resolve16(workspace) : join26(sessionsRoot, sessionId, IMPORTED_DIR)
       } : {},
       context: [],
       docs: [],
@@ -29546,7 +28851,7 @@ class WorkspaceSession {
       tasks: [],
       app: { ...app.slot.migrate({}, 0), version: app.slot.version }
     });
-    s.own.mkdir(join27(s.dir, "docs"), { recursive: true });
+    s.own.mkdir(join26(s.dir, "docs"), { recursive: true });
     s.core.pinDir();
     s.persist();
     return s;
@@ -29554,11 +28859,11 @@ class WorkspaceSession {
   static restore(sessionsRoot, app, sessionId, opts = {}) {
     checkApp(app);
     checkSessionId(sessionId);
-    const path = join27(sessionsRoot, sessionId, "manifest.json");
+    const path = join26(sessionsRoot, sessionId, "manifest.json");
     if (!existsSync11(path))
       throw new SessionError(`no saved session ${sessionId}`, 404);
     let raw;
-    const stored = readFileSync19(path, "utf8");
+    const stored = readFileSync18(path, "utf8");
     try {
       raw = JSON.parse(stored);
     } catch {
@@ -29566,7 +28871,7 @@ class WorkspaceSession {
     }
     if (raw === null || typeof raw !== "object" || Array.isArray(raw))
       throw new SessionError(`session ${sessionId} has a manifest that is not a JSON object`, 409);
-    const migrateAt = { sessionId, dir: join27(sessionsRoot, sessionId), sessionsRoot };
+    const migrateAt = { sessionId, dir: join26(sessionsRoot, sessionId), sessionsRoot };
     const migrated = runManifestMigrate(app.migrateManifest, raw, migrateAt, (reason) => {
       throw new SessionError(migrateRefusal(app.name, sessionId, reason), 409);
     });
@@ -29591,7 +28896,7 @@ class WorkspaceSession {
     if (migrated.migration)
       report.manifestMigrated = {
         ...migrated.migration.note !== undefined ? { note: migrated.migration.note } : {},
-        kept: join27(sessionsRoot, sessionId, PRE_MIGRATE_FILE)
+        kept: join26(sessionsRoot, sessionId, PRE_MIGRATE_FILE)
       };
     m.app = migrateSlot(app, m.app, sessionId, report);
     let droppedWorkspace = false;
@@ -29605,13 +28910,13 @@ class WorkspaceSession {
       }
     } else if (typeof m.workspace !== "string" || m.workspace === "") {
       const first = m.context[0]?.root;
-      m.workspace = first !== undefined && overlapOf(first, m.context) === null ? first : join27(sessionsRoot, sessionId, IMPORTED_DIR);
+      m.workspace = first !== undefined && overlapOf(first, m.context) === null ? first : join26(sessionsRoot, sessionId, IMPORTED_DIR);
       report.workspaceDefaulted = m.workspace;
     }
     const s = new WorkspaceSession(sessionsRoot, app, m);
     s.restoreReport = report;
     s.setAppHome(opts.appHome);
-    s.own.mkdir(join27(s.dir, "docs"), { recursive: true });
+    s.own.mkdir(join26(s.dir, "docs"), { recursive: true });
     s.core.pinDir();
     s.settleOwnPlaceSets(report);
     for (const e of s.core.m.context)
@@ -29627,11 +28932,11 @@ class WorkspaceSession {
     }
     for (const d of s.core.m.docs) {
       const p = s.core.versionPath(d, d.active);
-      const text = existsSync11(p) ? readFileSync19(p, "utf8") : "";
+      const text = existsSync11(p) ? readFileSync18(p, "utf8") : "";
       s.documents.adoptActive(d, text);
       let now = null;
       try {
-        now = contentHash(readFileSync19(d.original, "utf8"));
+        now = contentHash(readFileSync18(d.original, "utf8"));
       } catch {
         now = null;
       }
@@ -29674,13 +28979,13 @@ class WorkspaceSession {
   }
   static listSaved(sessionsRoot) {
     try {
-      return readdirSync12(sessionsRoot).filter((id) => existsSync11(join27(sessionsRoot, id, "manifest.json")));
+      return readdirSync12(sessionsRoot).filter((id) => existsSync11(join26(sessionsRoot, id, "manifest.json")));
     } catch {
       return [];
     }
   }
   keepDroppedWorkspace(folder) {
-    if (realOr3(folder) === realOr3(join27(this.dir, IMPORTED_DIR)))
+    if (realOr3(folder) === realOr3(join26(this.dir, IMPORTED_DIR)))
       return;
     if (notAddedWhole(folder, this.sessionsRoot) !== null)
       return;
@@ -29779,7 +29084,7 @@ class WorkspaceSession {
     const own = this.places.ownPlaces;
     const out = [];
     this.core.m.context = this.core.m.context.filter((e) => {
-      const paths = e.membership === "mirrored" ? [e.root] : [e.root, ...e.nodes.map((n) => join27(e.root, n.rel))];
+      const paths = e.membership === "mirrored" ? [e.root] : [e.root, ...e.nodes.map((n) => join26(e.root, n.rel))];
       const inside = paths.map((p) => inOwnPlaces(p, own)).find((w) => w !== null);
       if (inside) {
         out.push({ label: e.label, root: e.root, outcome: "dropped", why: inside });
@@ -30186,6 +29491,1021 @@ class WorkspaceSession {
   }
 }
 
+// src/kit/workspace/daemon/picker.ts
+function createPicker(n) {
+  const { core, session, opts, app, platform, zenity, addPaths, replyRaw } = n;
+  const { touch } = core;
+  let pickerOpen = false;
+  const nativePick = async (kind, prompt, defaultName) => {
+    const cmd = pickerCommand(platform, kind, prompt, zenity, defaultName);
+    if (!cmd)
+      throw new SessionError(`no file picker on this system (${platform}): type the path instead`, 409);
+    const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    const paths = parsePickerOutput(out);
+    if (paths.length === 0 && !wasCancelled(code, out))
+      throw new SessionError(`the file picker failed (exit ${code})`, 409);
+    return { paths, cancelled: paths.length === 0 };
+  };
+  const pickGuarded = async (kind, prompt, defaultName) => {
+    if (pickerOpen)
+      throw new SessionError("a file picker is already open", 409);
+    pickerOpen = true;
+    try {
+      const r = await (opts.pick ?? nativePick)(kind, prompt, defaultName);
+      touch();
+      return r;
+    } finally {
+      pickerOpen = false;
+    }
+  };
+  const isDirectory = (p) => {
+    try {
+      return statSync20(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const openPicker = async (ws, want, rid) => {
+    const reply = (w, f) => replyRaw(w, f, rid);
+    if (pickerOpen) {
+      reply(ws, { op: "error", message: "a file picker is already open" });
+      return;
+    }
+    const kind = want === "context-file" || want === "choose-file" ? "file" : "folder";
+    const prompt = want === "context-folder" ? `Choose a folder to add to ${app.name}` : want === "choose-folder" ? "Choose a folder" : want === "choose-file" ? "Choose the file to add where it is" : `Choose documents to add to ${app.name}`;
+    pickerOpen = true;
+    try {
+      const { paths } = await (opts.pick ?? nativePick)(kind, prompt);
+      touch();
+      if (want === "choose-folder" || want === "choose-file") {
+        const kept = paths.filter((p) => want === "choose-folder" || !isDirectory(p));
+        if (kept.length === 0 && paths.length > 0) {
+          reply(ws, {
+            op: "error",
+            message: `${tilde(paths[0])} is a folder, not a file: choose the file itself`
+          });
+          return;
+        }
+        const named = kept.map((p) => session.places.namedAsContext(p));
+        reply(ws, { op: "chosen", paths: named, cancelled: named.length === 0 });
+        return;
+      }
+      if (paths.length > 0)
+        addPaths(paths);
+    } catch (e) {
+      reply(ws, { op: "error", message: messageOf(e) });
+    } finally {
+      pickerOpen = false;
+    }
+  };
+  return { pickGuarded, openPicker };
+}
+
+// src/kit/workspace/daemon/prefs.ts
+import { readFileSync as readFileSync19 } from "fs";
+function createPrefs(n) {
+  const { core, prefsFile } = n;
+  const PREF_KEY = /^[a-z][a-z0-9:._-]{0,63}$/;
+  const PREF_VALUE_MAX = 4096;
+  const PREF_KEYS_MAX = 64;
+  const readPrefs = () => {
+    const out = {};
+    try {
+      const raw = JSON.parse(readFileSync19(prefsFile, "utf8"));
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        for (const [k, v] of Object.entries(raw))
+          if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX)
+            out[k] = v;
+      }
+    } catch {}
+    return out;
+  };
+  const setPrefs = (entries) => {
+    for (const [key, value] of Object.entries(entries)) {
+      if (!PREF_KEY.test(key) || typeof value !== "string" || value.length > PREF_VALUE_MAX)
+        throw new SessionError(`refused pref ${JSON.stringify(key)}`, 400);
+      const why = imagePrefRefusal(key, value);
+      if (why)
+        throw new SessionError(why, 400);
+    }
+    const current = readPrefs();
+    const next = { ...current, ...entries };
+    if (Object.entries(entries).every(([k, v]) => current[k] === v))
+      return false;
+    if (Object.keys(next).length > PREF_KEYS_MAX && Object.keys(next).length > Object.keys(current).length)
+      throw new SessionError(`refused prefs ${Object.keys(entries).join(", ")}: ${PREF_KEYS_MAX} keys already kept`, 400);
+    writeFileAtomic(prefsFile, `${JSON.stringify(next, null, 2)}
+`);
+    core.broadcastState();
+    return true;
+  };
+  return { readPrefs, setPrefs };
+}
+
+// src/kit/workspace/selection.ts
+function selectionOnScreen(sel, screen) {
+  if (!sel || !screen)
+    return null;
+  return sel.doc === screen.doc && sel.version === screen.version ? sel : null;
+}
+
+// src/kit/workspace/daemon/presence.ts
+function createPresence(n) {
+  const { core, session, opts } = n;
+  let selection = null;
+  const screen = () => {
+    const d = session.openDocSlug ? session.documents.findDoc(session.openDocSlug) : undefined;
+    return d ? { doc: d.slug, version: d.active } : null;
+  };
+  const heldSelection = () => {
+    selection = selectionOnScreen(selection, screen());
+    return selection;
+  };
+  let agentTails = 0;
+  let agentHeldUntil = 0;
+  let agentGraceTimer = null;
+  const agentGraceMs = opts.agentGraceMs ?? AGENT_GRACE_MS;
+  const agentOnceGraceMs = opts.agentOnceGraceMs ?? AGENT_ONCE_GRACE_MS;
+  const agentListening = () => agentTails > 0 || performance.now() < agentHeldUntil;
+  const presenceMaybeChanged = () => {
+    if (!core.closed() && agentListening() !== core.presenceShown())
+      core.broadcastState();
+  };
+  const holdAgent = (ms) => {
+    if (core.closed())
+      return;
+    agentHeldUntil = Math.max(agentHeldUntil, performance.now() + ms);
+    if (agentGraceTimer)
+      clearTimeout(agentGraceTimer);
+    agentGraceTimer = setTimeout(() => {
+      agentGraceTimer = null;
+      presenceMaybeChanged();
+    }, agentHeldUntil - performance.now() + 5);
+    agentGraceTimer.unref?.();
+    presenceMaybeChanged();
+  };
+  const agentTailOpened = () => {
+    agentTails++;
+    agentHeldUntil = 0;
+    if (agentGraceTimer)
+      clearTimeout(agentGraceTimer);
+    agentGraceTimer = null;
+    presenceMaybeChanged();
+  };
+  const agentTailClosed = (woken) => {
+    agentTails = Math.max(0, agentTails - 1);
+    if (agentTails > 0)
+      return;
+    holdAgent(woken ? agentOnceGraceMs : agentGraceMs);
+  };
+  return {
+    heldSelection,
+    select: (sel) => {
+      selection = selectionOnScreen(sel, screen());
+    },
+    agentListening,
+    agentGraceMs: () => agentGraceMs,
+    holdAgent,
+    agentTailOpened,
+    agentTailClosed,
+    stop() {
+      if (agentGraceTimer)
+        clearTimeout(agentGraceTimer);
+    }
+  };
+}
+
+// src/kit/workspace/daemon/saving.ts
+function createSaving(n) {
+  const { core, session, opts, ctx, announce, announceOutside, docName, forgetRewrite } = n;
+  const { send, emit, broadcastState, scheduleEditBroadcast } = core;
+  const switches = new Map;
+  const recordSwitch = (slug, from, by) => {
+    const now = performance.now();
+    const recent = (switches.get(slug) ?? []).filter((x) => now - x.at < LATE_EDIT_MS);
+    recent.push({ from, by, at: now });
+    switches.set(slug, recent);
+  };
+  const switchLeaving = (slug, version) => {
+    const now = performance.now();
+    return (switches.get(slug) ?? []).filter((x) => x.from === version && now - x.at < LATE_EDIT_MS).at(-1);
+  };
+  const activate = (doc, version, by) => {
+    if (doc !== undefined)
+      forgetRewrite(doc);
+    const r = session.documents.activate({
+      doc,
+      version,
+      ...by === "agent" ? { json: "refuse" } : {}
+    });
+    recordSwitch(r.slug, r.previous, by);
+    const view = session.views.doc(r.slug);
+    const path = view.versions.find((v) => v.n === version)?.path ?? null;
+    send({
+      op: "version.text",
+      doc: r.slug,
+      version,
+      text: session.documents.readVersion(r.slug, version).text,
+      origin: "load"
+    });
+    const m = session.chats.addMessage({
+      from: "system",
+      type: "info",
+      text: `${by === "agent" ? "Agent" : "You"} made v${version} of ${docName(r.slug)} active (was v${r.previous}).`
+    });
+    emit("activated", { by, doc: r.slug, version, previous: r.previous, path, ts: m.ts });
+    broadcastState();
+    return { doc: r.slug, version, previous: r.previous, path };
+  };
+  const slugOf = (doc) => {
+    const want = doc ?? session.openDocSlug ?? "";
+    return session.documents.findDoc(want)?.slug ?? want;
+  };
+  const mayDeleteVersion = async (doc, version, by) => {
+    const slug = session.documents.checkDeletable({ doc, version });
+    const check = opts.hooks?.beforeVersionDelete;
+    if (!check)
+      return;
+    const r = await check(slug, version, ctx, { by });
+    if (!r.allow)
+      throw new SessionError(r.reason ?? `v${version} of ${slugOf(doc)} may not be deleted`, 409);
+  };
+  const afterDelete = async (slug, version, by) => {
+    try {
+      await opts.hooks?.afterVersionDelete?.(slug, version, ctx, { by });
+    } catch (e) {
+      announce(`Deleted v${version} of ${docName(slug)}, but tidying up after it failed: ${messageOf(e)}`, {}, `Deleted v${version} of ${slug}, but tidying up after it failed: ${messageOf(e)}`);
+    }
+  };
+  const editTaken = new WeakMap;
+  const relayEdit = (from, doc, version, text, rev) => {
+    const frame = {
+      op: "version.text",
+      doc,
+      version,
+      text,
+      origin: "remote",
+      ...rev !== undefined ? { rev } : {}
+    };
+    const head = JSON.stringify(frame).slice(0, -1);
+    for (const ws of core.sockets()) {
+      if (ws === from && rev === undefined)
+        continue;
+      try {
+        ws.send(`${head},"editSeen":${JSON.stringify(editTaken.get(ws) ?? null)}}`);
+      } catch {}
+    }
+  };
+  const editActive = (doc, version, text, rev, from) => {
+    const r = session.documents.edit(doc, version, text);
+    if (from)
+      relayEdit(from, doc, version, text, rev);
+    else if (rev !== undefined)
+      send({ op: "version.text", doc, version, text, origin: "remote", rev });
+    if (r.preserved) {
+      const d = session.views.doc(doc);
+      announceOutside(d.slug, version, session.documents.activePath(d.slug) ?? "", r.preserved.n, r.preserved.path);
+    } else if (r.dirtyChanged)
+      broadcastState();
+    else if (opts.appState)
+      scheduleEditBroadcast();
+  };
+  const editLeft = (doc, version, text, by) => {
+    const r = session.documents.editLeft(doc, version, text);
+    const d = session.documents.findDoc(doc);
+    if (!d)
+      return;
+    const name = `v${version} of ${session.places.display(d.original)}`;
+    const why = r.kept === "changed" ? "changed" : "was deleted";
+    const said = by === "agent" ? r.kept === null ? `Your last edit was saved to ${name}; the agent made v${d.active} active.` : `Your last edit to ${name} was kept as v${r.saved}, because v${version} ${why} after the switch; the agent made v${d.active} active.` : r.kept === null ? `Your last edit was saved to ${name} before you switched to v${d.active}.` : `Your last edit to ${name} was kept as v${r.saved}, because v${version} ${why} after you switched to v${d.active}.`;
+    session.chats.addMessage({ from: "system", type: "info", text: said });
+    broadcastState();
+  };
+  return {
+    recordSwitch,
+    switchLeaving,
+    activate,
+    slugOf,
+    mayDeleteVersion,
+    afterDelete,
+    editActive,
+    editLeft,
+    markEditTaken: (ws, rid) => {
+      editTaken.set(ws, rid);
+    }
+  };
+}
+
+// src/kit/workspace/trash.ts
+import { existsSync as existsSync12 } from "fs";
+import { isAbsolute as isAbsolute16 } from "path";
+var MAC_TRASH = "/usr/bin/trash";
+var MAC_TRASH_JXA = [
+  "function run(argv) {",
+  "  ObjC['import']('Foundation');",
+  "  const url = $.NSURL.fileURLWithPath(argv[0]);",
+  "  const error = $();",
+  "  const ok = $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, $(), error);",
+  "  if (!ok) throw new Error(error.localizedDescription.js);",
+  "}"
+].join(`
+`);
+function trashCommand(host, path) {
+  if (!isAbsolute16(path))
+    throw new Error(`trash: not an absolute path: ${path}`);
+  const exists = host.exists ?? existsSync12;
+  const which = host.which ?? ((c) => Bun.which(c));
+  if (host.platform === "darwin") {
+    if (exists(MAC_TRASH))
+      return [MAC_TRASH, "-s", path];
+    return ["osascript", "-l", "JavaScript", "-e", MAC_TRASH_JXA, path];
+  }
+  if (host.platform === "linux") {
+    const gio = which("gio");
+    if (gio)
+      return [gio, "trash", "--", path];
+    const trashPut = which("trash-put");
+    if (trashPut)
+      return [trashPut, "--", path];
+  }
+  return null;
+}
+function systemTrash(platform) {
+  return async (path) => {
+    const cmd = trashCommand({ platform }, path);
+    if (!cmd)
+      throw new Error(platform === "linux" ? "no Trash command on this system (install gio or trash-cli): delete it in your file manager instead" : `no Trash this app can use on this system (${platform}): delete it in your file manager instead`);
+    const proc = Bun.spawn(cmd, { stdout: "ignore", stderr: "pipe", stdin: "ignore" });
+    const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+    if (code !== 0)
+      throw new Error(`could not move it to the Trash (exit ${code}): ${err.trim() || "no reason given"}`);
+    if (existsSync12(path))
+      throw new Error("the Trash did not take it: it is still there");
+  };
+}
+
+// src/kit/workspace/daemon/trash.ts
+function createTrash(n) {
+  const { session, opts, platform, announce, syncWatchers, placeOf } = n;
+  const trashFn = opts.trash ?? (underTest() ? async () => {
+    throw new SessionError("the real Trash is not used under test: pass a trash function", 409);
+  } : systemTrash(platform));
+  let trashing = false;
+  const trashForHuman = async (raw) => {
+    const pre = session.trash.trashPreview(surfacePath(raw));
+    const sidecarShown = pre.sidecar ? session.places.display(pre.sidecar) : null;
+    if (trashing)
+      throw new SessionError("a move to the Trash is already running", 409);
+    trashing = true;
+    let sidecarLeft = null;
+    try {
+      await trashFn(pre.path);
+      if (pre.sidecar) {
+        try {
+          await trashFn(pre.sidecar);
+        } catch (e) {
+          sidecarLeft = messageOf(e);
+        }
+      }
+    } catch (e) {
+      throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
+    } finally {
+      trashing = false;
+    }
+    const r = session.trash.trashed(pre.path);
+    if (pre.sidecar && sidecarLeft === null)
+      r.docs.push(...session.trash.trashed(pre.sidecar).docs);
+    syncWatchers();
+    const described = sidecarShown ? sidecarLeft === null ? ` and its description, ${sidecarShown},` : ` (its description, ${sidecarShown}, could not go: ${sidecarLeft})` : "";
+    const what = pre.bundle ? `the ${pre.bundle.label} ${pre.bundle.name} (${placeOf(pre.path)})` : pre.dir ? `the folder ${pre.shown} (${pre.truncated ? "at least " : ""}${pre.files} ${pre.files === 1 ? "file" : "files"})` : `${pre.shown}${described}`;
+    const names = r.docs.map((slug) => pre.docs.find((d) => d.slug === slug)?.name ?? slug);
+    const kept = names.length === 0 ? "" : ` The versions of ${names.join(", ")} are kept in the session.`;
+    announce(`You moved ${what} to the Trash.${kept}`, {
+      fact: "trash",
+      by: "human",
+      path: pre.path,
+      dir: pre.dir,
+      files: pre.files,
+      docs: r.docs,
+      ...r.closed ? { closed: r.closed } : {},
+      ...pre.sidecar && sidecarLeft === null ? { sidecar: pre.sidecar } : {}
+    });
+    return pre.path;
+  };
+  const trashMade = async (path) => {
+    if (trashing)
+      throw new SessionError("a move to the Trash is already running", 409);
+    trashing = true;
+    try {
+      await trashFn(path);
+    } catch (e) {
+      throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
+    } finally {
+      trashing = false;
+    }
+    session.trash.trashed(path);
+  };
+  return {
+    trashFn,
+    trashForHuman,
+    trashMade,
+    trashing: () => trashing,
+    markTrashing: () => {
+      trashing = true;
+    },
+    markTrashDone: () => {
+      trashing = false;
+    }
+  };
+}
+
+// src/kit/workspace/reveal.ts
+import { dirname as dirname26 } from "path";
+function revealCommand(platform, path) {
+  if (platform === "darwin")
+    return ["open", "-R", path];
+  if (platform === "linux")
+    return ["xdg-open", dirname26(path)];
+  return null;
+}
+
+// src/kit/workspace/daemon/views.ts
+function createViews(n) {
+  const {
+    core,
+    session,
+    opts,
+    app,
+    sessionId,
+    mode,
+    platform,
+    agentListening,
+    heldSelection,
+    engine,
+    acknowledgedUntil,
+    history,
+    relinkView,
+    readPrefs,
+    userHome,
+    hasPicker,
+    appCtx
+  } = n;
+  const viewState = (pre) => {
+    const base = session.views.view();
+    return {
+      app: app.name,
+      ...app.title ? { appTitle: app.title } : {},
+      sessionId,
+      dir: session.dir,
+      ...session.hasHome ? { workspace: session.workspace } : {},
+      mode,
+      agentListening: agentListening(),
+      context: base.context,
+      docs: base.docs,
+      openDoc: base.openDoc,
+      openImage: base.openImage,
+      selection: heldSelection(),
+      chat: base.chat,
+      tasks: engine.view(),
+      waiting: waitingOn(base.chat, Date.now(), {
+        acknowledgedUntil: acknowledgedUntil(),
+        stallMs: opts.stallMs
+      }),
+      notesWaiting: notesWaiting(session.notes.noteFacts(), session.chats.messages(), Date.now(), {
+        acknowledgedUntil: acknowledgedUntil(),
+        stallMs: opts.stallMs
+      }),
+      history: history.view(),
+      ...((offer) => offer ? { relink: offer } : {})(relinkView()),
+      prefs: readPrefs(),
+      userHome,
+      picker: hasPicker,
+      ...app.launcher ? { launcher: app.launcher } : {},
+      appState: pre ? pre.appState : opts.appState?.(appCtx()) ?? null
+    };
+  };
+  const viewSent = new WeakMap;
+  const sendState = (ws, state, view, frames) => {
+    const same = view !== null && viewSent.get(ws) === view;
+    let text;
+    if (same) {
+      if (frames.same === undefined) {
+        const { appState: _, ...rest } = state;
+        const marked = { ...rest, appStateUnchanged: true };
+        frames.same = JSON.stringify({ op: "state", state: marked });
+      }
+      text = frames.same;
+    } else {
+      const whole = state;
+      frames.full ??= JSON.stringify({ op: "state", state: whole });
+      text = frames.full;
+    }
+    try {
+      const n = ws.send(text);
+      if (view === null || n === 0)
+        viewSent.delete(ws);
+      else
+        viewSent.set(ws, view);
+    } catch {
+      viewSent.delete(ws);
+    }
+  };
+  const refreshAppView = () => {
+    const sockets = core.sockets();
+    if (!opts.appState || sockets.size === 0)
+      return;
+    let appState;
+    try {
+      appState = opts.appState(appCtx()) ?? null;
+    } catch (e) {
+      process.stderr.write(`${app.name}: appState: ${e}
+`);
+      return;
+    }
+    const view = JSON.stringify(appState);
+    let stale = false;
+    for (const ws of sockets)
+      if (viewSent.get(ws) !== view)
+        stale = true;
+    if (!stale)
+      return;
+    core.markPresenceShown();
+    const state = viewState({ appState });
+    const frames = {};
+    for (const ws of sockets)
+      sendState(ws, state, view, frames);
+  };
+  const line = (text, about) => {
+    const m = session.chats.addMessage({
+      from: "system",
+      type: "info",
+      text,
+      ...about ? { about } : {}
+    });
+    core.broadcastState();
+    return m;
+  };
+  const announce = (text, fact = {}, agentText = text) => {
+    const m = session.chats.addMessage({ from: "system", type: "info", text });
+    core.emit("system", { text: agentText, ts: m.ts, ...fact });
+    core.broadcastState();
+  };
+  const revealPath = (raw) => {
+    const target = session.places.revealTarget(raw);
+    const argv = revealCommand(platform, target);
+    if (!argv)
+      throw new SessionError(`no file manager to reveal in on this system (${platform})`, 409);
+    if (opts.reveal)
+      opts.reveal(argv);
+    else {
+      const [cmd, ...args] = argv;
+      Bun.spawn([cmd, ...args], { stdio: ["ignore", "ignore", "ignore"] }).unref();
+    }
+    return target;
+  };
+  return { viewState, sendState, refreshAppView, line, announce, revealPath };
+}
+
+// src/kit/workspace/daemon/watching.ts
+import { watch } from "fs";
+import { join as join27 } from "path";
+function createWatching(n) {
+  const { core, session, opts, app, refreshAppView, line, announce, docName } = n;
+  const { send, emit, broadcastState } = core;
+  const watchers = new Map;
+  const pending = new Map;
+  let contextChanged = null;
+  let contextChangedSince = 0;
+  const cueContextChanged = () => {
+    if (contextChanged)
+      clearTimeout(contextChanged);
+    else
+      contextChangedSince = performance.now();
+    const capLeft = contextChangedSince + CONTEXT_CHANGED_MAX_WAIT_MS - performance.now();
+    contextChanged = setTimeout(() => {
+      contextChanged = null;
+      if (core.closed())
+        return;
+      send({ op: "context.changed" });
+      pruneImageThumbs();
+      refreshAppView();
+    }, Math.max(0, Math.min(CONTEXT_CHANGED_SETTLE_MS, capLeft)));
+    contextChanged.unref?.();
+  };
+  const pruneImageThumbs = () => {
+    try {
+      pruneThumbs(session.dir, session.media.imageStamps());
+    } catch {}
+  };
+  const onFs = (abs, inContext = true) => {
+    if (inContext)
+      cueContextChanged();
+    const t = pending.get(abs);
+    if (t)
+      clearTimeout(t);
+    pending.set(abs, setTimeout(() => {
+      pending.delete(abs);
+      let evs = [];
+      try {
+        evs = session.reconcile.onFileEvents(abs);
+      } catch (e) {
+        process.stderr.write(`${app.name}: watcher: ${e}
+`);
+      }
+      for (const ev of evs)
+        handleFileEvent(ev);
+      const prev = rechecks.get(abs);
+      if (prev)
+        clearTimeout(prev);
+      rechecks.set(abs, setTimeout(() => {
+        rechecks.delete(abs);
+        if (core.closed())
+          return;
+        try {
+          for (const gone of session.reconcile.originalsUnder(abs))
+            handleFileEvent(gone);
+        } catch (e) {
+          process.stderr.write(`${app.name}: watcher: ${e}
+`);
+        }
+      }, MISSING_RECHECK_MS));
+    }, WATCH_SETTLE_MS));
+  };
+  const rechecks = new Map;
+  let resync = null;
+  const resyncSoon = () => {
+    if (resync)
+      clearTimeout(resync);
+    resync = setTimeout(() => {
+      resync = null;
+      if (!core.closed())
+        syncWatchers();
+    }, CONTEXT_CHANGED_SETTLE_MS);
+    resync.unref();
+  };
+  const syncWatchers = () => {
+    const want = new Map(session.contextPart.watchRoots().map((r) => [`${r.recursive ? "R" : "F"}:${r.watch}>${r.path}`, r]));
+    for (const [key, w] of watchers)
+      if (!want.has(key)) {
+        w.close();
+        watchers.delete(key);
+      }
+    for (const [key, r] of want) {
+      if (watchers.has(key))
+        continue;
+      try {
+        const inContext = r.path !== session.docsDir;
+        const w = (opts.watch ?? watch)(r.watch, { recursive: r.recursive }, (_event, name) => {
+          if (name && !r.recursive && r.entryId && name.toString() === "_meta")
+            resyncSoon();
+          if (name)
+            onFs(join27(r.path, name.toString()), inContext && !isDotPath(name.toString()));
+          else if (r.entryId)
+            onFs(r.path, inContext);
+        });
+        w.on("error", () => {});
+        watchers.set(key, w);
+      } catch {}
+    }
+  };
+  const announceOutside = (doc, version, path, preservedAs, preservedPath) => {
+    emit("version.created", {
+      doc,
+      version: preservedAs,
+      fromVersion: version,
+      by: "agent",
+      path: preservedPath,
+      preserved: true
+    });
+    announce(`v${version} of ${docName(doc)} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`, { fact: "active.outside", doc, version, path, preservedAs, preservedPath }, `v${version} of ${doc} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`);
+  };
+  const tellInvalidJson = (doc, version) => {
+    let p;
+    let view;
+    try {
+      p = session.documents.jsonProblemOf(doc, version);
+      view = session.views.doc(doc);
+    } catch {
+      return;
+    }
+    if (!p)
+      return;
+    const { name } = view;
+    const path = view.versions.find((v) => v.n === version)?.path ?? "";
+    emit("system", {
+      text: `v${version} of ${name} is not valid JSON (${describeJsonProblem(p)}). Save, and your activate and merge, refuse it until it parses: fix ${path}.`,
+      fact: "json.invalid",
+      doc,
+      version,
+      path,
+      line: p.line,
+      column: p.column,
+      problem: p.problem
+    });
+  };
+  const handleFileEvent = (ev) => {
+    switch (ev.kind) {
+      case "version.changed":
+        send({
+          op: "version.text",
+          doc: ev.doc,
+          version: ev.version,
+          text: ev.text,
+          origin: "remote"
+        });
+        broadcastState();
+        tellInvalidJson(ev.doc, ev.version);
+        return;
+      case "version.created":
+        emit("version.created", {
+          doc: ev.doc,
+          version: ev.version,
+          by: "agent",
+          path: ev.path,
+          adopted: true,
+          ...ev.renamedFrom !== undefined ? { renamedFrom: ev.renamedFrom } : {}
+        });
+        line(ev.renamedFrom !== undefined ? `A file written directly as v${ev.renamedFrom} of ${docName(ev.doc)} reused a number that was already taken, so it is kept as v${ev.version} (${ev.path}).` : `v${ev.version} of ${docName(ev.doc)} appeared (written directly to ${ev.path})`);
+        tellInvalidJson(ev.doc, ev.version);
+        return;
+      case "active.outside": {
+        announceOutside(ev.doc, ev.version, ev.path, ev.preservedAs, ev.preservedPath);
+        tellInvalidJson(ev.doc, ev.preservedAs);
+        return;
+      }
+      case "original.reloaded":
+        send({
+          op: "version.text",
+          doc: ev.doc,
+          version: ev.version,
+          text: ev.text,
+          origin: "remote"
+        });
+        announce(`${session.places.display(ev.original)} changed on disk: reloaded (you had no unsaved edits).`, {
+          fact: "original.reloaded",
+          doc: ev.doc
+        }, `${ev.original} changed on disk: reloaded (you had no unsaved edits).`);
+        return;
+      case "original.conflict":
+        announce(`${session.places.display(ev.original)} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`, { fact: "original.conflict", doc: ev.doc }, `${ev.original} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`);
+        return;
+      case "original.missing":
+        announce(ev.folder ? `${session.places.display(ev.original)} is gone from disk, and so is its folder (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save makes the folder and the file again only when asked.` : `${session.places.display(ev.original)} is gone from disk (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save recreates the file only when asked.`, { fact: "original.missing", doc: ev.doc, original: ev.original, folder: ev.folder });
+        return;
+      case "original.back":
+        announce(`${session.places.display(ev.original)} is back on disk, as it was.`, {
+          fact: "original.back",
+          doc: ev.doc,
+          original: ev.original
+        });
+        return;
+      case "tree":
+        broadcastState();
+        return;
+      case "bundle": {
+        send({ op: "bundle.changed", path: ev.path, file: ev.file });
+        emit("system", {
+          text: `${session.places.display(ev.file)} changed on disk, in ${session.places.display(ev.path)}.`,
+          fact: "bundle.changed",
+          path: ev.path,
+          file: ev.file
+        }, { wake: false });
+        broadcastState();
+        return;
+      }
+    }
+  };
+  return {
+    syncWatchers,
+    pruneImageThumbs,
+    handleFileEvent,
+    announceOutside,
+    tellInvalidJson,
+    closeWatchers() {
+      for (const w of watchers.values())
+        w.close();
+      watchers.clear();
+    },
+    stop() {
+      for (const w of watchers.values())
+        w.close();
+      watchers.clear();
+      for (const t of pending.values())
+        clearTimeout(t);
+      for (const t of rechecks.values())
+        clearTimeout(t);
+      if (contextChanged)
+        clearTimeout(contextChanged);
+      if (resync)
+        clearTimeout(resync);
+    }
+  };
+}
+
+// src/kit/workspace/events.ts
+var KIT_EVENT_TAIL = {
+  ready: "wake",
+  message: "wake",
+  waiting: "wake",
+  "doc.opened": "quiet",
+  "version.created": "wake",
+  "version.deleted": "wake",
+  activated: "wake",
+  saved: "quiet",
+  reverted: "wake",
+  merged: "wake",
+  "note.added": "wake",
+  "note.resolved": "wake",
+  "task.created": "wake",
+  "task.started": "wake",
+  "task.progress": "wake",
+  "task.done": "wake",
+  "task.failed": "wake",
+  "task.cancelled": "wake",
+  system: "wake",
+  doctor: "wake",
+  closed: "wake"
+};
+
+// src/kit/wire/heartbeat.ts
+var MAX_IDLE_TIMEOUT_SEC = 255;
+var DEFAULT_HEARTBEAT_MS = 15000;
+var MISSED_BEATS = 3;
+function tailIdleMs(beatMs) {
+  return beatMs * MISSED_BEATS;
+}
+
+// src/kit/workspace/heartbeat.ts
+var IDLE_TIMEOUT_SEC = MAX_IDLE_TIMEOUT_SEC;
+var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
+var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
+var AGENT_TAIL_PARAM = "agent";
+var AGENT_ONCE_PARAM = "once";
+var AGENT_ALL_PARAM = "all";
+var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
+
+// src/kit/workspace/history.ts
+class FollowError extends Error {
+  follow;
+  constructor(message, follow) {
+    super(message);
+    this.follow = follow;
+    this.name = "FollowError";
+  }
+}
+function reverseLinkEdits(edits) {
+  return edits.map((e) => ({
+    at: e.was,
+    was: e.at,
+    swaps: e.swaps.map(([a, b]) => [b, a])
+  }));
+}
+var base = (p) => p.split("/").pop() ?? p;
+var parent = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || "/";
+function planInverse(op, after) {
+  const fromName = (p) => after.names?.from ?? base(p ?? "");
+  const toName = (p) => after.names?.to ?? base(p ?? "");
+  switch (op.op) {
+    case "doc.create":
+      return {
+        label: `created ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: false }
+      };
+    case "folder.create":
+      return {
+        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true }
+      };
+    case "folder.add":
+      return {
+        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true }
+      };
+    case "set.make":
+      return after.inverse ? { label: after.inverse.label, inverse: after.inverse } : null;
+    case "import":
+      return {
+        label: `copied in ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: false }
+      };
+    case "bundle.create":
+      if (after.hash === undefined)
+        return null;
+      return {
+        label: `created ${toName(after.path)}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true, unchanged: after.hash }
+      };
+    case "duplicate":
+      if (after.hash === undefined)
+        return null;
+      return {
+        label: `duplicated ${fromName(after.from)} as ${toName(after.path)}`,
+        inverse: {
+          kind: "delete",
+          path: after.path ?? "",
+          dir: after.dir === true,
+          unchanged: after.hash
+        }
+      };
+    case "workspace.set":
+      return null;
+    case "move": {
+      if (after.path === undefined || after.from === undefined)
+        return null;
+      return {
+        label: `moved ${fromName(after.from)} into ${base(parent(after.path))}`,
+        inverse: { kind: "move", path: after.path, into: parent(after.from) }
+      };
+    }
+    case "rename": {
+      if (after.path === undefined || after.from === undefined)
+        return null;
+      return {
+        label: `renamed ${fromName(after.from)} to ${toName(after.path)}`,
+        inverse: {
+          kind: "rename",
+          path: after.path,
+          name: base(after.from),
+          ...after.title ? { title: { ...after.title.from !== undefined ? { to: after.title.from } : {} } } : {}
+        }
+      };
+    }
+  }
+}
+function deletesOf(act) {
+  const inv = act?.inverse;
+  if (inv?.kind === "delete")
+    return { path: inv.path, dir: inv.dir };
+  if (inv?.kind !== "app" || !inv.creates || inv.creates.length === 0)
+    return;
+  const [first, ...rest] = inv.creates;
+  return {
+    path: first.path,
+    dir: first.dir,
+    ...rest.length > 0 ? { also: rest.map((c) => c.path) } : {}
+  };
+}
+
+class History {
+  undos = [];
+  redos = [];
+  did(act) {
+    if (!act)
+      return;
+    this.undos.push(act);
+    this.redos = [];
+  }
+  peekUndo() {
+    return this.undos[this.undos.length - 1] ?? null;
+  }
+  peekRedo() {
+    return this.redos[this.redos.length - 1] ?? null;
+  }
+  tookUndo(redo) {
+    const act = this.undos.pop();
+    if (!act)
+      return;
+    if (redo)
+      this.redos.push(redo);
+  }
+  tookRedo(undo) {
+    const act = this.redos.pop();
+    if (!act)
+      return;
+    if (undo)
+      this.undos.push(undo);
+  }
+  dropUndo() {
+    return this.undos.pop() ?? null;
+  }
+  dropRedo() {
+    return this.redos.pop() ?? null;
+  }
+  view() {
+    const undo = this.peekUndo();
+    const redo = this.peekRedo();
+    const deletes = deletesOf(undo);
+    return {
+      canUndo: undo !== null,
+      canRedo: redo !== null,
+      ...undo ? { undoLabel: undo.label } : {},
+      ...redo ? { redoLabel: redo.label } : {},
+      ...deletes ? { undoDeletes: deletes } : {}
+    };
+  }
+  depth() {
+    return { undo: this.undos.length, redo: this.redos.length };
+  }
+}
+
+// src/kit/workspace/protocol/frames.ts
+var PICK_WANTS = [
+  "context-file",
+  "context-folder",
+  "choose-folder",
+  "choose-file"
+];
 // src/kit/workspace/tasks.ts
 class TaskEngine {
   session;
@@ -30424,54 +30744,6 @@ class TaskEngine {
   }
 }
 
-// src/kit/workspace/trash.ts
-import { existsSync as existsSync12 } from "fs";
-import { isAbsolute as isAbsolute16 } from "path";
-var MAC_TRASH = "/usr/bin/trash";
-var MAC_TRASH_JXA = [
-  "function run(argv) {",
-  "  ObjC['import']('Foundation');",
-  "  const url = $.NSURL.fileURLWithPath(argv[0]);",
-  "  const error = $();",
-  "  const ok = $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, $(), error);",
-  "  if (!ok) throw new Error(error.localizedDescription.js);",
-  "}"
-].join(`
-`);
-function trashCommand(host, path) {
-  if (!isAbsolute16(path))
-    throw new Error(`trash: not an absolute path: ${path}`);
-  const exists = host.exists ?? existsSync12;
-  const which = host.which ?? ((c) => Bun.which(c));
-  if (host.platform === "darwin") {
-    if (exists(MAC_TRASH))
-      return [MAC_TRASH, "-s", path];
-    return ["osascript", "-l", "JavaScript", "-e", MAC_TRASH_JXA, path];
-  }
-  if (host.platform === "linux") {
-    const gio = which("gio");
-    if (gio)
-      return [gio, "trash", "--", path];
-    const trashPut = which("trash-put");
-    if (trashPut)
-      return [trashPut, "--", path];
-  }
-  return null;
-}
-function systemTrash(platform) {
-  return async (path) => {
-    const cmd = trashCommand({ platform }, path);
-    if (!cmd)
-      throw new Error(platform === "linux" ? "no Trash command on this system (install gio or trash-cli): delete it in your file manager instead" : `no Trash this app can use on this system (${platform}): delete it in your file manager instead`);
-    const proc = Bun.spawn(cmd, { stdout: "ignore", stderr: "pipe", stdin: "ignore" });
-    const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-    if (code !== 0)
-      throw new Error(`could not move it to the Trash (exit ${code}): ${err.trim() || "no reason given"}`);
-    if (existsSync12(path))
-      throw new Error("the Trash did not take it: it is still there");
-  };
-}
-
 // src/kit/workspace/server.ts
 function createWorkspaceDaemon(opts) {
   const app = checkApp(opts.app);
@@ -30605,7 +30877,7 @@ function createWorkspaceDaemon(opts) {
       viewState: () => views.viewState(),
       sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames)
     });
-    const { log, sseClients, send, emit, broadcastState, scheduleEditBroadcast, touch, surfaceId } = core;
+    const { log, sseClients, send, emit, broadcastState, touch, surfaceId } = core;
     const presence = createPresence({ core, session, opts });
     const { heldSelection, agentListening, holdAgent, agentTailOpened, agentTailClosed } = presence;
     const prefs = createPrefs({ core, prefsFile });
@@ -30727,51 +30999,15 @@ function createWorkspaceDaemon(opts) {
         return null;
       }
     };
-    const trashFn = opts.trash ?? (underTest() ? async () => {
-      throw new SessionError("the real Trash is not used under test: pass a trash function", 409);
-    } : systemTrash(platform));
-    let trashing = false;
-    const trashForHuman = async (raw) => {
-      const pre = session.trashPreview(surfacePath(raw));
-      const sidecarShown = pre.sidecar ? session.display(pre.sidecar) : null;
-      if (trashing)
-        throw new SessionError("a move to the Trash is already running", 409);
-      trashing = true;
-      let sidecarLeft = null;
-      try {
-        await trashFn(pre.path);
-        if (pre.sidecar) {
-          try {
-            await trashFn(pre.sidecar);
-          } catch (e) {
-            sidecarLeft = messageOf(e);
-          }
-        }
-      } catch (e) {
-        throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
-      } finally {
-        trashing = false;
-      }
-      const r = session.trashed(pre.path);
-      if (pre.sidecar && sidecarLeft === null)
-        r.docs.push(...session.trashed(pre.sidecar).docs);
-      syncWatchers();
-      const described = sidecarShown ? sidecarLeft === null ? ` and its description, ${sidecarShown},` : ` (its description, ${sidecarShown}, could not go: ${sidecarLeft})` : "";
-      const what = pre.bundle ? `the ${pre.bundle.label} ${pre.bundle.name} (${placeOf(pre.path)})` : pre.dir ? `the folder ${pre.shown} (${pre.truncated ? "at least " : ""}${pre.files} ${pre.files === 1 ? "file" : "files"})` : `${pre.shown}${described}`;
-      const names = r.docs.map((slug) => pre.docs.find((d) => d.slug === slug)?.name ?? slug);
-      const kept = names.length === 0 ? "" : ` The versions of ${names.join(", ")} are kept in the session.`;
-      announce(`You moved ${what} to the Trash.${kept}`, {
-        fact: "trash",
-        by: "human",
-        path: pre.path,
-        dir: pre.dir,
-        files: pre.files,
-        docs: r.docs,
-        ...r.closed ? { closed: r.closed } : {},
-        ...pre.sidecar && sidecarLeft === null ? { sidecar: pre.sidecar } : {}
-      });
-      return pre.path;
-    };
+    const trash = createTrash({
+      session,
+      opts,
+      platform,
+      announce,
+      syncWatchers,
+      placeOf: (p, word) => placeOf(p, word)
+    });
+    const { trashFn, trashForHuman, trashMade } = trash;
     const decodesOrDie = async (raw, bytes) => {
       if (sniffImage(bytes.subarray(0, 32)) && !await imageDecodes(bytes))
         throw new SessionError(`${raw} is cut short: it stops before its format's end (cut short in transit): not brought in`, 400);
@@ -30854,17 +31090,17 @@ function createWorkspaceDaemon(opts) {
       }
       const name = i.name;
       const target = session.replaceTargetOrDie(name, opts.dir);
-      if (trashing)
+      if (trash.trashing())
         throw new SessionError("a move to the Trash is already running", 409);
       const staged = session.stageImage(target, name, body);
-      trashing = true;
+      trash.markTrashing();
       try {
         await trashFn(target);
       } catch (e) {
         session.unstage(staged);
         throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
       } finally {
-        trashing = false;
+        trash.markTrashDone();
       }
       try {
         session.placeStaged(staged, target);
@@ -30958,40 +31194,26 @@ function createWorkspaceDaemon(opts) {
         broadcastState();
       }
     };
-    const switches = new Map;
-    const recordSwitch = (slug, from, by) => {
-      const now = performance.now();
-      const recent = (switches.get(slug) ?? []).filter((x) => now - x.at < LATE_EDIT_MS);
-      recent.push({ from, by, at: now });
-      switches.set(slug, recent);
-    };
-    const switchLeaving = (slug, version) => {
-      const now = performance.now();
-      return (switches.get(slug) ?? []).filter((x) => x.from === version && now - x.at < LATE_EDIT_MS).at(-1);
-    };
-    const activate = (doc, version, by) => {
-      if (doc !== undefined)
-        forgetRewrite(doc);
-      const r = session.activate({ doc, version, ...by === "agent" ? { json: "refuse" } : {} });
-      recordSwitch(r.slug, r.previous, by);
-      const view = session.doc(r.slug);
-      const path = view.versions.find((v) => v.n === version)?.path ?? null;
-      send({
-        op: "version.text",
-        doc: r.slug,
-        version,
-        text: session.readVersion(r.slug, version).text,
-        origin: "load"
-      });
-      const m = session.addMessage({
-        from: "system",
-        type: "info",
-        text: `${by === "agent" ? "Agent" : "You"} made v${version} of ${docName(r.slug)} active (was v${r.previous}).`
-      });
-      emit("activated", { by, doc: r.slug, version, previous: r.previous, path, ts: m.ts });
-      broadcastState();
-      return { doc: r.slug, version, previous: r.previous, path };
-    };
+    const saving = createSaving({
+      core,
+      session,
+      opts,
+      ctx,
+      announce,
+      announceOutside,
+      docName,
+      forgetRewrite: (slug) => forgetRewrite(slug)
+    });
+    const {
+      recordSwitch,
+      switchLeaving,
+      activate,
+      slugOf,
+      mayDeleteVersion,
+      afterDelete,
+      editActive,
+      editLeft
+    } = saving;
     const isBundleRoot = (p) => bundleOf(p)?.inner === "";
     const nameOf = (p, title) => isBundleRoot(p) ? title ? bundleDisplayName(basename23(p), title.was) : session.itemName(p) : basename23(p);
     const named = (p, name) => {
@@ -31384,7 +31606,7 @@ function createWorkspaceDaemon(opts) {
           const made = inv.creates ?? [];
           for (const c of made)
             session.unchangedOrDie(c.path, c.unchanged);
-          if (made.length > 0 && trashing)
+          if (made.length > 0 && trash.trashing())
             throw new SessionError("a move to the Trash is already running", 409);
           await inv.undo();
           const links = inv.links ? followLinks(inv.links.edits, inv.links.what) : null;
@@ -31414,43 +31636,17 @@ function createWorkspaceDaemon(opts) {
         }
       }
     };
-    const trashMade = async (path) => {
-      if (trashing)
-        throw new SessionError("a move to the Trash is already running", 409);
-      trashing = true;
-      try {
-        await trashFn(path);
-      } catch (e) {
-        throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
-      } finally {
-        trashing = false;
-      }
-      session.trashed(path);
-    };
-    let pickerOpen = false;
-    const nativePick = async (kind, prompt, defaultName) => {
-      const cmd = pickerCommand(platform, kind, prompt, zenity, defaultName);
-      if (!cmd)
-        throw new SessionError(`no file picker on this system (${platform}): type the path instead`, 409);
-      const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      const paths = parsePickerOutput(out);
-      if (paths.length === 0 && !wasCancelled(code, out))
-        throw new SessionError(`the file picker failed (exit ${code})`, 409);
-      return { paths, cancelled: paths.length === 0 };
-    };
-    const pickGuarded = async (kind, prompt, defaultName) => {
-      if (pickerOpen)
-        throw new SessionError("a file picker is already open", 409);
-      pickerOpen = true;
-      try {
-        const r = await (opts.pick ?? nativePick)(kind, prompt, defaultName);
-        touch();
-        return r;
-      } finally {
-        pickerOpen = false;
-      }
-    };
+    const picker = createPicker({
+      core,
+      session,
+      opts,
+      app,
+      platform,
+      zenity,
+      addPaths,
+      replyRaw: (ws, frame, requestId) => replyRaw(ws, frame, requestId)
+    });
+    const { pickGuarded, openPicker } = picker;
     const answerSame = async (ws, msg, rid) => {
       const reply = (f) => replyRaw(ws, f, rid);
       const { dir, name, size, sha256 } = msg;
@@ -31470,46 +31666,6 @@ function createWorkspaceDaemon(opts) {
         reply({ op: "fs.same", dir, name, ...await sameFileAt(join28(at, name), size, sha256) });
       } catch (e) {
         reply({ op: "error", message: messageOf(e) });
-      }
-    };
-    const isDirectory = (p) => {
-      try {
-        return statSync20(p).isDirectory();
-      } catch {
-        return false;
-      }
-    };
-    const openPicker = async (ws, want, rid) => {
-      const reply = (w, f) => replyRaw(w, f, rid);
-      if (pickerOpen) {
-        reply(ws, { op: "error", message: "a file picker is already open" });
-        return;
-      }
-      const kind = want === "context-file" || want === "choose-file" ? "file" : "folder";
-      const prompt = want === "context-folder" ? `Choose a folder to add to ${app.name}` : want === "choose-folder" ? "Choose a folder" : want === "choose-file" ? "Choose the file to add where it is" : `Choose documents to add to ${app.name}`;
-      pickerOpen = true;
-      try {
-        const { paths } = await (opts.pick ?? nativePick)(kind, prompt);
-        touch();
-        if (want === "choose-folder" || want === "choose-file") {
-          const kept = paths.filter((p) => want === "choose-folder" || !isDirectory(p));
-          if (kept.length === 0 && paths.length > 0) {
-            reply(ws, {
-              op: "error",
-              message: `${tilde(paths[0])} is a folder, not a file: choose the file itself`
-            });
-            return;
-          }
-          const named = kept.map((p) => session.namedAsContext(p));
-          reply(ws, { op: "chosen", paths: named, cancelled: named.length === 0 });
-          return;
-        }
-        if (paths.length > 0)
-          addPaths(paths);
-      } catch (e) {
-        reply(ws, { op: "error", message: messageOf(e) });
-      } finally {
-        pickerOpen = false;
       }
     };
     const replyRaw = (ws, frame, requestId) => {
@@ -31535,70 +31691,6 @@ function createWorkspaceDaemon(opts) {
       return { about: { ...about ?? {}, ...Object.fromEntries(parts) }, advice };
     };
     const noteFacts = (slug, note) => noteEventFacts(slug, note, session.noteLines(slug, note), sessionId);
-    const slugOf = (doc) => {
-      const want = doc ?? session.openDocSlug ?? "";
-      return session.findDoc(want)?.slug ?? want;
-    };
-    const mayDeleteVersion = async (doc, version, by) => {
-      const slug = session.checkDeletable({ doc, version });
-      const check = opts.hooks?.beforeVersionDelete;
-      if (!check)
-        return;
-      const r = await check(slug, version, ctx, { by });
-      if (!r.allow)
-        throw new SessionError(r.reason ?? `v${version} of ${slugOf(doc)} may not be deleted`, 409);
-    };
-    const afterDelete = async (slug, version, by) => {
-      try {
-        await opts.hooks?.afterVersionDelete?.(slug, version, ctx, { by });
-      } catch (e) {
-        announce(`Deleted v${version} of ${docName(slug)}, but tidying up after it failed: ${messageOf(e)}`, {}, `Deleted v${version} of ${slug}, but tidying up after it failed: ${messageOf(e)}`);
-      }
-    };
-    const editTaken = new WeakMap;
-    const relayEdit = (from, doc, version, text, rev) => {
-      const frame = {
-        op: "version.text",
-        doc,
-        version,
-        text,
-        origin: "remote",
-        ...rev !== undefined ? { rev } : {}
-      };
-      const head = JSON.stringify(frame).slice(0, -1);
-      for (const ws of core.sockets()) {
-        if (ws === from && rev === undefined)
-          continue;
-        try {
-          ws.send(`${head},"editSeen":${JSON.stringify(editTaken.get(ws) ?? null)}}`);
-        } catch {}
-      }
-    };
-    const editActive = (doc, version, text, rev, from) => {
-      const r = session.edit(doc, version, text);
-      if (from)
-        relayEdit(from, doc, version, text, rev);
-      else if (rev !== undefined)
-        send({ op: "version.text", doc, version, text, origin: "remote", rev });
-      if (r.preserved) {
-        const d = session.doc(doc);
-        announceOutside(d.slug, version, session.activePath(d.slug) ?? "", r.preserved.n, r.preserved.path);
-      } else if (r.dirtyChanged)
-        broadcastState();
-      else if (opts.appState)
-        scheduleEditBroadcast();
-    };
-    const editLeft = (doc, version, text, by) => {
-      const r = session.editLeft(doc, version, text);
-      const d = session.findDoc(doc);
-      if (!d)
-        return;
-      const name = `v${version} of ${session.display(d.original)}`;
-      const why = r.kept === "changed" ? "changed" : "was deleted";
-      const said = by === "agent" ? r.kept === null ? `Your last edit was saved to ${name}; the agent made v${d.active} active.` : `Your last edit to ${name} was kept as v${r.saved}, because v${version} ${why} after the switch; the agent made v${d.active} active.` : r.kept === null ? `Your last edit was saved to ${name} before you switched to v${d.active}.` : `Your last edit to ${name} was kept as v${r.saved}, because v${version} ${why} after you switched to v${d.active}.`;
-      session.addMessage({ from: "system", type: "info", text: said });
-      broadcastState();
-    };
     const beforeKitAct = (op) => {
       if (typeof op !== "string" || !opts.hooks?.beforeKitAct)
         return;
@@ -32790,7 +32882,7 @@ function createWorkspaceDaemon(opts) {
           const idOf = msg?.rid;
           rid = typeof idOf === "string" || typeof idOf === "number" ? idOf : undefined;
           if (rid !== undefined && msg?.op === "edit")
-            editTaken.set(ws, rid);
+            saving.markEditTaken(ws, rid);
           try {
             const name = msg?.op;
             if (typeof name === "string" && verbs.has(name)) {
@@ -33040,7 +33132,7 @@ async function runWorkspaceDaemon(argv, build, name = "workspace") {
   await d.shutdown;
   if (res.code === 0 && flags.log) {
     try {
-      if (statSync20(flags.log).size === 0)
+      if (statSync21(flags.log).size === 0)
         unlinkSync4(flags.log);
     } catch {}
   }
@@ -33093,7 +33185,7 @@ var scriptoriumApp = {
 };
 
 // src/scriptorium/backend/kit/convert.ts
-import { readdirSync as readdirSync13, realpathSync as realpathSync7, statSync as statSync21 } from "fs";
+import { readdirSync as readdirSync13, realpathSync as realpathSync7, statSync as statSync22 } from "fs";
 import { basename as basename24, dirname as dirname28, isAbsolute as isAbsolute18, join as join30, sep as sep27 } from "path";
 var isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 var WORKSPACE_ENTRY_ID = "c-workspace";
@@ -33282,7 +33374,7 @@ function workspaceEntry(workspace, context, at) {
     return { skipped: notWhole };
   let isDir = false;
   try {
-    isDir = statSync21(workspace).isDirectory();
+    isDir = statSync22(workspace).isDirectory();
   } catch {
     isDir = false;
   }
@@ -33554,7 +33646,7 @@ for (const ext of SCRIPTORIUM_DOC_EXTENSIONS)
   registerDocExtension(ext);
 
 // src/scriptorium/backend/kit/hide.ts
-import { existsSync as existsSync14, statSync as statSync22 } from "fs";
+import { existsSync as existsSync14, statSync as statSync23 } from "fs";
 import { basename as basename25 } from "path";
 function fullPathOrDie(path, verb) {
   try {
@@ -33646,7 +33738,7 @@ var hideVerbs = {
     const { before, ...r } = hide(ctx.session, fullPathOrDie(args.path, "hide"));
     const shown = ctx.session.display(r.path);
     const gone = !existsSync14(r.path);
-    const kind = gone ? "" : statSync22(r.path).isDirectory() ? "folder" : "file";
+    const kind = gone ? "" : statSync23(r.path).isDirectory() ? "folder" : "file";
     ctx.announce(gone ? `${who(call.from)} removed ${shown} from Scriptorium (it was already gone from disk).` : `${who(call.from)} removed ${shown} from Scriptorium (the ${kind} is still on disk).`, { fact: "hide", by: by(call.from), ...r });
     const after = () => ctx.broadcast();
     ctx.history.push(before.removed ? removalAct(ctx.session, hideLabel(r.path), before.removed, before.hidden, after) : listAct(ctx.session, hideLabel(r.path), r.entry, before.hidden, after));
@@ -33790,7 +33882,7 @@ function scriptoriumLinkSlot() {
 }
 
 // src/scriptorium/backend/kit/wiki.ts
-import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync21, readSync as readSync3, statSync as statSync23 } from "fs";
+import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync21, readSync as readSync3, statSync as statSync24 } from "fs";
 import { basename as basename27, dirname as dirname31 } from "path";
 
 // src/scriptorium/backend/kit/frontmatter.ts
@@ -34020,7 +34112,7 @@ function shownOrDie(s, rawPath) {
   }
 }
 function fileStamp(abs) {
-  const st = statSync23(abs);
+  const st = statSync24(abs);
   return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
 }
 var caches = new WeakMap;
