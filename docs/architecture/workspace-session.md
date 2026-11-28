@@ -1154,7 +1154,9 @@ out of `boot()`.
   session's image import writes the files). No test replaces or counts a facade
   member it calls, so no blind test was repointed; faults planted in the new
   file (the arrival's fact, the drop's import, `addPaths`' add) each failed the
-  DoD tests, or `server.test.ts`'s native-picker tests for `addPaths`.
+  DoD tests, or `server.test.ts`'s native-picker tests for `addPaths`. Faults in
+  the settle timer, `stop()` and the replace's Trash flag fail no test (filed as
+  `images-in-test-gaps`).
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
