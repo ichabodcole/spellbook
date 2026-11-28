@@ -1,6 +1,6 @@
 // A state frame Bun drops (`send` answers 0, its backpressure limit) must not
 // leave that connection marked as holding a view it never got: the daemon
-// tracks what each connection was sent (`viewSent` in server.ts), and a drop
+// tracks what each connection was sent (`viewSent` in daemon/views.ts), and a drop
 // clears it, so the next frame carries the view whole. Bun's ServerWebSocket
 // `send` is patched to drop one chosen frame; it is its own file because the
 // patch is process-wide.
