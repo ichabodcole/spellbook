@@ -34,7 +34,7 @@ import { bundleDisplayName, bundleOf, bundleTypeOf, linkPlacesText } from "../li
 import { EXTENSION_OF, isImageName, sniffImage } from "../lib/docFormat.ts";
 import { findHeading, headingPlainText, lineRange, nearestHeading } from "../lib/headingAnchor.ts";
 import { headingsOf } from "../lib/headings.ts";
-import { homeDir, underTest } from "../lib/home.ts";
+import { homeDir } from "../lib/home.ts";
 import {
   describeImageImport,
   IMAGE_PREF_KEYS,
@@ -60,6 +60,7 @@ import {
   surfacePath,
 } from "./daemon/landings.ts";
 import { createMessages } from "./daemon/messages.ts";
+import { createPicker } from "./daemon/picker.ts";
 import { createPrefs } from "./daemon/prefs.ts";
 import { createPresence } from "./daemon/presence.ts";
 import {
@@ -70,7 +71,6 @@ import {
   IMAGE_ARRIVAL_SETTLE_MS,
   ImageTakenError,
   isStructureOp,
-  LATE_EDIT_MS,
   messageOf,
   PartialUndo,
   QUIET,
@@ -78,6 +78,8 @@ import {
   SessionLockedError,
   STRUCTURE_OPS,
 } from "./daemon/rules.ts";
+import { createSaving } from "./daemon/saving.ts";
+import { createTrash } from "./daemon/trash.ts";
 import type {
   VerbCall,
   WorkspaceContext,
@@ -128,7 +130,7 @@ import {
 } from "./images";
 import { cleanAppAbout, messageVia } from "./messageParts";
 import { missingDir } from "./noHome";
-import { type PickKind, parsePickerOutput, pickerCommand, wasCancelled } from "./picker";
+import { pickerCommand } from "./picker";
 import type {
   AgentCmd,
   ClientOp,
@@ -137,7 +139,6 @@ import type {
   MessageAbout,
   MessageAboutOnTail,
   Note,
-  PickWant,
   RelinkOffer,
   ServerOp,
   ShowTarget,
@@ -154,13 +155,11 @@ import {
   newSessionId,
   SessionError,
   sideName,
-  tilde,
   treeHash,
   UnseenChangeError,
   WorkspaceSession,
 } from "./session";
-import { type Actor, TaskEngine } from "./tasks";
-import { systemTrash, type TrashFn } from "./trash";
+import { TaskEngine } from "./tasks";
 import { listDir, PathError, sameFileAt } from "./tree";
 import {
   askOutstanding,
@@ -374,8 +373,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       viewState: () => views.viewState(),
       sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames),
     });
-    const { log, sseClients, send, emit, broadcastState, scheduleEditBroadcast, touch, surfaceId } =
-      core;
+    const { log, sseClients, send, emit, broadcastState, touch, surfaceId } = core;
     // Presence (`daemon/presence.ts`): the held selection, and the agent's
     // tails and the grace that holds it.
     const presence = createPresence({ core, session, opts });
@@ -531,75 +529,19 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       }
     };
 
-    // --- the Trash: the human's delete, never the agent's ---------------------
-    const trashFn: TrashFn =
-      opts.trash ??
-      // `underTest()`, not `process.env.NODE_ENV`: a build that defines the
-      // latter would compile this refusal out (see `../lib/home.ts`).
-      (underTest()
-        ? async () => {
-            throw new SessionError(
-              "the real Trash is not used under test: pass a trash function",
-              409,
-            );
-          }
-        : systemTrash(platform));
-    let trashing = false;
-    /** Move one path to the Trash for the human, and say so in the chat and on the log. */
-    const trashForHuman = async (raw: string): Promise<string> => {
-      const pre = session.trashPreview(surfacePath(raw));
-      // Named before anything moves: once gone, a loose file's entry is too,
-      // and it would be named by its whole path.
-      const sidecarShown = pre.sidecar ? session.display(pre.sidecar) : null;
-      // One at a time: a second click while the first runs is refused, not queued.
-      if (trashing) throw new SessionError("a move to the Trash is already running", 409);
-      trashing = true;
-      // An image's description goes with it. The image first: if it cannot go,
-      // nothing has. If the description then cannot, it stays, and is said.
-      let sidecarLeft: string | null = null;
-      try {
-        await trashFn(pre.path);
-        if (pre.sidecar) {
-          try {
-            await trashFn(pre.sidecar);
-          } catch (e) {
-            sidecarLeft = messageOf(e);
-          }
-        }
-      } catch (e) {
-        throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
-      } finally {
-        trashing = false;
-      }
-      const r = session.trashed(pre.path);
-      if (pre.sidecar && sidecarLeft === null) r.docs.push(...session.trashed(pre.sidecar).docs);
-      syncWatchers();
-      const described = sidecarShown
-        ? sidecarLeft === null
-          ? ` and its description, ${sidecarShown},`
-          : ` (its description, ${sidecarShown}, could not go: ${sidecarLeft})`
-        : "";
-      // A bundle goes whole, as the one item its row is.
-      const what = pre.bundle
-        ? `the ${pre.bundle.label} ${pre.bundle.name} (${placeOf(pre.path)})`
-        : pre.dir
-          ? `the folder ${pre.shown} (${pre.truncated ? "at least " : ""}${pre.files} ${pre.files === 1 ? "file" : "files"})`
-          : `${pre.shown}${described}`;
-      const names = r.docs.map((slug) => pre.docs.find((d) => d.slug === slug)?.name ?? slug);
-      const kept =
-        names.length === 0 ? "" : ` The versions of ${names.join(", ")} are kept in the session.`;
-      announce(`You moved ${what} to the Trash.${kept}`, {
-        fact: "trash",
-        by: "human",
-        path: pre.path,
-        dir: pre.dir,
-        files: pre.files,
-        docs: r.docs,
-        ...(r.closed ? { closed: r.closed } : {}),
-        ...(pre.sidecar && sidecarLeft === null ? { sidecar: pre.sidecar } : {}),
-      });
-      return pre.path;
-    };
+    // --- the Trash: the human's delete, never the agent's (daemon/trash.ts) ---
+    // The Trash function, the one-at-a-time rule, the human's delete and an
+    // undo's. Built where its code ran: the Trash function is chosen here, as
+    // it was; building it makes no other call and arms no timer.
+    const trash = createTrash({
+      session,
+      opts,
+      platform,
+      announce,
+      syncWatchers,
+      placeOf: (p, word) => placeOf(p, word),
+    });
+    const { trashFn, trashForHuman, trashMade } = trash;
 
     // --- images brought in from outside (the human's drop) ---------------------
     /**
@@ -761,16 +703,16 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       // Replace: the new bytes are staged beside the old file first, so a
       // failure at any step leaves the old one where it was.
       const target = session.replaceTargetOrDie(name, opts.dir);
-      if (trashing) throw new SessionError("a move to the Trash is already running", 409);
+      if (trash.trashing()) throw new SessionError("a move to the Trash is already running", 409);
       const staged = session.stageImage(target, name, body);
-      trashing = true;
+      trash.markTrashing();
       try {
         await trashFn(target);
       } catch (e) {
         session.unstage(staged);
         throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
       } finally {
-        trashing = false;
+        trash.markTrashDone();
       }
       try {
         session.placeStaged(staged, target);
@@ -913,48 +855,29 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       }
     };
 
-    /**
-     * Each document's recent switches: the version that was active just before,
-     * who switched and when. Only an edit to one of these versions, within
-     * `LATE_EDIT_MS` of its switch, is taken late (`editLeft`). In memory only.
-     */
-    const switches = new Map<string, { from: number; by: "human" | "agent"; at: number }[]>();
-    const recordSwitch = (slug: string, from: number, by: "human" | "agent") => {
-      const now = performance.now();
-      const recent = (switches.get(slug) ?? []).filter((x) => now - x.at < LATE_EDIT_MS);
-      recent.push({ from, by, at: now });
-      switches.set(slug, recent);
-    };
-    /** The switch that just left `version`, if it is recent enough for an edit typed there to be taken. */
-    const switchLeaving = (slug: string, version: number) => {
-      const now = performance.now();
-      return (switches.get(slug) ?? [])
-        .filter((x) => x.from === version && now - x.at < LATE_EDIT_MS)
-        .at(-1);
-    };
-    const activate = (doc: string | undefined, version: number, by: "human" | "agent") => {
-      // Another version active: a rewrite of the old one is nothing its edits rebase onto.
-      if (doc !== undefined) forgetRewrite(doc);
-      const r = session.activate({ doc, version, ...(by === "agent" ? { json: "refuse" } : {}) });
-      recordSwitch(r.slug, r.previous, by);
-      const view = session.doc(r.slug);
-      const path = view.versions.find((v) => v.n === version)?.path ?? null;
-      send({
-        op: "version.text",
-        doc: r.slug,
-        version,
-        text: session.readVersion(r.slug, version).text,
-        origin: "load",
-      });
-      const m = session.addMessage({
-        from: "system",
-        type: "info",
-        text: `${by === "agent" ? "Agent" : "You"} made v${version} of ${docName(r.slug)} active (was v${r.previous}).`,
-      });
-      emit("activated", { by, doc: r.slug, version, previous: r.previous, path, ts: m.ts });
-      broadcastState();
-      return { doc: r.slug, version, previous: r.previous, path };
-    };
+    // --- saving (daemon/saving.ts) ----------------------------------------------
+    // Switching versions, deleting them, and the edit relay. Built where the
+    // switches were kept: building it makes no call and arms no timer.
+    const saving = createSaving({
+      core,
+      session,
+      opts,
+      ctx,
+      announce,
+      announceOutside,
+      docName,
+      forgetRewrite: (slug) => forgetRewrite(slug),
+    });
+    const {
+      recordSwitch,
+      switchLeaving,
+      activate,
+      slugOf,
+      mayDeleteVersion,
+      afterDelete,
+      editActive,
+      editLeft,
+    } = saving;
 
     /**
      * One structure change, from either party: the same session method, the
@@ -1558,7 +1481,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           // the app's record naming files already gone.
           const made = inv.creates ?? [];
           for (const c of made) session.unchangedOrDie(c.path, c.unchanged);
-          if (made.length > 0 && trashing)
+          if (made.length > 0 && trash.trashing())
             throw new SessionError("a move to the Trash is already running", 409);
           await inv.undo();
           // Links rewritten with the act (an accepted `relink` after `set.make`):
@@ -1608,60 +1531,20 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       }
     };
 
-    /** Something an act made, to the Trash for an undo: one move to the Trash at a time. */
-    const trashMade = async (path: string): Promise<void> => {
-      if (trashing) throw new SessionError("a move to the Trash is already running", 409);
-      trashing = true;
-      try {
-        await trashFn(path);
-      } catch (e) {
-        throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
-      } finally {
-        trashing = false;
-      }
-      session.trashed(path);
-    };
+    // --- the native picker, one dialog at a time (daemon/picker.ts) --------------
+    // Built where its code ran: building it makes no call and arms no timer.
+    const picker = createPicker({
+      core,
+      session,
+      opts,
+      app,
+      platform,
+      zenity,
+      addPaths,
+      replyRaw: (ws, frame, requestId) => replyRaw(ws, frame, requestId),
+    });
+    const { pickGuarded, openPicker } = picker;
 
-    // --- the native picker (one dialog at a time) ---------------------------------
-    //
-    // A modal dialog owns the human's attention, and a second one behind the
-    // first cannot be seen or dismissed, so a request while one is open is
-    // refused in words rather than queued.
-    let pickerOpen = false;
-    const nativePick = async (
-      kind: PickKind,
-      prompt: string,
-      defaultName?: string,
-    ): Promise<{ paths: string[]; cancelled: boolean }> => {
-      const cmd = pickerCommand(platform, kind, prompt, zenity, defaultName);
-      if (!cmd)
-        throw new SessionError(
-          `no file picker on this system (${platform}): type the path instead`,
-          409,
-        );
-      const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      const paths = parsePickerOutput(out);
-      if (paths.length === 0 && !wasCancelled(code, out))
-        throw new SessionError(`the file picker failed (exit ${code})`, 409);
-      return { paths, cancelled: paths.length === 0 };
-    };
-    /** The app's request for a dialog: the same one-at-a-time rule, refused as a conflict. */
-    const pickGuarded = async (
-      kind: PickKind,
-      prompt: string,
-      defaultName?: string,
-    ): Promise<{ paths: string[]; cancelled: boolean }> => {
-      if (pickerOpen) throw new SessionError("a file picker is already open", 409);
-      pickerOpen = true;
-      try {
-        const r = await (opts.pick ?? nativePick)(kind, prompt, defaultName);
-        touch();
-        return r;
-      } finally {
-        pickerOpen = false;
-      }
-    };
     /**
      * `fs.same`, asked before a copy: only a name in a folder the session shows
      * (the destination the human just chose), never any path on disk, and each
@@ -1699,62 +1582,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
         reply({ op: "fs.same", dir, name, ...(await sameFileAt(join(at, name), size, sha256)) });
       } catch (e) {
         reply({ op: "error", message: messageOf(e) });
-      }
-    };
-    const isDirectory = (p: string) => {
-      try {
-        return statSync(p).isDirectory();
-      } catch {
-        return false;
-      }
-    };
-    const openPicker = async (
-      ws: import("bun").ServerWebSocket<unknown>,
-      want: PickWant,
-      rid: string | number | undefined,
-    ) => {
-      const reply = (w: import("bun").ServerWebSocket<unknown>, f: ServerOp | { op: string }) =>
-        replyRaw(w, f, rid);
-      if (pickerOpen) {
-        reply(ws, { op: "error", message: "a file picker is already open" });
-        return;
-      }
-      const kind: PickKind = want === "context-file" || want === "choose-file" ? "file" : "folder";
-      const prompt =
-        want === "context-folder"
-          ? `Choose a folder to add to ${app.name}`
-          : want === "choose-folder"
-            ? "Choose a folder"
-            : want === "choose-file"
-              ? "Choose the file to add where it is"
-              : `Choose documents to add to ${app.name}`;
-      pickerOpen = true;
-      try {
-        const { paths } = await (opts.pick ?? nativePick)(kind, prompt);
-        touch(); // a human stood at a dialog; the session is not idle
-        if (want === "choose-folder" || want === "choose-file") {
-          // Only the asker learns what was chosen (`chosen`), named as the
-          // context names it (a realpath of a place it shows is that place);
-          // nothing is added. A file asked for is never a folder, whatever the
-          // dialog let through: a folder alone is refused in words.
-          const kept = paths.filter((p) => want === "choose-folder" || !isDirectory(p));
-          if (kept.length === 0 && paths.length > 0) {
-            reply(ws, {
-              op: "error",
-              message: `${tilde(paths[0] as string)} is a folder, not a file: choose the file itself`,
-            });
-            return;
-          }
-          const named = kept.map((p) => session.namedAsContext(p));
-          reply(ws, { op: "chosen", paths: named, cancelled: named.length === 0 });
-          return;
-        }
-        // Nothing chosen is a cancelled dialog: nothing said.
-        if (paths.length > 0) addPaths(paths);
-      } catch (e) {
-        reply(ws, { op: "error", message: messageOf(e) });
-      } finally {
-        pickerOpen = false;
       }
     };
 
@@ -1804,140 +1631,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
 
     const noteFacts = (slug: string, note: Note) =>
       noteEventFacts(slug, note, session.noteLines(slug, note), sessionId);
-
-    /** The slug a version delete is about, resolved the way the session resolves it. */
-    const slugOf = (doc: string | undefined): string => {
-      const want = doc ?? session.openDocSlug ?? "";
-      return session.findDoc(want)?.slug ?? want;
-    };
-    const mayDeleteVersion = async (
-      doc: string | undefined,
-      version: number,
-      by: Actor,
-    ): Promise<void> => {
-      // The kit's own checks first (the document and version exist, and the
-      // version is not active): its message wins, and the app's hook is never
-      // asked about a delete that could not happen anyway.
-      const slug = session.checkDeletable({ doc, version });
-      const check = opts.hooks?.beforeVersionDelete;
-      if (!check) return;
-      const r = await check(slug, version, ctx, { by });
-      if (!r.allow)
-        throw new SessionError(r.reason ?? `v${version} of ${slugOf(doc)} may not be deleted`, 409);
-    };
-
-    /**
-     * The app's tidy-up after a delete. The version is already gone, so a hook that
-     * throws must not skip the chat line and the event that follow: it is reported
-     * as a system line instead.
-     */
-    const afterDelete = async (slug: string, version: number, by: Actor): Promise<void> => {
-      try {
-        await opts.hooks?.afterVersionDelete?.(slug, version, ctx, { by });
-      } catch (e) {
-        announce(
-          `Deleted v${version} of ${docName(slug)}, but tidying up after it failed: ${messageOf(e)}`,
-          {},
-          `Deleted v${version} of ${slug}, but tidying up after it failed: ${messageOf(e)}`,
-        );
-      }
-    };
-
-    /** The `rid` of the newest `edit` each surface sent that the daemon has answered, taken or refused (`editSeen`). */
-    const editTaken = new WeakMap<import("bun").ServerWebSocket<unknown>, string | number>();
-
-    /**
-     * The text a surface's edit left, to every other surface: a second tab on
-     * the version shows what the first typed. The typing surface is not sent
-     * its own text back, unless it was rebased onto a rewrite (`rev`), which it
-     * must take. Each frame carries what the daemon had taken from its
-     * receiver (`editSeen`), so a surface whose own edit is still on its way
-     * keeps its text: that edit is taken next and sent on in turn.
-     */
-    const relayEdit = (
-      from: import("bun").ServerWebSocket<unknown>,
-      doc: string,
-      version: number,
-      text: string,
-      rev: number | undefined,
-    ) => {
-      const frame = {
-        op: "version.text",
-        doc,
-        version,
-        text,
-        origin: "remote",
-        ...(rev !== undefined ? { rev } : {}),
-      } satisfies ServerOp;
-      // The text is serialized once; only the stamp differs per surface.
-      const head = JSON.stringify(frame).slice(0, -1);
-      for (const ws of core.sockets()) {
-        if (ws === from && rev === undefined) continue;
-        try {
-          ws.send(`${head},"editSeen":${JSON.stringify(editTaken.get(ws) ?? null)}}`);
-        } catch {
-          /* socket closed */
-        }
-      }
-    };
-
-    /**
-     * The human's text reaches the active version: the editor's `edit` (`from`,
-     * the surface that typed it), and an app writing what it holds (`ctx.edit`,
-     * which tells the surfaces itself). `rev`: the edit was rebased onto a link
-     * rewrite, and every editor is told the text kept.
-     */
-    const editActive = (
-      doc: string,
-      version: number,
-      text: string,
-      rev?: number,
-      from?: import("bun").ServerWebSocket<unknown>,
-    ) => {
-      const r = session.edit(doc, version, text);
-      if (from) relayEdit(from, doc, version, text, rev);
-      else if (rev !== undefined)
-        send({ op: "version.text", doc, version, text, origin: "remote", rev });
-      if (r.preserved) {
-        const d = session.doc(doc);
-        announceOutside(
-          d.slug,
-          version,
-          session.activePath(d.slug) ?? "",
-          r.preserved.n,
-          r.preserved.path,
-        );
-      } else if (r.dirtyChanged) broadcastState();
-      else if (opts.appState) scheduleEditBroadcast();
-    };
-
-    /**
-     * The human's edit to a version that is no longer active: the switch
-     * overtook it in the client's pause, which only the human's own switch can
-     * prevent (its client sends the edit first). The edit is saved where it was
-     * typed, or kept as a version of its own (`session.editLeft`), and the
-     * human is told in the chat. The agent is not: nothing on its tail asks it
-     * to act, and the version it moved to is untouched.
-     */
-    const editLeft = (doc: string, version: number, text: string, by: "human" | "agent") => {
-      const r = session.editLeft(doc, version, text);
-      const d = session.findDoc(doc);
-      if (!d) return;
-      const name = `v${version} of ${session.display(d.original)}`;
-      const why = r.kept === "changed" ? "changed" : "was deleted";
-      // The human's own switch (a key typed after the click, before the switch
-      // was seen) is said as theirs; the agent's names the agent.
-      const said =
-        by === "agent"
-          ? r.kept === null
-            ? `Your last edit was saved to ${name}; the agent made v${d.active} active.`
-            : `Your last edit to ${name} was kept as v${r.saved}, because v${version} ${why} after the switch; the agent made v${d.active} active.`
-          : r.kept === null
-            ? `Your last edit was saved to ${name} before you switched to v${d.active}.`
-            : `Your last edit to ${name} was kept as v${r.saved}, because v${version} ${why} after you switched to v${d.active}.`;
-      session.addMessage({ from: "system", type: "info", text: said });
-      broadcastState();
-    };
 
     /** An app's own pending writes, made before a kit act reads or replaces a document. */
     const beforeKitAct = (op: unknown) => {
@@ -3438,7 +3131,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           // surface is sent next (`relayEdit`). Set before anything can refuse
           // it, or the surface would wait on it, passing over every relay.
           if (rid !== undefined && (msg as { op?: unknown } | null)?.op === "edit")
-            editTaken.set(ws, rid);
+            saving.markEditTaken(ws, rid);
           try {
             const name = (msg as { op?: unknown } | null)?.op;
             if (typeof name === "string" && verbs.has(name)) {
