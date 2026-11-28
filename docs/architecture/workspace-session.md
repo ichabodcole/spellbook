@@ -939,7 +939,7 @@ value; one built after it is handed as an arrow
 (`viewState: () => views.viewState()`, the kernel's need of the views), which is
 read only when called.
 
-| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4; the rest planned)               | Story Studio's, not ours                                   |
+| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4, tier 3 at D5; the rest planned) | Story Studio's, not ours                                   |
 | ---- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 0    | `types`, `rules`, `landings`                                                                    | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
 | 1    | `core` (the kernel), `views`                                                                    |                                                            |
@@ -1072,6 +1072,50 @@ out of `boot()`.
   reads the session's private core; `session.dir` is the session's own field,
   not a delegate.
 - No ward was repointed: the moved code makes no counted disk write.
+
+**D5 built tier 3**: `saving.ts`, `trash.ts` and `picker.ts`, moved line for
+line out of `boot()`. None of them owns a timer, so `close` is unchanged.
+
+- **`saving`** owns the recent switches (`switches`, `recordSwitch`,
+  `switchLeaving`) and `activate`; deleting a version (`slugOf`,
+  `mayDeleteVersion`, `afterDelete`); and the human's text reaching a version:
+  the newest edit each surface sent (`editTaken`, stamped through
+  `markEditTaken(ws, rid)` where the socket handler set it), `relayEdit`,
+  `editActive` and `editLeft`. It takes the kernel, `opts` (`hooks`,
+  `appState`), `ctx`, the views' `announce`, watching's `announceOutside` and
+  `docName`, with `forgetRewrite` (built later) as an arrow. Story Studio's
+  `saving` holds autosave, which ours has not; its `editActive`, `editLeft` and
+  the deleting live in its `auto`, and it has no `relayEdit`.
+- **`trash`** owns the Trash function (`trashFn`), the one-at-a-time flag, the
+  human's delete (`trashForHuman`) and an undo's (`trashMade`). The flag is read
+  and set through `trashing()`, `markTrashing()` and `markTrashDone()`, which
+  the images' replace and the app act's undo call where they read and set it. It
+  takes `opts.trash`, `platform`, the views' `announce` and watching's
+  `syncWatchers`, with `placeOf` (built later) as an arrow.
+- **`picker`** owns `pickerOpen`, `nativePick`, `pickGuarded`, `isDirectory` and
+  `openPicker`. It takes the kernel (`touch`), `opts.pick`, `app`, `platform`,
+  `zenity` and `addPaths`, with `replyRaw` (built later) as an arrow.
+  **Departure from the write-up's map**: `zenity` and `hasPicker` stay in
+  `boot()`, since the views, built long before, read `hasPicker`; `zenity` is
+  handed in, and `Bun.which` runs where it did. `answerSame`, which sat between
+  the picker's halves, stays in `server.ts`.
+- **Where `boot()` builds them**, each where the first of its code ran: `trash`
+  where the Trash function was chosen, after watching and `activeOf`
+  (`underTest()` and `systemTrash(platform)` run there as before, and it makes
+  no other call); `saving` where the switches were kept, after `addPaths`;
+  `picker` where its header and `pickGuarded` were, before `answerSame`. The
+  rest of each part's code (`trashMade`, the deleting and the edit relay,
+  `openPicker`) moved up with it: building it makes no call and arms no timer,
+  and nothing calls it before the surface's messages.
+- **The session calls** go through the parts: `session.documents`,
+  `session.views`, `session.chats`, `session.places` and `session.trash`.
+  `session.openDocSlug` (in `slugOf`) stays on the facade, since its getter
+  reads the session's private core.
+- The disk-write ward's counted `Bun.spawn` for the native picker moved to
+  `daemon/picker.ts`. No test replaces or counts a facade member these parts
+  call, so no blind test was repointed; faults planted in the new files (the
+  relay's call, the `editSeen` stamp, `editLeft`'s call and chat line, the
+  human's trash, the picker's add) each failed the DoD tests.
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
@@ -1245,3 +1289,8 @@ that finds the same in our code records our instance under it.
   `presence.stop()`, their session calls moved onto the parts, and the two wards
   repointed; `DAEMON_TIERS` lists them, and `server.ts`'s override went from
   4,216 to 3,918.
+- **2026-11-28**: D5 built the daemon's tier 3, `saving`, `trash` and `picker`:
+  what each owns, where `boot()` builds them, the Trash flag's reads and marks,
+  `zenity` and `hasPicker` left in `boot()`, their session calls moved onto the
+  parts, and the picker's ward entry repointed; `DAEMON_TIERS` lists them, and
+  `server.ts`'s override went from 3,641 to 3,361.
