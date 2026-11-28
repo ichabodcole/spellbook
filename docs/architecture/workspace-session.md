@@ -932,10 +932,12 @@ way, into `src/kit/workspace/daemon/`, in the D steps. A daemon part is a
 closure, not a class: its module exports a `create…` function that takes what it
 needs (`n`) and returns its functions and reads. Its state lives inside it as
 `let`s and maps, so only its own functions change it. `boot()` builds each part
-where its code ran before the split, so boot runs in the order it always did;
-that is not tier order. A need built before the part is handed to it as a value;
-one built after it is handed as an arrow (`viewState: () => views.viewState()`,
-the kernel's need of the views), which is read only when called.
+where its code ran before the split, or earlier when building it makes no call
+and arms no timer (D3's three parts, below), so boot runs in the order it always
+did; that is not tier order. A need built before the part is handed to it as a
+value; one built after it is handed as an arrow
+(`viewState: () => views.viewState()`, the kernel's need of the views), which is
+read only when called.
 
 | Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 but `watching` at D3; the rest planned)       | Story Studio's, not ours                                   |
 | ---- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
