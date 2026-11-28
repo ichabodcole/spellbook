@@ -939,14 +939,14 @@ value; one built after it is handed as an arrow
 (`viewState: () => views.viewState()`, the kernel's need of the views), which is
 read only when called.
 
-| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4, tier 3 at D5, `imagesIn` at D6; the rest planned) | Story Studio's, not ours                                   |
-| ---- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| 0    | `types`, `rules`, `landings`                                                                                      | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
-| 1    | `core` (the kernel), `views`                                                                                      |                                                            |
-| 2    | `prefs`, `presence`, `messages`, `watching`                                                                       |                                                            |
-| 3    | `saving`, `trash`, `picker`                                                                                       | `asks`, `libraryLinks`                                     |
-| 4    | `imagesIn`, `structure`, `linkFollow`, `appWork`                                                                  | `adding` (ours is one function), `auto`, `projects`        |
-| 5    | `surfaceOps/documents`, `surfaceOps/chats`, `surfaceOps/tree`, `surfaceOps`, `agentOps`, `http`                   |                                                            |
+| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4, tier 3 at D5, tier 4 at D6 and D7; tier 5 planned) | Story Studio's, not ours                                   |
+| ---- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| 0    | `types`, `rules`, `landings`                                                                                       | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
+| 1    | `core` (the kernel), `views`                                                                                       |                                                            |
+| 2    | `prefs`, `presence`, `messages`, `watching`                                                                        |                                                            |
+| 3    | `saving`, `trash`, `picker`                                                                                        | `asks`, `libraryLinks`                                     |
+| 4    | `imagesIn`, `structure`, `linkFollow`, `appWork`                                                                   | `adding` (ours is one function), `auto`, `projects`        |
+| 5    | `surfaceOps/documents`, `surfaceOps/chats`, `surfaceOps/tree`, `surfaceOps`, `agentOps`, `http`                    |                                                            |
 
 What each module owns is in the write-up's
 [module map for server.ts](../items/kit-split-oversized-modules/write-up.md#the-proposed-module-map-serverts).
@@ -1158,6 +1158,86 @@ out of `boot()`.
   the settle timer, `stop()` and the replace's Trash flag fail no test (filed as
   `images-in-test-gaps`).
 
+**D7 built `structure`, `linkFollow` and `appWork`**, the rest of the daemon's
+tier 4: `structure.ts`, `linkFollow.ts` and `appWork.ts`, moved line for line
+out of `boot()`. None of them owns a timer, so `close` is unchanged.
+
+- **`structure`** owns one structure change from either party (`structure`:
+  create, add a folder, make a set, duplicate, move, rename, import, set the
+  workspace) and how an act names what it acted on (`isBundleRoot`, `nameOf`,
+  `named`, `placeOf`, `renamedNames`), with `set.make`'s own way back
+  (`setMakeInverse`). It takes the kernel (`send`, `broadcastState`), the
+  session, `opts` (`hooks.followMove`), `app`, `ctx`, the context's undo
+  `history`, the views' `announce` and watching's `syncWatchers`.
+- **`linkFollow`** owns the relink offer (`relinkOffer`, read by the pages as
+  `relinkView`, ended by `clearRelinkOffer()` and made by `setRelinkOffer()`),
+  the words and facts for links broken and rewritten (`plural`, `brokenText`,
+  `wikiNote`, `brokenFact`, `linksDone`, `linksFactOf`), rewriting them
+  (`linkEditsOf`, `applyLinkEdits`, `carriesLinks`, `carryLinks`), the editor
+  following a rewrite it had not seen (`followRewrite`, `followedEdit`,
+  `forgetRewrite`, with `textRev` and the follow map), `relink`, and undo and
+  redo's `applyInverse` with what they say of links (`linkNote()`,
+  `clearLinkNote()`), what a redo broke again (`redoBrokeNow()`,
+  `clearRedoBroke()`, `noteRedoBroke`) and the app's follow (`runFollow`). It
+  takes the kernel, the session, `opts` (`hooks.rewriteHeld`), `app`, `ctx`,
+  `history`, the views' `announce`, watching's `handleFileEvent`, the Trash
+  (`trashMade`, `trashing()`) and structure's `isBundleRoot`, `nameOf` and
+  `renamedNames`.
+- **`appWork`** owns `pushAppAct`, an app's act onto the history
+  (`ctx.history.push`). It takes the kernel's `broadcastState`, the session and
+  `history`.
+- **Where `boot()` builds them**, each where its code ran: `appWork` where
+  `pushAppAct` was, before `ctx`; `structure` after `saving`; `linkFollow`
+  straight after it, before the picker. Every other need is built before its
+  part, so is a value. **The arrow between them**: `structure` and `linkFollow`
+  call each other, and `structure`'s code ran first, so it is built first and
+  takes the thirteen `linkFollow` functions it calls as arrows
+  (`clearRelinkOffer: () => linkFollow.clearRelinkOffer()`, and so on), read
+  only when `structure` or `setMakeInverse`'s redo runs; `linkFollow` takes
+  `structure`'s names as values. Inside `structure` the move, the app's follow,
+  the planned inverse, the offer or the rewrite, and `history.did` run in the
+  order they did.
+- **What moved position**: the relink offer's `let` and `relinkView` sat at the
+  top of `boot()`, before the kernel, for the views to read. They are
+  `linkFollow`'s state, so they moved with it, and the views take
+  `relinkView: () => linkFollow.relinkView()` as an arrow. Declaring them made
+  no call, and nothing reads the snapshot before `linkFollow` is built.
+- **State is not handed out**: what wrote the offer, `linkNote` or `redoBroke`
+  (`structure`, and the surface's undo, redo and `relink.leave`) calls
+  `linkFollow`'s functions at the line that wrote it, and the undo and redo
+  lines read `linkNote()`.
+- **Free names**: every moved name resolves to the binding it had in `boot()`.
+  `history` is handed in, as Story Studio's D7 learned (in a module it is the
+  DOM's). A type-checker scan of each new file's free identifiers finds only the
+  ES library's types and `performance`, a global in `server.ts` too.
+- **Departures from Story Studio's map**: ours has no `@studio` guard, nested
+  walks, `structureAsking`, thumbnails, `followMerge`, re-rooted offers or
+  piecewise undo, so the parts are smaller (320, 565 and 64 lines against their
+  716, 1,211 and 490). Their `appWork` also holds the app's words and the
+  agent's image work; ours is `pushAppAct` alone. Their `structure` hands
+  `linkFollow` a whole move's fixes (`acceptFixes`); ours calls the rewriting
+  functions one by one, as `boot()` did, so it takes more arrows. The part and
+  its function are both `structure`, so the surface's and the agent's dispatch
+  call `structure.structure(…)`, as theirs call `structure.structureAsking(…)`.
+- **The session calls** go through the parts: `session.structure`,
+  `session.sets`, `session.workspacePart`, `session.places`,
+  `session.documents`, `session.relinkOnMove`, `session.imageImport` and
+  `session.views`. `session.context` (in `folder.create`) stays on the facade,
+  since its getter reads the session's private core.
+- No ward was repointed: the moved code makes no counted disk write (the
+  session's parts write the files). No test replaces or counts a facade member
+  these parts call, so no blind test was repointed. One test was repointed:
+  `events.test.ts`'s check that every emitted `fact` is a system fact read
+  `server.ts` alone, and counts structure's `fact: op.op` once; it now reads
+  `server.ts` and every `daemon/` part, so it also sees the facts D4 to D6 moved
+  out, which it had stopped checking (all are listed). Faults planted in the new
+  files (the offer not made, the rebase skipped, the undo's link note dropped,
+  structure's `brokenText` arrow, the redo's fresh offer) each failed the DoD
+  tests; `pushAppAct`'s `history.did` dropped failed
+  `history.app.server.test.ts`. Dropping `structure`'s `clearRelinkOffer()` or
+  `clearRedoBroke()`'s body fails no test (the offer is also ended by its act
+  leaving the top of the stack).
+
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
 two marked _(review)_ are conventions that review enforces, not the test:
@@ -1340,3 +1420,9 @@ that finds the same in our code records our instance under it.
   `boot()` builds it, its `stop()` in `close`, and its session calls moved onto
   the parts; `DAEMON_TIERS` lists it, and `server.ts`'s override went from 3,361
   to 3,095.
+- **2026-11-28**: D7 built the rest of the daemon's tier 4, `structure`,
+  `linkFollow` and `appWork`: what each owns, where `boot()` builds them, the
+  arrows `structure` takes to `linkFollow`, the relink offer moved with its
+  owner and the views' arrow to it, the free-name check, the departures from
+  Story Studio's, and their session calls moved onto the parts; `DAEMON_TIERS`
+  lists them, and `server.ts`'s override went from 3,095 to 2,482.
