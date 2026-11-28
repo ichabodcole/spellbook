@@ -912,7 +912,8 @@ The playbook that applies these when adding behaviour or splitting a file is
   file is under 1,200. `session.ts` was frozen at 7,848, S2 lowered it to 7,210,
   S3 to 6,768, S4 to 6,700, S5 to 4,649, S6 to 4,462, S7 to 3,671, S8 to 3,386,
   S9 to 3,189, S10 to 1,690 and S11 to 1,628 (still over 1,200 while the
-  delegates stay); `server.ts` was frozen at 4,876, and D1 lowered it to 4,367.
+  delegates stay); `server.ts` was frozen at 4,876, D1 lowered it to 4,367 and
+  D2 to 4,216.
 - **The start path** (`src/kit/workspace/noteGuard.lazy.test.ts`, ours): the CLI
   entry loads neither `session.ts` nor `server.ts`, nor micromark or mdast; the
   daemon entry loads no `document/projection` or mdast until `loadNoteGuard`
@@ -933,11 +934,10 @@ needs (`n`) and returns its functions and reads. Its state lives inside it as
 `let`s and maps, so only its own functions change it. `boot()` builds each part
 where its code ran before the split, so boot runs in the order it always did;
 that is not tier order. A need built before the part is handed to it as a value;
-one built after it is handed as an arrow
-(`pageState: (fresh) => views.pageState(fresh)`), which is read only when
-called.
+one built after it is handed as an arrow (`viewState: () => views.viewState()`,
+the kernel's need of the views), which is read only when called.
 
-| Tier | Modules (tier 0 built at D1; the rest planned)                                                  | Story Studio's, not ours                                   |
+| Tier | Modules (tier 0 built at D1, tier 1 at D2; the rest planned)                                    | Story Studio's, not ours                                   |
 | ---- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 0    | `types`, `rules`, `landings`                                                                    | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
 | 1    | `core` (the kernel), `views`                                                                    |                                                            |
@@ -968,6 +968,43 @@ left the write-up's map:
   function it calls.
 - `MessageAboutOnTail`'s re-export (a type from `protocol.ts`) stays in
   `server.ts`, where callers import it.
+
+**D2 built tier 1**: `core.ts` (the kernel) and `views.ts`, the first closure
+parts, moved line for line out of `boot()`.
+
+- **`core`** owns the sockets and their surface ids, the event log, the SSE
+  clients, `touch` and the last activity, `send`, `emit`, whether the daemon is
+  closed, `broadcastState`, and the edit timer that throttles the broadcast
+  while typing (`scheduleEditBroadcast`, 250 ms). It also owns `presenceShown`,
+  what the last state frame said of the agent, since `broadcastState` sets it;
+  the agent's tails and grace stay in `boot()` until `presence` is built.
+  `boot()` hands it `agentListening` as a value and the views' `viewState` and
+  `sendState` as arrows.
+- **`views`** owns the snapshot (`viewState`), the app's view as each connection
+  was last sent it (`viewSent`) with `sendState`, `refreshAppView`, `line`,
+  `announce` and `revealPath`. `docName` and `refuseMissingDir`, which sat among
+  them, stay in `server.ts`.
+- **Where `boot()` builds them.** The kernel is built where the channels were,
+  after the presence `let`s (which touch none of its state and arm nothing); the
+  views where the snapshot was, after the task engine. The kernel's two side
+  effects at construction, the log's epoch and the first `lastActivity`, keep
+  their order, and nothing broadcasts before the views exist (the task engine's
+  constructor calls none of its hooks). `boot()` destructures the parts'
+  functions, so the code around them reads as before; what read the kernel's
+  `let`s goes through its reads and marks (`core.closed()`, `core.markClosed()`,
+  `core.presenceShown()`, `core.lastActivity()`), and `close` clears the edit
+  timer with `core.stop()` where it did.
+- **Handed out, as the wire needs them**: the event log and the SSE clients'
+  set, which `sseResponse` registers clients on and `drainAndStop` closes. The
+  sockets are handed out read-only (`core.sockets()`); a page joins and leaves
+  through `addSocket` and `dropSocket`. `refreshAppView` marks presence shown
+  through `core.markPresenceShown()`.
+- **The session calls** in `views` go through the parts: `session.views`,
+  `session.notes`, `session.chats` and `session.places`. `session.hasHome` and
+  `session.workspace` stay on the facade, since their delegates read the
+  session's private core. The kernel makes no session calls.
+- The disk-write ward's counted `Bun.spawn` for the reveal moved with it, to
+  `daemon/views.ts`.
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
@@ -1132,3 +1169,7 @@ that finds the same in our code records our instance under it.
   builds it, its `imageView` hook, and the rule for the facade's comments (a
   delegate keeps a one-line summary and a `{@link}` to the part). The tier test
   lists it, and `session.ts`'s override went from 1,690 to 1,628.
+- **2026-11-27**: D2 built the daemon's tier 1, `core` (the kernel) and `views`:
+  what each owns, where `boot()` builds them, what they hand out, and their
+  session calls moved onto the parts; `DAEMON_TIERS` lists them, and
+  `server.ts`'s override went from 4,367 to 4,216.
