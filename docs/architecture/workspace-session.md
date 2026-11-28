@@ -939,7 +939,7 @@ value; one built after it is handed as an arrow
 (`viewState: () => views.viewState()`, the kernel's need of the views), which is
 read only when called.
 
-| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 but `watching` at D3; the rest planned)       | Story Studio's, not ours                                   |
+| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4; the rest planned)               | Story Studio's, not ours                                   |
 | ---- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 0    | `types`, `rules`, `landings`                                                                    | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
 | 1    | `core` (the kernel), `views`                                                                    |                                                            |
@@ -1040,6 +1040,36 @@ parts, moved line for line out of `boot()`.
   prefs file) moved to `daemon/prefs.ts`. The daemon lifecycle ward reads the
   kit daemon as `server.ts` and `daemon/*.ts`, since its pointer-writer clause
   matched that same prefs write.
+
+**D4 built `watching`**, the last of tier 2: `watching.ts`, moved line for line
+out of `boot()`.
+
+- **`watching`** owns the watchers, the paths waiting for their settle
+  (`pending`, `WATCH_SETTLE_MS`) and their missing rechecks
+  (`MISSING_RECHECK_MS`), the context cue with its settle and cap
+  (`cueContextChanged`), the resync (`resyncSoon`), `syncWatchers`,
+  `pruneImageThumbs`, and what a change from outside is said as:
+  `handleFileEvent`, `announceOutside` and `tellInvalidJson`. It takes the
+  kernel, the views' `refreshAppView`, `line` and `announce`, and `docName`,
+  which stays in `server.ts` (many other lines there name a document).
+  `activeOf`, which sat among them, stays too: `messages` reads it.
+- **Where `boot()` builds it**: where its code ran, right after `ctx`. Every
+  need is built before it, so none is an arrow; building it makes no call and
+  arms no timer or watcher, as the consts and `let`s it replaces did not. The
+  watchers are armed by `syncWatchers()` where they were, so the order of the
+  settles, the rechecks and the resync is the order it was.
+- **Its `stop()`** closes the watchers, then clears the paths waiting, the
+  rechecks, the context cue and the resync, in that order, called in `close`
+  where they were: after `core.stop()`, `presence.stop()` and the image
+  arrivals, before `pruneImageThumbs()`. One departure from the shape the other
+  parts have: a boot that fails after binding closes the watchers
+  (`unwindBoot`), so the part also returns `closeWatchers()`, which that unwind
+  calls where it closed them. Story Studio's server has no such unwind.
+- **The session calls** go through the parts: `session.contextPart`,
+  `session.places`, `session.documents`, `session.media`, `session.reconcile`
+  and `session.views`. `session.docsDir` stays on the facade, since its getter
+  reads the session's private core.
+- No ward was repointed: the moved code makes no counted disk write.
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
