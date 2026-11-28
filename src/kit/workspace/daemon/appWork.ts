@@ -44,7 +44,7 @@ export function createAppWork(n: AppWorkNeeds) {
           unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync(c.path, "utf8")),
         };
       } catch {
-        throw new SessionError(`history.push: ${session.display(c.path)} is not there`, 400);
+        throw new SessionError(`history.push: ${session.places.display(c.path)} is not there`, 400);
       }
     });
     history.did({

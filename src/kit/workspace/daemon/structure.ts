@@ -103,26 +103,26 @@ export function createStructure(n: StructureNeeds) {
     isBundleRoot(p)
       ? title
         ? bundleDisplayName(basename(p), title.was)
-        : session.itemName(p)
+        : session.documents.itemName(p)
       : basename(p);
   /** An item as a chat line names it: `the canvas The well`, or its path as the context shows it. */
   const named = (p: string, name?: string) => {
     const type = isBundleRoot(p) ? bundleTypeOf(p) : null;
-    return type ? `the ${type.label} ${name ?? nameOf(p)}` : session.display(p);
+    return type ? `the ${type.label} ${name ?? nameOf(p)}` : session.places.display(p);
   };
   /** Where an item now is, as a chat line says it: `in world/places`, `in the workspace`. */
   const placeOf = (p: string, word = "in") =>
-    session.isWorkspace(dirname(p))
+    session.places.isWorkspace(dirname(p))
       ? `${word} the workspace`
-      : `${word} ${session.display(dirname(p))}`;
+      : `${word} ${session.places.display(dirname(p))}`;
   /** A bundle rename's names, before and after, by the titles the rename read and wrote. */
   const renamedNames = (m: {
     path: string;
     from: string;
     title?: { from?: string; to?: string };
   }) => {
-    const before = m.title ? m.title.from : session.bundleTitleAt(m.path);
-    const after = m.title ? m.title.to : session.bundleTitleAt(m.path);
+    const before = m.title ? m.title.from : session.documents.bundleTitleAt(m.path);
+    const after = m.title ? m.title.to : session.documents.bundleTitleAt(m.path);
     return {
       from: nameOf(m.from, { was: before }),
       to: nameOf(m.path, { was: after }),
@@ -137,13 +137,13 @@ export function createStructure(n: StructureNeeds) {
   const setMakeInverse = (from: string, at: string): AppInverse => {
     let now = at;
     const undo = () => {
-      now = session.unmakeSet(now).path;
+      now = session.sets.unmakeSet(now).path;
     };
     // Made again, it breaks the links the first make did: said and offered as
     // that make's were. (One that carried its links rewrites them instead:
     // `applyInverse` follows them after this and drops what this noted.)
     const redo = () => {
-      const m = session.makeSet(now, { links: true });
+      const m = session.sets.makeSet(now, { links: true });
       now = m.path;
       noteRedoBroke(m, "redo");
     };
@@ -152,7 +152,7 @@ export function createStructure(n: StructureNeeds) {
 
   const structure = (op: StructureOp, by: "human" | "agent"): Record<string, unknown> => {
     const who = by === "agent" ? "Agent" : "You";
-    const shown = (p: string) => session.display(p);
+    const shown = (p: string) => session.places.display(p);
     let r: Record<string, unknown> & { path?: string };
     let text: string;
     let fixes: DocLinkFixes[] = [];
@@ -167,27 +167,27 @@ export function createStructure(n: StructureNeeds) {
     let own: { inverse: AppInverse } | undefined;
     switch (op.op) {
       case "doc.create":
-        r = session.createDoc(op.dir, op.name, {
+        r = session.structure.createDoc(op.dir, op.name, {
           ...(typeof op.text === "string" ? { text: op.text } : {}),
           ...(op.free === true ? { free: true } : {}),
         });
         text = `${who} created ${shown(r.path as string)}.`;
         break;
       case "folder.create":
-        r = session.createFolder(op.dir, op.name);
+        r = session.structure.createFolder(op.dir, op.name);
         // One made in the workspace has an entry of its own: a set, and said so.
         madeSet = session.context.some((e) => e.root === r.path);
         text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path as string)}.`;
         break;
       case "folder.add":
-        r = session.addFolder(op.path);
+        r = session.sets.addFolder(op.path);
         madeSet = r.set === true;
         text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path as string)}.`;
         break;
       case "set.make": {
         // The move into the folder can break links into and out of the
         // document: said and offered for updating (`relink`), as a move's are.
-        const { links, wiki: w, ...m } = session.makeSet(op.path, { links: true });
+        const { links, wiki: w, ...m } = session.sets.makeSet(op.path, { links: true });
         fixes = links ?? [];
         wiki = w ?? [];
         r = m;
@@ -196,7 +196,7 @@ export function createStructure(n: StructureNeeds) {
         break;
       }
       case "bundle.create": {
-        const { hash: h, ...made } = session.createBundle(op.dir, op.extension, op.name);
+        const { hash: h, ...made } = session.structure.createBundle(op.dir, op.extension, op.name);
         hash = h;
         r = made;
         names = { to: nameOf(made.path) };
@@ -204,7 +204,7 @@ export function createStructure(n: StructureNeeds) {
         break;
       }
       case "duplicate": {
-        const { hash: h, dir, ...made } = session.duplicate(op.path);
+        const { hash: h, dir, ...made } = session.structure.duplicate(op.path);
         hash = h;
         r = made;
         if (dir) {
@@ -220,7 +220,7 @@ export function createStructure(n: StructureNeeds) {
         // and where is known in full only here: `m.from` to `m.path`, and an
         // image's description to `m.sidecar`. (An undo or redo of a move goes
         // through `applyInverse` instead, as its own act.)
-        const { links, wiki: w, ...m } = session.move(op.path, op.into, { links: true });
+        const { links, wiki: w, ...m } = session.structure.move(op.path, op.into, { links: true });
         fixes = links ?? [];
         wiki = w ?? [];
         r = m;
@@ -228,7 +228,9 @@ export function createStructure(n: StructureNeeds) {
           names = { from: nameOf(m.path), to: nameOf(m.path) };
           text = `${who} moved ${named(m.path)} ${placeOf(m.path, "to")}.`;
         } else {
-          const where = session.isWorkspace(dirname(m.path)) ? "the workspace" : shown(m.path);
+          const where = session.places.isWorkspace(dirname(m.path))
+            ? "the workspace"
+            : shown(m.path);
           text = `${who} moved ${shown(m.from)} to ${where}${m.sidecar ? ", with its description" : ""}.`;
         }
         break;
@@ -239,7 +241,7 @@ export function createStructure(n: StructureNeeds) {
           links,
           wiki: w,
           ...m
-        } = session.rename(op.path, op.name, {
+        } = session.structure.rename(op.path, op.name, {
           links: true,
         });
         fixes = links ?? [];
@@ -255,11 +257,11 @@ export function createStructure(n: StructureNeeds) {
         break;
       }
       case "import":
-        r = session.importText(op.name, op.text, op.dir);
+        r = session.structure.importText(op.name, op.text, op.dir);
         text = `${who} copied ${op.name} in as ${shown(r.path as string)}.`;
         break;
       case "workspace.set":
-        r = session.setWorkspace(op.path);
+        r = session.workspacePart.setWorkspace(op.path);
         text = `${who} set the workspace to ${shown(r.path as string)}.`;
         break;
     }

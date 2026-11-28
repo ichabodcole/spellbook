@@ -101,11 +101,13 @@ export function createLinkFollow(n: LinkFollowNeeds) {
       docs: o.fixes.map((d) => ({
         path: d.path,
         // A bundle's references are shown under the bundle's name, as its row is.
-        shown: d.noun ? session.itemName(dirname(d.path)) : session.display(d.path),
+        shown: d.noun
+          ? session.documents.itemName(dirname(d.path))
+          : session.places.display(d.path),
         fixes: d.fixes,
         ...(d.noun ? { noun: d.noun } : {}),
       })),
-      wiki: o.wiki.map((w) => ({ ...w, shown: session.display(w.path) })),
+      wiki: o.wiki.map((w) => ({ ...w, shown: session.places.display(w.path) })),
     };
   };
   /** Any change to the context's shape ends the offer (structure's, an undo's, a redo's, a leave's). */
@@ -180,13 +182,13 @@ export function createLinkFollow(n: LinkFollowNeeds) {
   /** `what`: what moved, as the chat names it ("glade.md"). */
   const applyLinkEdits = (edits: readonly LinkEdit[], what: string) => {
     const held = opts.hooks?.rewriteHeld;
-    const done = session.rewriteLinks(
+    const done = session.relinkOnMove.rewriteLinks(
       edits.map((e) => ({ path: e.at, swaps: e.swaps })),
       held ? { held: (doc, swaps) => held(doc, swaps, ctx) } : {},
     );
     for (const ev of done.events) handleFileEvent(ev);
     for (const t of done.texts) {
-      const original = session.doc(t.doc).original;
+      const original = session.views.doc(t.doc).original;
       const rev = followRewrite(t, edits.find((e) => e.at === original)?.swaps ?? [], what);
       send({
         op: "version.text",
@@ -284,10 +286,10 @@ export function createLinkFollow(n: LinkFollowNeeds) {
     // Old targets the rebase kept are said, not saved silently: the agent
     // must not believe the update reached them.
     if (rebased.kept.length > 0) {
-      const d = session.doc(slug);
+      const d = session.views.doc(slug);
       const lines = [...new Set(rebased.kept.map((k) => k.line))].join(", ");
       announce(
-        `An edit to ${session.display(d.original)} typed over its old text kept ${plural(
+        `An edit to ${session.places.display(d.original)} typed over its old text kept ${plural(
           rebased.kept.length,
           "link",
         )} to where ${f.what} was (line ${lines}); the link check lists ${
@@ -303,7 +305,7 @@ export function createLinkFollow(n: LinkFollowNeeds) {
   const linksDone = (done: ReturnType<typeof applyLinkEdits>) =>
     `${plural(done.count, "link")} in ${linkPlacesText(done.docs)}${
       done.skipped.length > 0
-        ? ` (left ${done.skipped.map((x) => `${session.display(x.path)}: ${x.reason}`).join("; ")})`
+        ? ` (left ${done.skipped.map((x) => `${session.places.display(x.path)}: ${x.reason}`).join("; ")})`
         : ""
     }`;
 
@@ -421,7 +423,7 @@ export function createLinkFollow(n: LinkFollowNeeds) {
       case "move": {
         // Back to where it was, whether or not that is a set or the workspace now.
         // A redo with no link edits looks for the links it breaks, as the act did.
-        const m = session.move(inv.path, inv.into, {
+        const m = session.structure.move(inv.path, inv.into, {
           back: true,
           links: !inv.links && dir === "redo",
         });
@@ -442,7 +444,7 @@ export function createLinkFollow(n: LinkFollowNeeds) {
       }
       case "rename": {
         // A bundle's title goes back with its name: the one it had, or none.
-        const m = session.rename(inv.path, inv.name, {
+        const m = session.structure.rename(inv.path, inv.name, {
           links: !inv.links && dir === "redo",
           ...(inv.title ? { title: inv.title.to ?? null } : {}),
         });
@@ -466,11 +468,11 @@ export function createLinkFollow(n: LinkFollowNeeds) {
       }
       case "delete": {
         if (inv.unchanged === undefined) {
-          session.removeCreated(inv.path, inv.dir);
+          session.relinkOnMove.removeCreated(inv.path, inv.dir);
           return null;
         }
         // Written by the act: to the Trash, and only while unchanged.
-        session.unchangedOrDie(inv.path, inv.unchanged);
+        session.imageImport.unchangedOrDie(inv.path, inv.unchanged);
         await trashMade(inv.path);
         return null;
       }
@@ -485,7 +487,7 @@ export function createLinkFollow(n: LinkFollowNeeds) {
         // (a stage shows it as unplaced), where the other order would leave
         // the app's record naming files already gone.
         const made = inv.creates ?? [];
-        for (const c of made) session.unchangedOrDie(c.path, c.unchanged);
+        for (const c of made) session.imageImport.unchangedOrDie(c.path, c.unchanged);
         if (made.length > 0 && trash.trashing())
           throw new SessionError("a move to the Trash is already running", 409);
         await inv.undo();
@@ -500,7 +502,7 @@ export function createLinkFollow(n: LinkFollowNeeds) {
         const gone: string[] = [];
         for (const c of made) {
           try {
-            session.unchangedOrDie(c.path, c.unchanged);
+            session.imageImport.unchangedOrDie(c.path, c.unchanged);
             await trashMade(c.path);
             gone.push(c.path);
           } catch (e) {
@@ -508,9 +510,9 @@ export function createLinkFollow(n: LinkFollowNeeds) {
             throw new PartialUndo(
               `undoing "${inv.label}" was done only in part: ${
                 gone.length > 0
-                  ? `${gone.map((p) => session.display(p)).join(", ")} went to the Trash, but `
+                  ? `${gone.map((p) => session.places.display(p)).join(", ")} went to the Trash, but `
                   : ""
-              }${left.map((m) => session.display(m.path)).join(", ")} did not (${messageOf(e)}), and ${
+              }${left.map((m) => session.places.display(m.path)).join(", ")} did not (${messageOf(e)}), and ${
                 left.length === 1 ? "stays" : "stay"
               } where ${left.length === 1 ? "it is" : "they are"}`,
               409,
