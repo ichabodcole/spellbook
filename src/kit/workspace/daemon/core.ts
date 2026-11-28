@@ -5,8 +5,9 @@
  * the daemon is closed. `boot()` (`../server.ts`) builds it first and every
  * other part calls through it. Tier 1 of the daemon parts
  * (docs/architecture/workspace-session.md): it imports no part, only tier 0.
- * Its state is its own: it hands out functions and reads, never a `let` to
- * change.
+ * Its `let`s are its own: it hands out functions and reads, never a `let` to
+ * change. The event log and the SSE clients' set are handed out as objects,
+ * because the SSE response and the drain register and close clients on them.
  */
 
 import { createEventLog } from "../../wire/eventLog.ts";
