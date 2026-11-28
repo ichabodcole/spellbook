@@ -215,9 +215,9 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
     uses: 1,
     why: "the same lock removed at teardown, and only while it still carries this daemon's nonce",
   },
-  "src/kit/workspace/server.ts::Bun…spawn": {
+  "src/kit/workspace/daemon/picker.ts::Bun…spawn": {
     uses: 1,
-    why: "the native file picker (`pickerCommand`, an argv with no shell): it only chooses a path; it writes none",
+    why: "the native file picker (`pickerCommand`, an argv with no shell; moved from server.ts at D5): it only chooses a path; it writes none",
   },
   "src/kit/workspace/daemon/prefs.ts::writeFileAtomic": {
     uses: 1,

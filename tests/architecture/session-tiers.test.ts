@@ -500,6 +500,10 @@ export const DAEMON_TIERS: Record<string, number> = {
   messages: 2,
   // Tier 2: the watching (D4).
   watching: 2,
+  // Tier 3: saving, the Trash and the picker, over tier 2 (D5).
+  saving: 3,
+  trash: 3,
+  picker: 3,
 };
 
 /** The kernel: it imports no part, only tier 0. */
