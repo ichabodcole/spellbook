@@ -12761,7 +12761,7 @@ var __iconNode80 = [
 ];
 var X = createLucideIcon("x", __iconNode80);
 // src/scriptorium/surface/Frame.tsx
-var import_react70 = __toESM(require_react(), 1);
+var import_react71 = __toESM(require_react(), 1);
 
 // node_modules/@base-ui/react/dialog/backdrop/DialogBackdrop.mjs
 var React8 = __toESM(require_react(), 1);
@@ -22695,7 +22695,7 @@ function useAskLocation({
 }
 
 // src/kit/document/DocumentPane.tsx
-var import_react35 = __toESM(require_react(), 1);
+var import_react36 = __toESM(require_react(), 1);
 
 // node_modules/react-resizable-panels/dist/react-resizable-panels.js
 var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
@@ -67077,6 +67077,9 @@ function NewVersionDialog({
   });
 }
 
+// src/kit/document/PaneHeader.tsx
+var import_react29 = __toESM(require_react(), 1);
+
 // src/kit/document/pane.ts
 var DEFAULT_VIEW_MODE_KEY = "spellbook:view-mode";
 function readViewMode(stored, opts = {}) {
@@ -67132,40 +67135,6 @@ function pointedRange(p, active, text) {
   return at === -1 ? null : { from: at, to: at + p.quote.length };
 }
 
-// src/kit/document/paneHooks.ts
-var import_react28 = __toESM(require_react(), 1);
-function usePaneWidth(ref) {
-  const [width, setWidth] = import_react28.useState(0);
-  import_react28.useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el)
-      return;
-    setWidth(el.getBoundingClientRect().width);
-    if (typeof ResizeObserver === "undefined")
-      return;
-    const ro = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return width;
-}
-function useDebouncedStats(text, ms = 300) {
-  const [stats, setStats] = import_react28.useState(() => contentStats(text ?? ""));
-  import_react28.useEffect(() => {
-    const t = setTimeout(() => setStats(contentStats(text ?? "")), ms);
-    return () => clearTimeout(t);
-  }, [text, ms]);
-  return stats;
-}
-function useNow(everyMs = 30000) {
-  const [now, setNow] = import_react28.useState(() => Date.now());
-  import_react28.useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), everyMs);
-    return () => clearInterval(t);
-  }, [everyMs]);
-  return now;
-}
-
 // src/kit/context/columns.ts
 var COLUMN_SIDES = ["context", "chat"];
 
@@ -67186,484 +67155,8 @@ function readerStaysLoud(part, doc) {
   return false;
 }
 
-// src/kit/document/useDocumentDrops.ts
-function useDocumentDrops({
-  w,
-  daemon,
-  doc,
-  isJson,
-  editorHandle,
-  canLink
-}) {
-  const { request } = daemon;
-  const { importImage } = daemon;
-  const takeImages = (r) => {
-    if (!doc || isJson || daemon.connection === "ended") {
-      r.track.release();
-      return;
-    }
-    const docPath = doc.original;
-    const at = new Date;
-    (async () => {
-      const embeds = [];
-      const refused = [];
-      const left = [];
-      for (const f of r.files) {
-        const name = r.how === "paste" ? pastedImageName(at, f.type) : f.name;
-        const got = await importImage(f, { doc: docPath, how: r.how, name });
-        if (got.ok && got.href) {
-          embeds.push(embedFor(got.path, got.href));
-          if (got.kept && got.note)
-            left.push(`${r.how === "paste" ? "The pasted image" : f.name} was ${got.note}.`);
-        } else
-          refused.push(`${r.how === "paste" ? "The pasted image" : f.name} was not added: ${got.ok ? "the workspace gave no path for it" : got.error}`);
-      }
-      const range = r.track.range();
-      r.track.release();
-      if (embeds.length > 0) {
-        const ed = editorHandle.current;
-        const insert = embedsText(embeds);
-        const ok = !!ed && !!range && (ed.replaceRange(range.from, range.to, insert, { at: range.from, text: r.quote }) || ed.replaceRange(range.to, range.to, insert));
-        if (!ok)
-          w.announce(embeds.length === 1 ? "Image saved, not embedded" : "Images saved, not embedded", "The editor closed while they were sent. They are in the images folder beside the document; embed them from the link picker.");
-      }
-      if (refused.length > 0)
-        w.announce(refused.length === r.files.length ? r.files.length === 1 ? "Image not added" : "Images not added" : "Some images not added", refused.join(" "));
-      if (left.length > 0)
-        w.announce(left.length === 1 ? "Image not converted" : "Images not converted", left.join(" "));
-    })();
-  };
-  const takeRows = (r) => {
-    const paths = r.rows.filter((row) => row.kind === "image" || row.kind === "document").map((row) => row.path);
-    if (!doc || isJson || daemon.connection === "ended" || paths.length === 0) {
-      r.track.release();
-      return;
-    }
-    const onlyImages = r.rows.every((row) => row.kind !== "document");
-    const notEmbedded = (n) => onlyImages ? n === 1 ? "Image not embedded" : "Images not embedded" : "Not inserted";
-    request({ op: "link.drop", doc: doc.slug, paths }).then((frame) => {
-      const { links } = frame;
-      const range = r.track.range();
-      r.track.release();
-      const embeds = [];
-      const refused = [];
-      for (const l of links) {
-        if ("refused" in l)
-          refused.push(l.refused);
-        else
-          embeds.push(droppedEmbed(l));
-      }
-      if (embeds.length > 0) {
-        const ed = editorHandle.current;
-        if (!ed || !range || !ed.replaceRange(range.from, range.to, embedsText(embeds)))
-          w.announce(notEmbedded(embeds.length), onlyImages ? "The editor closed before the embed could go in. Drop the image again." : "The editor closed before the text could go in. Drop it again.");
-      }
-      if (refused.length > 0)
-        w.announce(notEmbedded(refused.length), refused.join(" "));
-    }).catch((e) => {
-      r.track.release();
-      w.announce(notEmbedded(paths.length), e instanceof Error ? e.message : String(e));
-    });
-  };
-  const hintRaw = () => w.announce("Paste images in the raw view", "The rendered view is for reading. Put the caret in the raw text (Raw, or the left half of Split) where the image belongs, and paste or drop it there.");
-  const renderedImageEvents = canLink ? {
-    onPaste: (e) => {
-      if (clipboardImages(e.clipboardData).length === 0)
-        return;
-      e.preventDefault();
-      hintRaw();
-    },
-    onDragOver: (e) => {
-      if (Array.from(e.dataTransfer.types).includes("Files") || carriesRows(e.dataTransfer))
-        e.preventDefault();
-    },
-    onDrop: (e) => {
-      if (carriesRows(e.dataTransfer)) {
-        e.preventDefault();
-        if (readRowDrag(e.dataTransfer)?.some((r) => r.kind === "image"))
-          hintRaw();
-        return;
-      }
-      if (!Array.from(e.dataTransfer.types).includes("Files"))
-        return;
-      e.preventDefault();
-      if (Array.from(e.dataTransfer.files).some(isImageLike))
-        hintRaw();
-    }
-  } : {};
-  return { takeImages, takeRows, renderedImageEvents };
-}
-
-// src/kit/document/useDocumentMenu.ts
-var import_react29 = __toESM(require_react(), 1);
-function useDocumentMenu({
-  w,
-  daemon,
-  noteAt,
-  setNoteAt,
-  editorHandle,
-  shown,
-  canLink
-}) {
-  const menuOpen = import_react29.useRef(false);
-  menuOpen.current = noteAt !== null;
-  const nativeNext = import_react29.useRef(false);
-  import_react29.useEffect(() => {
-    const down = (e) => {
-      nativeNext.current = menuOpen.current && (e.button === 2 || e.button === 0 && e.ctrlKey);
-    };
-    const spent = () => {
-      nativeNext.current = false;
-    };
-    window.addEventListener("mousedown", down, true);
-    window.addEventListener("contextmenu", spent);
-    return () => {
-      window.removeEventListener("mousedown", down, true);
-      window.removeEventListener("contextmenu", spent);
-    };
-  }, []);
-  const openMenu = (via) => ({ point, ...at }, how) => {
-    const away = point !== null && at.from < at.to && (point < at.from || point > at.to);
-    const open = away ? { x: at.x, y: at.y, from: point, to: point, noteIds: at.noteIds, via } : { ...at, via };
-    if (how.shiftKey || nativeNext.current || !menuUsable(open)) {
-      nativeNext.current = false;
-      setNoteAt(null);
-      return false;
-    }
-    setNoteAt(open);
-    return true;
-  };
-  const noteRefusalAt = (at) => daemon.connection === "ended" ? "The session has ended, so no note can be added." : at.noteRefusal;
-  const menuLinkRefusal = (at) => {
-    if (shown === undefined)
-      return null;
-    const selected = at.from < at.to ? shown.slice(at.from, at.to) : "";
-    return (selected ? linkTextProblem(selected) : null) ?? insideLinkProblem(shown, at.from, at.to);
-  };
-  const menuUsable = (at) => at.noteIds.length > 0 || at.from < at.to && noteRefusalAt(at) === undefined || canLink && menuLinkRefusal(at) === null || Object.keys(menuEdits(at)).length > 0;
-  const announceClipboard = (act) => {
-    const key = `${onMac() ? "⌘" : "Ctrl "}${act === "paste" ? "V" : act === "cut" ? "X" : "C"}`;
-    w.announce(act === "paste" ? "Couldn't paste" : act === "cut" ? "Couldn't cut" : "Couldn't copy", act === "paste" ? `The browser did not let the page read the clipboard. ${key} pastes as usual.` : `The browser did not let the page write to the clipboard. ${key} still works.`);
-  };
-  const menuEdits = (at) => {
-    const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
-    const passage = at.from < at.to;
-    const ed = at.via === "raw" ? editorHandle.current : null;
-    const writable = !!ed && daemon.connection !== "ended";
-    const from = ed && shown !== undefined ? editorOffset(shown, at.from) : at.from;
-    const to = ed && shown !== undefined ? editorOffset(shown, at.to) : at.to;
-    const quote = () => ed ? ed.text().slice(from, to) : window.getSelection()?.toString() || (shown ?? "").slice(at.from, at.to);
-    const write = (text) => clip ? clip.writeText(text) : Promise.reject(new Error("no clipboard"));
-    return {
-      ...passage && {
-        copy: () => {
-          write(quote()).catch(() => announceClipboard("copy"));
-        }
-      },
-      ...passage && writable && {
-        cut: () => {
-          const text = quote();
-          write(text).then(() => {
-            if (!ed?.replaceRange(from, to, "", { at: from, text }, "delete.cut"))
-              w.announce("Not cut", "The text changed under the menu. Select it and try again.");
-          }, () => announceClipboard("cut"));
-        }
-      },
-      ...writable && {
-        paste: () => {
-          const text = ed?.text().slice(from, to) ?? "";
-          (clip ? clip.readText() : Promise.reject(new Error("no clipboard"))).then((pasted) => {
-            if (!ed?.replaceRange(from, to, pasted, { at: from, text }, "input.paste"))
-              w.announce("Not pasted", "The text changed under the menu. Try again.");
-          }, () => announceClipboard("paste"));
-        }
-      }
-    };
-  };
-  return { openMenu, noteRefusalAt, menuLinkRefusal, menuEdits };
-}
-
-// src/kit/document/useFocusMode.ts
-var import_react30 = __toESM(require_react(), 1);
-function useFocusMode({
-  rootRef,
-  editor
-}) {
-  const editorHandle = import_react30.useRef(null);
-  const setEditor = (h) => {
-    editorHandle.current = h;
-    if (typeof editor === "function")
-      editor(h);
-    else if (editor)
-      editor.current = h;
-  };
-  import_react30.useEffect(() => {
-    const pane = rootRef.current?.closest('[data-pane="centre"]');
-    if (!pane)
-      return;
-    const onFocus = (e) => {
-      if (e.target === pane)
-        editorHandle.current?.focus();
-    };
-    pane.addEventListener("focus", onFocus);
-    return () => pane.removeEventListener("focus", onFocus);
-  }, [rootRef]);
-  return { editorHandle, setEditor };
-}
-
-// src/kit/document/useLinkWriting.ts
-var import_react31 = __toESM(require_react(), 1);
-function mapThrough(pos, c, assoc) {
-  if (pos < c.from)
-    return pos;
-  if (pos > c.to)
-    return pos + c.insert.length - (c.to - c.from);
-  return assoc < 0 ? c.from : c.from + c.insert.length;
-}
-function useLinkWriting({
-  w,
-  daemon,
-  doc,
-  slug,
-  shown,
-  editorHandle,
-  canLink,
-  editorMounted,
-  linking,
-  setLinking,
-  setNoteAt
-}) {
-  const { writeText, flushText, request } = daemon;
-  const renderedTrackers = import_react31.useRef(new Set);
-  const shownBefore = import_react31.useRef(shown);
-  import_react31.useEffect(() => {
-    const prev = shownBefore.current;
-    shownBefore.current = shown;
-    if (prev === undefined || shown === undefined)
-      return;
-    const c = minimalChange(prev, shown);
-    if (!c)
-      return;
-    for (const t of renderedTrackers.current) {
-      t.from = mapThrough(t.from, c, 1);
-      t.to = mapThrough(t.to, c, -1);
-    }
-  }, [shown]);
-  const trackRendered = (from, to) => {
-    const t = { from, to };
-    renderedTrackers.current.add(t);
-    return {
-      range: () => ({ from: t.from, to: Math.max(t.from, t.to) }),
-      release: () => {
-        renderedTrackers.current.delete(t);
-      }
-    };
-  };
-  const replay = import_react31.useRef(null);
-  const linkPlaceProblem = (via, from, to) => {
-    const t = via === "rendered" ? shown : editorHandle.current?.text();
-    return t === undefined ? null : insideLinkProblem(t, from, to);
-  };
-  const askLink = (r, via = "editor") => {
-    if (!canLink) {
-      r.track.release();
-      return;
-    }
-    const problem = r.kind === "wrap" ? linkTextProblem(r.quote) ?? linkPlaceProblem(via, r.from, r.to) : null;
-    if (problem) {
-      r.track.release();
-      w.announce(r.from === r.to ? "Can't link here" : "Can't link this selection", problem);
-      return;
-    }
-    const range = r.track.range();
-    const initialQuery = r.kind !== "wrap" && range ? (editorHandle.current?.text() ?? "").slice(typedFrom(r.kind, range), range.to) : "";
-    setNoteAt(null);
-    setLinking({ ...r, initialQuery, via });
-  };
-  const askLinkAt = (at) => {
-    const ed = editorMounted ? editorHandle.current : null;
-    if (ed) {
-      const from = shown === undefined ? at.from : editorOffset(shown, at.from);
-      const to = shown === undefined ? at.to : editorOffset(shown, at.to);
-      askLink({
-        kind: "wrap",
-        ...at,
-        from,
-        to,
-        quote: ed.text().slice(from, to),
-        track: ed.track("wrap", from, to)
-      });
-      return;
-    }
-    if (shown === undefined)
-      return;
-    askLink({
-      kind: "wrap",
-      ...at,
-      quote: shown.slice(at.from, at.to),
-      track: trackRendered(at.from, at.to)
-    }, "rendered");
-  };
-  import_react31.useEffect(() => () => linking?.track.release(), [linking]);
-  const [linkTargets, setLinkTargets] = import_react31.useState(null);
-  const [linkFailure, setLinkFailure] = import_react31.useState(null);
-  const linkingOpen = linking !== null;
-  import_react31.useEffect(() => {
-    if (!linkingOpen || slug === undefined)
-      return;
-    let current = true;
-    setLinkTargets(null);
-    setLinkFailure(null);
-    request({ op: "link.targets", doc: slug }).then((frame) => {
-      if (current)
-        setLinkTargets(frame);
-    }).catch((e) => {
-      if (current)
-        setLinkFailure(e instanceof Error ? e.message : String(e));
-    });
-    return () => {
-      current = false;
-    };
-  }, [linkingOpen, slug, request]);
-  const headingsFor = async (path) => {
-    if (slug === undefined)
-      return [];
-    const frame = await daemon.request({
-      op: "link.headings",
-      doc: slug,
-      path
-    });
-    return frame.headings;
-  };
-  const linkVia = linking?.via;
-  import_react31.useEffect(() => {
-    if (!canLink || linkVia === "editor" && !editorMounted || linkVia === "rendered" && editorMounted)
-      setLinking(null);
-  }, [canLink, linkVia, editorMounted]);
-  const closeLink = (query) => {
-    const l = linking;
-    setLinking(null);
-    const ed = editorHandle.current;
-    const range = l?.track.range();
-    if (l && ed && range && l.kind !== "wrap") {
-      const start = typedFrom(l.kind, range);
-      if (ed.text().slice(start, range.to) !== query)
-        ed.replaceRange(start, range.to, query, insertionGuard(l.kind, range, ""));
-    }
-    ed?.focus();
-  };
-  const chooseLink = (kind, quote, insert, l) => {
-    setLinking(null);
-    if (l.via === "rendered") {
-      chooseRendered(quote, insert, l);
-      return;
-    }
-    const ed = editorHandle.current;
-    const range = l.track.range();
-    const ok = !!ed && !!range && (kind !== "wrap" || range.to - range.from === quote.length) && ed.replaceRange(range.from, range.to, insert, insertionGuard(kind, range, quote));
-    if (!ok) {
-      ed?.focus();
-      w.announce("Link not added", "The text changed while the picker was open. Select it and try again.");
-    }
-  };
-  const chooseRendered = (quote, insert, l) => {
-    const range = l.track.range();
-    const now = shownBefore.current;
-    if (!doc || !range || now === undefined || range.to - range.from !== quote.length || now.slice(range.from, range.to) !== quote) {
-      w.announce("Link not added", "The text changed while the picker was open. Select it and try again.");
-      return;
-    }
-    const change = { from: range.from, to: range.to, insert };
-    const next = applyChanges(now, [change]);
-    if (!writeText(doc, doc.active, next)) {
-      w.announce("Link not added", "Only the active version can be edited.");
-      return;
-    }
-    flushText(doc.slug);
-    const r = replay.current;
-    replay.current = r && r.slug === doc.slug && applyChanges(r.base, r.changes) === now ? { ...r, changes: [...r.changes, change] } : { slug: doc.slug, base: now, changes: [change] };
-  };
-  return {
-    shownBefore,
-    replay,
-    askLink,
-    askLinkAt,
-    linkTargets,
-    linkFailure,
-    headingsFor,
-    closeLink,
-    chooseLink
-  };
-}
-
-// src/kit/document/useSaveRevert.ts
-var import_react32 = __toESM(require_react(), 1);
-function useSaveRevert({
-  daemon,
-  doc,
-  isJson,
-  shown,
-  editorHandle,
-  formatView,
-  prepareSave,
-  setJsonRefused
-}) {
-  const { send, flushText } = daemon;
-  const refuseJson = () => {
-    if (!doc || !isJson)
-      return false;
-    const now = editorHandle.current?.text() ?? shown;
-    const problem = now === undefined ? null : jsonProblem(now);
-    if (!problem)
-      return false;
-    setJsonRefused({ slug: doc.slug, why: "save", problem, seen: shown });
-    return true;
-  };
-  const onSave = () => {
-    if (!doc || doc.missing)
-      return;
-    if (formatView)
-      prepareSave.current?.();
-    flushText(doc.slug);
-    if (refuseJson())
-      return;
-    send({ op: "save", doc: doc.slug });
-  };
-  const onRevert = () => {
-    if (!doc)
-      return;
-    send({ op: "revert", doc: doc.slug });
-  };
-  const onRecreate = () => {
-    if (!doc?.missing)
-      return;
-    flushText(doc.slug);
-    if (refuseJson())
-      return;
-    send({ op: "save", doc: doc.slug, recreate: doc.missing });
-  };
-  const saveKey = import_react32.useRef(onSave);
-  saveKey.current = onSave;
-  const dirtyNow = import_react32.useRef(false);
-  dirtyNow.current = !!doc?.dirty && daemon.connection !== "ended";
-  import_react32.useEffect(() => {
-    const onKey = (e) => {
-      if (e.key.toLowerCase() !== "s" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)
-        return;
-      if (e.defaultPrevented)
-        return;
-      e.preventDefault();
-      if (dirtyNow.current)
-        saveKey.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  return { onSave, onRevert, onRecreate };
-}
-
 // src/kit/document/VersionMenu.tsx
-var import_react33 = __toESM(require_react(), 1);
+var import_react28 = __toESM(require_react(), 1);
 var jsx_runtime31 = __toESM(require_jsx_runtime(), 1);
 function versionLabel(v) {
   const label = v.label?.trim();
@@ -67701,7 +67194,7 @@ function VersionMenu({
 }) {
   const rows = ordered(versions, active);
   const current = versions.find((v) => v.n === active);
-  const [open, setOpen] = import_react33.useState(false);
+  const [open, setOpen] = import_react28.useState(false);
   return /* @__PURE__ */ jsx_runtime31.jsxs(DropdownMenu, {
     open,
     onOpenChange: setOpen,
@@ -67742,7 +67235,7 @@ function VersionMenu({
           }),
           /* @__PURE__ */ jsx_runtime31.jsx("div", {
             className: "max-h-64 overflow-y-auto py-1",
-            children: rows.map((v, i) => /* @__PURE__ */ jsx_runtime31.jsxs(import_react33.Fragment, {
+            children: rows.map((v, i) => /* @__PURE__ */ jsx_runtime31.jsxs(import_react28.Fragment, {
               children: [
                 i > 0 && /* @__PURE__ */ jsx_runtime31.jsx(DropdownMenuSeparator, {}),
                 /* @__PURE__ */ jsx_runtime31.jsxs(DropdownMenuItem, {
@@ -67881,53 +67374,8 @@ function VersionMenu({
   });
 }
 
-// src/kit/document/ViewBoundary.tsx
-var import_react34 = __toESM(require_react(), 1);
+// src/kit/document/PaneHeader.tsx
 var jsx_runtime32 = __toESM(require_jsx_runtime(), 1);
-
-class ViewBoundary extends import_react34.Component {
-  state = { error: null };
-  static getDerivedStateFromError(error) {
-    return { error: error instanceof Error ? error : new Error(String(error)) };
-  }
-  static getDerivedStateFromProps(props, state) {
-    return props.resetKey !== state.key ? { error: null, key: props.resetKey } : null;
-  }
-  render() {
-    const { error } = this.state;
-    if (!error)
-      return this.props.children;
-    return /* @__PURE__ */ jsx_runtime32.jsxs("div", {
-      role: "alert",
-      "data-slot": "view-failed",
-      className: "flex flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-ink-dim",
-      children: [
-        /* @__PURE__ */ jsx_runtime32.jsx(TriangleAlert, {
-          "aria-hidden": true,
-          className: "size-4 text-attention"
-        }),
-        /* @__PURE__ */ jsx_runtime32.jsxs("p", {
-          children: [
-            "This view could not be drawn: ",
-            error.message
-          ]
-        }),
-        /* @__PURE__ */ jsx_runtime32.jsx("button", {
-          type: "button",
-          onClick: () => this.setState({ error: null }),
-          className: "rounded-md border border-edge px-2 py-1 text-xs text-ink hover:bg-surface-raised",
-          children: "Try again"
-        })
-      ]
-    });
-  }
-}
-
-// src/kit/document/DocumentPane.tsx
-var jsx_runtime33 = __toESM(require_jsx_runtime(), 1);
-var sentence = (s) => /[.?!]$/.test(s) ? s : `${s}.`;
-var BACKLINKS_PAUSE_MS = 150;
-var NO_EMBEDS = new Map;
 var MODE_BUTTONS = [
   { mode: "raw", label: "Raw text", icon: FileCode },
   { mode: "rendered", label: "Rendered", icon: BookOpen },
@@ -67939,8 +67387,800 @@ var READER_LABEL = {
   enter: "Reader mode: rendered, with both columns out of the way",
   leave: "Leave reader mode and bring the columns back"
 };
-var SPLIT_PANEL_IDS = [...SPLIT_PANES];
 var SPLIT_TOO_NARROW = `Raw and rendered side by side: the pane is too narrow (split needs ${SPLIT_MIN_PX} px)`;
+function PaneHeader({
+  doc,
+  daemon,
+  send,
+  confirm,
+  versionDeleteWarnings,
+  chooseSide,
+  setMode,
+  setNaming,
+  onSave,
+  onRevert,
+  formatView,
+  bundle,
+  isJson,
+  splitView,
+  splitRoom,
+  modeIds,
+  showing,
+  setCompareFocus,
+  setPick,
+  appView,
+  appActive,
+  reader,
+  toggleReader,
+  fade,
+  lineNumbers,
+  numbered,
+  toggleNumbered
+}) {
+  const readerToggle = /* @__PURE__ */ jsx_runtime32.jsx("button", {
+    type: "button",
+    onClick: toggleReader,
+    "aria-pressed": reader,
+    "aria-label": READER_LABEL[reader ? "leave" : "enter"],
+    title: READER_LABEL[reader ? "leave" : "enter"],
+    "data-slot": "reader-toggle",
+    className: cn("flex size-6 shrink-0 items-center justify-center rounded-sm outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", !doc && "ml-auto", reader ? "bg-surface-raised text-ink" : "text-ink-faint", fade),
+    children: /* @__PURE__ */ jsx_runtime32.jsx(Glasses, {
+      "aria-hidden": true,
+      className: "size-3.5"
+    })
+  });
+  const numbersToggle = lineNumbers && doc && !isJson && !formatView && !appActive && hasEditor(showing) ? /* @__PURE__ */ jsx_runtime32.jsx("button", {
+    type: "button",
+    onMouseDown: (e) => e.preventDefault(),
+    onClick: toggleNumbered,
+    "aria-pressed": numbered,
+    "aria-label": LINE_NUMBERS_LABEL,
+    title: numbered ? `${LINE_NUMBERS_LABEL}: on` : `${LINE_NUMBERS_LABEL}: off`,
+    "data-slot": "line-numbers-toggle",
+    className: cn("flex size-6 shrink-0 items-center justify-center rounded-sm outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", numbered ? "bg-surface-raised text-ink" : "text-ink-faint", fade),
+    children: /* @__PURE__ */ jsx_runtime32.jsx(ListOrdered, {
+      "aria-hidden": true,
+      className: "size-3.5"
+    })
+  }) : null;
+  const appViewButton = appView ? /* @__PURE__ */ jsx_runtime32.jsx("button", {
+    type: "button",
+    onClick: () => appView.onActive(!appActive),
+    "aria-pressed": appActive,
+    "aria-label": appView.label,
+    title: appActive ? `${appView.label}: back to the document` : appView.label,
+    "data-slot": "app-view-toggle",
+    className: cn("flex size-6 items-center justify-center rounded-sm text-ink-faint outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", appActive && "bg-bg text-ink shadow-sm"),
+    children: appView.icon
+  }) : null;
+  return /* @__PURE__ */ jsx_runtime32.jsxs("div", {
+    className: cn("flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1", reader ? `${QUIET_GROUP} border-transparent` : "border-edge"),
+    children: [
+      doc ? /* @__PURE__ */ jsx_runtime32.jsxs(jsx_runtime32.Fragment, {
+        children: [
+          /* @__PURE__ */ jsx_runtime32.jsxs("div", {
+            className: cn("flex min-w-0 items-center gap-2", fade),
+            children: [
+              /* @__PURE__ */ jsx_runtime32.jsx(VersionMenu, {
+                versions: doc.versions,
+                active: doc.active,
+                onActivate: (n) => {
+                  send({ op: "activate", doc: doc.slug, version: n });
+                },
+                onCompare: (n) => {
+                  if (daemon.connection === "ended")
+                    return;
+                  chooseSide(n);
+                  setMode("compare");
+                },
+                onNewVersion: setNaming,
+                onReveal: (n) => send({ op: "reveal.version", doc: doc.slug, version: n }),
+                onDelete: async (n) => {
+                  const v = doc.versions.find((x) => x.n === n);
+                  const ok = await confirm({
+                    title: `Delete ${v?.label?.trim() ? `“${v.label.trim()}”` : `v${n}`}?`,
+                    message: `v${n} and its file are removed from this session. The file on disk and the version you are editing are untouched.`,
+                    warning: [
+                      "Anything written only in this version is lost.",
+                      ...versionDeleteWarnings?.(doc, n) ?? []
+                    ].filter(Boolean).join(" "),
+                    confirmLabel: "Delete",
+                    confirmClassName: "bg-danger text-bg hover:bg-danger/90"
+                  });
+                  if (ok)
+                    send({ op: "version.delete", doc: doc.slug, version: n });
+                }
+              }),
+              /* @__PURE__ */ jsx_runtime32.jsx(Separator2, {
+                orientation: "vertical",
+                className: "my-2 shrink-0"
+              }),
+              formatView && bundle?.type.icon ? /* @__PURE__ */ jsx_runtime32.jsx("span", {
+                "aria-hidden": true,
+                "data-slot": "format-icon",
+                className: "flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5",
+                children: bundle.type.icon
+              }) : isJson ? /* @__PURE__ */ jsx_runtime32.jsx(FileBraces, {
+                "aria-hidden": true,
+                className: "size-3.5 shrink-0 text-ink-faint"
+              }) : /* @__PURE__ */ jsx_runtime32.jsx(FileText, {
+                "aria-hidden": true,
+                className: "size-3.5 shrink-0 text-ink-faint"
+              }),
+              /* @__PURE__ */ jsx_runtime32.jsx("span", {
+                className: "truncate text-sm text-ink",
+                title: doc.original,
+                children: doc.name
+              }),
+              formatView && bundle && /* @__PURE__ */ jsx_runtime32.jsx("span", {
+                "data-slot": "format-chip",
+                className: "shrink-0 rounded-sm bg-surface-raised px-1.5 py-px font-mono text-[10.5px] text-ink-dim",
+                children: bundle.type.label
+              })
+            ]
+          }),
+          /* @__PURE__ */ jsx_runtime32.jsxs("div", {
+            className: "ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1",
+            children: [
+              /* @__PURE__ */ jsx_runtime32.jsxs(Button2, {
+                variant: "ghost",
+                size: "sm",
+                onClick: onRevert,
+                disabled: !doc.dirty && !doc.outsideChanged || !!doc.missing || daemon.connection === "ended",
+                title: "Take the file on disk back over your edits",
+                className: cn("h-7 gap-1.5 px-2 text-xs", fade),
+                children: [
+                  /* @__PURE__ */ jsx_runtime32.jsx(UndoDot, {
+                    className: "size-3.5"
+                  }),
+                  "Revert"
+                ]
+              }),
+              /* @__PURE__ */ jsx_runtime32.jsxs(Button2, {
+                variant: "ghost",
+                size: "sm",
+                onClick: onSave,
+                disabled: !doc.dirty || daemon.connection === "ended",
+                title: `Save v${doc.active} to ${doc.name}, the file in your folder (⌘S)`,
+                className: cn("h-7 gap-1.5 px-2 text-xs", !readerStaysLoud("save", doc) && fade),
+                children: [
+                  /* @__PURE__ */ jsx_runtime32.jsx(Save, {
+                    className: "size-3.5"
+                  }),
+                  "Save"
+                ]
+              }),
+              /* @__PURE__ */ jsx_runtime32.jsxs("div", {
+                role: "toolbar",
+                "aria-label": "How to show this document",
+                className: cn("flex items-center gap-0.5 rounded-md bg-surface-raised p-0.5", fade),
+                children: [
+                  MODE_BUTTONS.filter(({ mode: m }) => (m !== "split" || splitView) && (!isJson || m === "raw" || m === "compare")).map(({ mode: m, label: modeLabel, icon: Icon }) => {
+                    const ownView = m === "raw" && formatView && bundle ? bundle.type : null;
+                    const label = ownView ? ownView.label.charAt(0).toUpperCase() + ownView.label.slice(1) : modeLabel;
+                    const noRoom = m === "split" && !splitRoom;
+                    const ended = m === "compare" && daemon.connection === "ended";
+                    const noCompare = m === "compare" && nothingToCompare(doc);
+                    const why = noRoom ? SPLIT_TOO_NARROW : ended ? "The session has ended, so there is nothing to compare" : noCompare ? NOTHING_TO_COMPARE : null;
+                    const whyId = `${modeIds}-${m}-why`;
+                    return /* @__PURE__ */ jsx_runtime32.jsxs(import_react29.Fragment, {
+                      children: [
+                        /* @__PURE__ */ jsx_runtime32.jsx("button", {
+                          type: "button",
+                          onClick: () => {
+                            if (why)
+                              return;
+                            if (appActive)
+                              appView?.onActive(false);
+                            if (m === "compare" && showing !== "compare") {
+                              setCompareFocus(null);
+                              setPick(true);
+                            }
+                            setMode(m);
+                          },
+                          ...disabledReasonProps(why, whyId),
+                          "aria-pressed": !appActive && showing === m,
+                          "aria-label": label,
+                          title: why ?? label,
+                          className: cn("flex size-6 items-center justify-center rounded-sm text-ink-faint outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", "aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:text-ink-faint", !appActive && showing === m && "bg-bg text-ink shadow-sm"),
+                          children: ownView?.icon ? /* @__PURE__ */ jsx_runtime32.jsx("span", {
+                            "aria-hidden": true,
+                            className: "flex size-3.5 items-center justify-center [&>svg]:size-3.5",
+                            children: ownView.icon
+                          }) : /* @__PURE__ */ jsx_runtime32.jsx(Icon, {
+                            "aria-hidden": true,
+                            className: "size-3.5"
+                          })
+                        }),
+                        /* @__PURE__ */ jsx_runtime32.jsx(DisabledReason, {
+                          reason: why,
+                          id: whyId
+                        })
+                      ]
+                    }, m);
+                  }),
+                  appViewButton
+                ]
+              }),
+              numbersToggle,
+              !isJson && readerToggle
+            ]
+          })
+        ]
+      }) : /* @__PURE__ */ jsx_runtime32.jsx("span", {
+        className: cn("text-xs font-medium tracking-wide text-ink-dim uppercase", fade),
+        children: "Document"
+      }),
+      !doc && appViewButton && /* @__PURE__ */ jsx_runtime32.jsx("div", {
+        role: "toolbar",
+        "aria-label": "How to show the centre",
+        className: cn("ml-auto flex items-center gap-0.5 rounded-md bg-surface-raised p-0.5", fade),
+        children: appViewButton
+      }),
+      !doc && readerToggle
+    ]
+  });
+}
+
+// src/kit/document/paneHooks.ts
+var import_react30 = __toESM(require_react(), 1);
+function usePaneWidth(ref) {
+  const [width, setWidth] = import_react30.useState(0);
+  import_react30.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el)
+      return;
+    setWidth(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined")
+      return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return width;
+}
+function useDebouncedStats(text, ms = 300) {
+  const [stats, setStats] = import_react30.useState(() => contentStats(text ?? ""));
+  import_react30.useEffect(() => {
+    const t = setTimeout(() => setStats(contentStats(text ?? "")), ms);
+    return () => clearTimeout(t);
+  }, [text, ms]);
+  return stats;
+}
+function useNow(everyMs = 30000) {
+  const [now, setNow] = import_react30.useState(() => Date.now());
+  import_react30.useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(t);
+  }, [everyMs]);
+  return now;
+}
+
+// src/kit/document/useDocumentDrops.ts
+function useDocumentDrops({
+  w,
+  daemon,
+  doc,
+  isJson,
+  editorHandle,
+  canLink
+}) {
+  const { request } = daemon;
+  const { importImage } = daemon;
+  const takeImages = (r) => {
+    if (!doc || isJson || daemon.connection === "ended") {
+      r.track.release();
+      return;
+    }
+    const docPath = doc.original;
+    const at = new Date;
+    (async () => {
+      const embeds = [];
+      const refused = [];
+      const left = [];
+      for (const f of r.files) {
+        const name = r.how === "paste" ? pastedImageName(at, f.type) : f.name;
+        const got = await importImage(f, { doc: docPath, how: r.how, name });
+        if (got.ok && got.href) {
+          embeds.push(embedFor(got.path, got.href));
+          if (got.kept && got.note)
+            left.push(`${r.how === "paste" ? "The pasted image" : f.name} was ${got.note}.`);
+        } else
+          refused.push(`${r.how === "paste" ? "The pasted image" : f.name} was not added: ${got.ok ? "the workspace gave no path for it" : got.error}`);
+      }
+      const range = r.track.range();
+      r.track.release();
+      if (embeds.length > 0) {
+        const ed = editorHandle.current;
+        const insert = embedsText(embeds);
+        const ok = !!ed && !!range && (ed.replaceRange(range.from, range.to, insert, { at: range.from, text: r.quote }) || ed.replaceRange(range.to, range.to, insert));
+        if (!ok)
+          w.announce(embeds.length === 1 ? "Image saved, not embedded" : "Images saved, not embedded", "The editor closed while they were sent. They are in the images folder beside the document; embed them from the link picker.");
+      }
+      if (refused.length > 0)
+        w.announce(refused.length === r.files.length ? r.files.length === 1 ? "Image not added" : "Images not added" : "Some images not added", refused.join(" "));
+      if (left.length > 0)
+        w.announce(left.length === 1 ? "Image not converted" : "Images not converted", left.join(" "));
+    })();
+  };
+  const takeRows = (r) => {
+    const paths = r.rows.filter((row) => row.kind === "image" || row.kind === "document").map((row) => row.path);
+    if (!doc || isJson || daemon.connection === "ended" || paths.length === 0) {
+      r.track.release();
+      return;
+    }
+    const onlyImages = r.rows.every((row) => row.kind !== "document");
+    const notEmbedded = (n) => onlyImages ? n === 1 ? "Image not embedded" : "Images not embedded" : "Not inserted";
+    request({ op: "link.drop", doc: doc.slug, paths }).then((frame) => {
+      const { links } = frame;
+      const range = r.track.range();
+      r.track.release();
+      const embeds = [];
+      const refused = [];
+      for (const l of links) {
+        if ("refused" in l)
+          refused.push(l.refused);
+        else
+          embeds.push(droppedEmbed(l));
+      }
+      if (embeds.length > 0) {
+        const ed = editorHandle.current;
+        if (!ed || !range || !ed.replaceRange(range.from, range.to, embedsText(embeds)))
+          w.announce(notEmbedded(embeds.length), onlyImages ? "The editor closed before the embed could go in. Drop the image again." : "The editor closed before the text could go in. Drop it again.");
+      }
+      if (refused.length > 0)
+        w.announce(notEmbedded(refused.length), refused.join(" "));
+    }).catch((e) => {
+      r.track.release();
+      w.announce(notEmbedded(paths.length), e instanceof Error ? e.message : String(e));
+    });
+  };
+  const hintRaw = () => w.announce("Paste images in the raw view", "The rendered view is for reading. Put the caret in the raw text (Raw, or the left half of Split) where the image belongs, and paste or drop it there.");
+  const renderedImageEvents = canLink ? {
+    onPaste: (e) => {
+      if (clipboardImages(e.clipboardData).length === 0)
+        return;
+      e.preventDefault();
+      hintRaw();
+    },
+    onDragOver: (e) => {
+      if (Array.from(e.dataTransfer.types).includes("Files") || carriesRows(e.dataTransfer))
+        e.preventDefault();
+    },
+    onDrop: (e) => {
+      if (carriesRows(e.dataTransfer)) {
+        e.preventDefault();
+        if (readRowDrag(e.dataTransfer)?.some((r) => r.kind === "image"))
+          hintRaw();
+        return;
+      }
+      if (!Array.from(e.dataTransfer.types).includes("Files"))
+        return;
+      e.preventDefault();
+      if (Array.from(e.dataTransfer.files).some(isImageLike))
+        hintRaw();
+    }
+  } : {};
+  return { takeImages, takeRows, renderedImageEvents };
+}
+
+// src/kit/document/useDocumentMenu.ts
+var import_react31 = __toESM(require_react(), 1);
+function useDocumentMenu({
+  w,
+  daemon,
+  noteAt,
+  setNoteAt,
+  editorHandle,
+  shown,
+  canLink
+}) {
+  const menuOpen = import_react31.useRef(false);
+  menuOpen.current = noteAt !== null;
+  const nativeNext = import_react31.useRef(false);
+  import_react31.useEffect(() => {
+    const down = (e) => {
+      nativeNext.current = menuOpen.current && (e.button === 2 || e.button === 0 && e.ctrlKey);
+    };
+    const spent = () => {
+      nativeNext.current = false;
+    };
+    window.addEventListener("mousedown", down, true);
+    window.addEventListener("contextmenu", spent);
+    return () => {
+      window.removeEventListener("mousedown", down, true);
+      window.removeEventListener("contextmenu", spent);
+    };
+  }, []);
+  const openMenu = (via) => ({ point, ...at }, how) => {
+    const away = point !== null && at.from < at.to && (point < at.from || point > at.to);
+    const open = away ? { x: at.x, y: at.y, from: point, to: point, noteIds: at.noteIds, via } : { ...at, via };
+    if (how.shiftKey || nativeNext.current || !menuUsable(open)) {
+      nativeNext.current = false;
+      setNoteAt(null);
+      return false;
+    }
+    setNoteAt(open);
+    return true;
+  };
+  const noteRefusalAt = (at) => daemon.connection === "ended" ? "The session has ended, so no note can be added." : at.noteRefusal;
+  const menuLinkRefusal = (at) => {
+    if (shown === undefined)
+      return null;
+    const selected = at.from < at.to ? shown.slice(at.from, at.to) : "";
+    return (selected ? linkTextProblem(selected) : null) ?? insideLinkProblem(shown, at.from, at.to);
+  };
+  const menuUsable = (at) => at.noteIds.length > 0 || at.from < at.to && noteRefusalAt(at) === undefined || canLink && menuLinkRefusal(at) === null || Object.keys(menuEdits(at)).length > 0;
+  const announceClipboard = (act) => {
+    const key = `${onMac() ? "⌘" : "Ctrl "}${act === "paste" ? "V" : act === "cut" ? "X" : "C"}`;
+    w.announce(act === "paste" ? "Couldn't paste" : act === "cut" ? "Couldn't cut" : "Couldn't copy", act === "paste" ? `The browser did not let the page read the clipboard. ${key} pastes as usual.` : `The browser did not let the page write to the clipboard. ${key} still works.`);
+  };
+  const menuEdits = (at) => {
+    const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    const passage = at.from < at.to;
+    const ed = at.via === "raw" ? editorHandle.current : null;
+    const writable = !!ed && daemon.connection !== "ended";
+    const from = ed && shown !== undefined ? editorOffset(shown, at.from) : at.from;
+    const to = ed && shown !== undefined ? editorOffset(shown, at.to) : at.to;
+    const quote = () => ed ? ed.text().slice(from, to) : window.getSelection()?.toString() || (shown ?? "").slice(at.from, at.to);
+    const write = (text) => clip ? clip.writeText(text) : Promise.reject(new Error("no clipboard"));
+    return {
+      ...passage && {
+        copy: () => {
+          write(quote()).catch(() => announceClipboard("copy"));
+        }
+      },
+      ...passage && writable && {
+        cut: () => {
+          const text = quote();
+          write(text).then(() => {
+            if (!ed?.replaceRange(from, to, "", { at: from, text }, "delete.cut"))
+              w.announce("Not cut", "The text changed under the menu. Select it and try again.");
+          }, () => announceClipboard("cut"));
+        }
+      },
+      ...writable && {
+        paste: () => {
+          const text = ed?.text().slice(from, to) ?? "";
+          (clip ? clip.readText() : Promise.reject(new Error("no clipboard"))).then((pasted) => {
+            if (!ed?.replaceRange(from, to, pasted, { at: from, text }, "input.paste"))
+              w.announce("Not pasted", "The text changed under the menu. Try again.");
+          }, () => announceClipboard("paste"));
+        }
+      }
+    };
+  };
+  return { openMenu, noteRefusalAt, menuLinkRefusal, menuEdits };
+}
+
+// src/kit/document/useFocusMode.ts
+var import_react32 = __toESM(require_react(), 1);
+function useFocusMode({
+  rootRef,
+  editor
+}) {
+  const editorHandle = import_react32.useRef(null);
+  const setEditor = (h) => {
+    editorHandle.current = h;
+    if (typeof editor === "function")
+      editor(h);
+    else if (editor)
+      editor.current = h;
+  };
+  import_react32.useEffect(() => {
+    const pane = rootRef.current?.closest('[data-pane="centre"]');
+    if (!pane)
+      return;
+    const onFocus = (e) => {
+      if (e.target === pane)
+        editorHandle.current?.focus();
+    };
+    pane.addEventListener("focus", onFocus);
+    return () => pane.removeEventListener("focus", onFocus);
+  }, [rootRef]);
+  return { editorHandle, setEditor };
+}
+
+// src/kit/document/useLinkWriting.ts
+var import_react33 = __toESM(require_react(), 1);
+function mapThrough(pos, c, assoc) {
+  if (pos < c.from)
+    return pos;
+  if (pos > c.to)
+    return pos + c.insert.length - (c.to - c.from);
+  return assoc < 0 ? c.from : c.from + c.insert.length;
+}
+function useLinkWriting({
+  w,
+  daemon,
+  doc,
+  slug,
+  shown,
+  editorHandle,
+  canLink,
+  editorMounted,
+  linking,
+  setLinking,
+  setNoteAt
+}) {
+  const { writeText, flushText, request } = daemon;
+  const renderedTrackers = import_react33.useRef(new Set);
+  const shownBefore = import_react33.useRef(shown);
+  import_react33.useEffect(() => {
+    const prev = shownBefore.current;
+    shownBefore.current = shown;
+    if (prev === undefined || shown === undefined)
+      return;
+    const c = minimalChange(prev, shown);
+    if (!c)
+      return;
+    for (const t of renderedTrackers.current) {
+      t.from = mapThrough(t.from, c, 1);
+      t.to = mapThrough(t.to, c, -1);
+    }
+  }, [shown]);
+  const trackRendered = (from, to) => {
+    const t = { from, to };
+    renderedTrackers.current.add(t);
+    return {
+      range: () => ({ from: t.from, to: Math.max(t.from, t.to) }),
+      release: () => {
+        renderedTrackers.current.delete(t);
+      }
+    };
+  };
+  const replay = import_react33.useRef(null);
+  const linkPlaceProblem = (via, from, to) => {
+    const t = via === "rendered" ? shown : editorHandle.current?.text();
+    return t === undefined ? null : insideLinkProblem(t, from, to);
+  };
+  const askLink = (r, via = "editor") => {
+    if (!canLink) {
+      r.track.release();
+      return;
+    }
+    const problem = r.kind === "wrap" ? linkTextProblem(r.quote) ?? linkPlaceProblem(via, r.from, r.to) : null;
+    if (problem) {
+      r.track.release();
+      w.announce(r.from === r.to ? "Can't link here" : "Can't link this selection", problem);
+      return;
+    }
+    const range = r.track.range();
+    const initialQuery = r.kind !== "wrap" && range ? (editorHandle.current?.text() ?? "").slice(typedFrom(r.kind, range), range.to) : "";
+    setNoteAt(null);
+    setLinking({ ...r, initialQuery, via });
+  };
+  const askLinkAt = (at) => {
+    const ed = editorMounted ? editorHandle.current : null;
+    if (ed) {
+      const from = shown === undefined ? at.from : editorOffset(shown, at.from);
+      const to = shown === undefined ? at.to : editorOffset(shown, at.to);
+      askLink({
+        kind: "wrap",
+        ...at,
+        from,
+        to,
+        quote: ed.text().slice(from, to),
+        track: ed.track("wrap", from, to)
+      });
+      return;
+    }
+    if (shown === undefined)
+      return;
+    askLink({
+      kind: "wrap",
+      ...at,
+      quote: shown.slice(at.from, at.to),
+      track: trackRendered(at.from, at.to)
+    }, "rendered");
+  };
+  import_react33.useEffect(() => () => linking?.track.release(), [linking]);
+  const [linkTargets, setLinkTargets] = import_react33.useState(null);
+  const [linkFailure, setLinkFailure] = import_react33.useState(null);
+  const linkingOpen = linking !== null;
+  import_react33.useEffect(() => {
+    if (!linkingOpen || slug === undefined)
+      return;
+    let current = true;
+    setLinkTargets(null);
+    setLinkFailure(null);
+    request({ op: "link.targets", doc: slug }).then((frame) => {
+      if (current)
+        setLinkTargets(frame);
+    }).catch((e) => {
+      if (current)
+        setLinkFailure(e instanceof Error ? e.message : String(e));
+    });
+    return () => {
+      current = false;
+    };
+  }, [linkingOpen, slug, request]);
+  const headingsFor = async (path) => {
+    if (slug === undefined)
+      return [];
+    const frame = await daemon.request({
+      op: "link.headings",
+      doc: slug,
+      path
+    });
+    return frame.headings;
+  };
+  const linkVia = linking?.via;
+  import_react33.useEffect(() => {
+    if (!canLink || linkVia === "editor" && !editorMounted || linkVia === "rendered" && editorMounted)
+      setLinking(null);
+  }, [canLink, linkVia, editorMounted]);
+  const closeLink = (query) => {
+    const l = linking;
+    setLinking(null);
+    const ed = editorHandle.current;
+    const range = l?.track.range();
+    if (l && ed && range && l.kind !== "wrap") {
+      const start = typedFrom(l.kind, range);
+      if (ed.text().slice(start, range.to) !== query)
+        ed.replaceRange(start, range.to, query, insertionGuard(l.kind, range, ""));
+    }
+    ed?.focus();
+  };
+  const chooseLink = (kind, quote, insert, l) => {
+    setLinking(null);
+    if (l.via === "rendered") {
+      chooseRendered(quote, insert, l);
+      return;
+    }
+    const ed = editorHandle.current;
+    const range = l.track.range();
+    const ok = !!ed && !!range && (kind !== "wrap" || range.to - range.from === quote.length) && ed.replaceRange(range.from, range.to, insert, insertionGuard(kind, range, quote));
+    if (!ok) {
+      ed?.focus();
+      w.announce("Link not added", "The text changed while the picker was open. Select it and try again.");
+    }
+  };
+  const chooseRendered = (quote, insert, l) => {
+    const range = l.track.range();
+    const now = shownBefore.current;
+    if (!doc || !range || now === undefined || range.to - range.from !== quote.length || now.slice(range.from, range.to) !== quote) {
+      w.announce("Link not added", "The text changed while the picker was open. Select it and try again.");
+      return;
+    }
+    const change = { from: range.from, to: range.to, insert };
+    const next = applyChanges(now, [change]);
+    if (!writeText(doc, doc.active, next)) {
+      w.announce("Link not added", "Only the active version can be edited.");
+      return;
+    }
+    flushText(doc.slug);
+    const r = replay.current;
+    replay.current = r && r.slug === doc.slug && applyChanges(r.base, r.changes) === now ? { ...r, changes: [...r.changes, change] } : { slug: doc.slug, base: now, changes: [change] };
+  };
+  return {
+    shownBefore,
+    replay,
+    askLink,
+    askLinkAt,
+    linkTargets,
+    linkFailure,
+    headingsFor,
+    closeLink,
+    chooseLink
+  };
+}
+
+// src/kit/document/useSaveRevert.ts
+var import_react34 = __toESM(require_react(), 1);
+function useSaveRevert({
+  daemon,
+  doc,
+  isJson,
+  shown,
+  editorHandle,
+  formatView,
+  prepareSave,
+  setJsonRefused
+}) {
+  const { send, flushText } = daemon;
+  const refuseJson = () => {
+    if (!doc || !isJson)
+      return false;
+    const now = editorHandle.current?.text() ?? shown;
+    const problem = now === undefined ? null : jsonProblem(now);
+    if (!problem)
+      return false;
+    setJsonRefused({ slug: doc.slug, why: "save", problem, seen: shown });
+    return true;
+  };
+  const onSave = () => {
+    if (!doc || doc.missing)
+      return;
+    if (formatView)
+      prepareSave.current?.();
+    flushText(doc.slug);
+    if (refuseJson())
+      return;
+    send({ op: "save", doc: doc.slug });
+  };
+  const onRevert = () => {
+    if (!doc)
+      return;
+    send({ op: "revert", doc: doc.slug });
+  };
+  const onRecreate = () => {
+    if (!doc?.missing)
+      return;
+    flushText(doc.slug);
+    if (refuseJson())
+      return;
+    send({ op: "save", doc: doc.slug, recreate: doc.missing });
+  };
+  const saveKey = import_react34.useRef(onSave);
+  saveKey.current = onSave;
+  const dirtyNow = import_react34.useRef(false);
+  dirtyNow.current = !!doc?.dirty && daemon.connection !== "ended";
+  import_react34.useEffect(() => {
+    const onKey = (e) => {
+      if (e.key.toLowerCase() !== "s" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)
+        return;
+      if (e.defaultPrevented)
+        return;
+      e.preventDefault();
+      if (dirtyNow.current)
+        saveKey.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  return { onSave, onRevert, onRecreate };
+}
+
+// src/kit/document/ViewBoundary.tsx
+var import_react35 = __toESM(require_react(), 1);
+var jsx_runtime33 = __toESM(require_jsx_runtime(), 1);
+
+class ViewBoundary extends import_react35.Component {
+  state = { error: null };
+  static getDerivedStateFromError(error) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+  static getDerivedStateFromProps(props, state) {
+    return props.resetKey !== state.key ? { error: null, key: props.resetKey } : null;
+  }
+  render() {
+    const { error } = this.state;
+    if (!error)
+      return this.props.children;
+    return /* @__PURE__ */ jsx_runtime33.jsxs("div", {
+      role: "alert",
+      "data-slot": "view-failed",
+      className: "flex flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-ink-dim",
+      children: [
+        /* @__PURE__ */ jsx_runtime33.jsx(TriangleAlert, {
+          "aria-hidden": true,
+          className: "size-4 text-attention"
+        }),
+        /* @__PURE__ */ jsx_runtime33.jsxs("p", {
+          children: [
+            "This view could not be drawn: ",
+            error.message
+          ]
+        }),
+        /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          type: "button",
+          onClick: () => this.setState({ error: null }),
+          className: "rounded-md border border-edge px-2 py-1 text-xs text-ink hover:bg-surface-raised",
+          children: "Try again"
+        })
+      ]
+    });
+  }
+}
+
+// src/kit/document/DocumentPane.tsx
+var jsx_runtime34 = __toESM(require_jsx_runtime(), 1);
+var sentence = (s) => /[.?!]$/.test(s) ? s : `${s}.`;
+var BACKLINKS_PAUSE_MS = 150;
+var NO_EMBEDS = new Map;
+var SPLIT_PANEL_IDS = [...SPLIT_PANES];
 function DocumentPane({
   showDiff,
   editor,
@@ -67964,28 +68204,28 @@ function DocumentPane({
   const w = useWorkspace();
   const { daemon, openDoc: doc } = w;
   const { send, writeText, flushText } = daemon;
-  const modeIds = import_react35.useId();
+  const modeIds = import_react36.useId();
   const kept = w.storage ?? safeStorage;
-  const [ownMode, setOwnMode] = import_react35.useState(() => readViewMode(kept.getItem(viewModeKey), { split: splitView }));
+  const [ownMode, setOwnMode] = import_react36.useState(() => readViewMode(kept.getItem(viewModeKey), { split: splitView }));
   const mode = modeProp ?? ownMode;
-  const [numbered, setNumbered] = import_react35.useState(() => readLineNumbers(kept.getItem(lineNumbersKey)));
+  const [numbered, setNumbered] = import_react36.useState(() => readLineNumbers(kept.getItem(lineNumbersKey)));
   const toggleNumbered = () => {
     const next = !numbered;
     kept.setItem(lineNumbersKey, storedLineNumbers(next));
     setNumbered(next);
   };
-  const splitStorage = import_react35.useMemo(() => guardedLayoutStorage(kept, SPLIT_LAYOUT_ID, SPLIT_PANEL_IDS), [kept]);
+  const splitStorage = import_react36.useMemo(() => guardedLayoutStorage(kept, SPLIT_LAYOUT_ID, SPLIT_PANEL_IDS), [kept]);
   const splitLayout = an({
     id: SPLIT_LAYOUT_ID,
     panelIds: SPLIT_PANEL_IDS,
     storage: splitStorage
   });
   const keepSplit = splitLayout.onLayoutChanged;
-  const onSplitLayout = import_react35.useCallback((layout, meta) => {
+  const onSplitLayout = import_react36.useCallback((layout, meta) => {
     if (isSplitLayout(layout))
       keepSplit(layout, meta);
   }, [keepSplit]);
-  const rootRef = import_react35.useRef(null);
+  const rootRef = import_react36.useRef(null);
   const width = usePaneWidth(rootRef);
   const splitRoom = splitFits(width);
   const isJson = !!doc && docFormat(doc.original) === "json";
@@ -67994,17 +68234,17 @@ function DocumentPane({
   const formatView = bundle && bundle.inner === bundle.type.main && !raw ? formatViews?.[bundle.type.type] : undefined;
   const bundleRoot = formatView ? bundle?.root : undefined;
   const { onFrame } = daemon;
-  const prepareSave = import_react35.useRef(null);
-  import_react35.useEffect(() => {
+  const prepareSave = import_react36.useRef(null);
+  import_react36.useEffect(() => {
     prepareSave.current = null;
   }, [doc?.slug]);
-  const beforeSave = import_react35.useCallback((prepare) => {
+  const beforeSave = import_react36.useCallback((prepare) => {
     prepareSave.current = prepare;
   }, []);
-  const [viewStatus, setViewStatus] = import_react35.useState(null);
+  const [viewStatus, setViewStatus] = import_react36.useState(null);
   const viewSlug = formatView ? doc?.slug : undefined;
-  const setStatus = import_react35.useCallback((segments) => setViewStatus(segments && viewSlug !== undefined ? { slug: viewSlug, segments } : null), [viewSlug]);
-  const onBundleChange = import_react35.useCallback((listener) => onFrame((frame) => {
+  const setStatus = import_react36.useCallback((segments) => setViewStatus(segments && viewSlug !== undefined ? { slug: viewSlug, segments } : null), [viewSlug]);
+  const onBundleChange = import_react36.useCallback((listener) => onFrame((frame) => {
     if (frame.op !== "bundle.changed" || bundleRoot === undefined)
       return;
     const f = frame;
@@ -68031,34 +68271,34 @@ function DocumentPane({
     for (const side of act.expand)
       columns.expand(side);
   };
-  import_react35.useLayoutEffect(() => {
+  import_react36.useLayoutEffect(() => {
     setQuiet(reader);
   }, [reader, setQuiet]);
-  import_react35.useLayoutEffect(() => () => setQuiet(false), [setQuiet]);
+  import_react36.useLayoutEffect(() => () => setQuiet(false), [setQuiet]);
   const fade = reader ? QUIET_FADE : undefined;
-  const [against, setAgainst] = import_react35.useState("original");
-  const [pick, setPick] = import_react35.useState(true);
-  const [compareFocus, setCompareFocus] = import_react35.useState(null);
+  const [against, setAgainst] = import_react36.useState("original");
+  const [pick, setPick] = import_react36.useState(true);
+  const [compareFocus, setCompareFocus] = import_react36.useState(null);
   const chooseSide = (side) => {
     setCompareFocus(null);
     setPick(false);
     setAgainst(side);
   };
-  const [naming, setNaming] = import_react35.useState(null);
-  const [noteAt, setNoteAt] = import_react35.useState(null);
-  const [linking, setLinking] = import_react35.useState(null);
-  const [jsonRefused, setJsonRefused] = import_react35.useState(null);
+  const [naming, setNaming] = import_react36.useState(null);
+  const [noteAt, setNoteAt] = import_react36.useState(null);
+  const [linking, setLinking] = import_react36.useState(null);
+  const [jsonRefused, setJsonRefused] = import_react36.useState(null);
   const { confirm, dialog } = useConfirm();
   const text = doc ? daemon.texts.get(textKey(doc.slug, doc.active)) : undefined;
-  const lastShown = import_react35.useRef(null);
+  const lastShown = import_react36.useRef(null);
   if (doc && text !== undefined)
     lastShown.current = { slug: doc.slug, text };
   const shown = doc ? textToShow(doc.slug, text, lastShown.current) : undefined;
   const slug = doc?.slug;
   const active = doc?.active;
-  const jsonNow = import_react35.useMemo(() => isJson && shown !== undefined ? jsonProblem(shown) : null, [isJson, shown]);
-  const jsonChecked = import_react35.useRef(null);
-  import_react35.useEffect(() => {
+  const jsonNow = import_react36.useMemo(() => isJson && shown !== undefined ? jsonProblem(shown) : null, [isJson, shown]);
+  const jsonChecked = import_react36.useRef(null);
+  import_react36.useEffect(() => {
     if (slug === undefined || active === undefined)
       return;
     const key = `${slug}@${active}`;
@@ -68077,20 +68317,20 @@ function DocumentPane({
   }, [isJson, slug, active, text]);
   const jsonMine = jsonRefused !== null && jsonRefused.slug === slug ? jsonRefused : null;
   const jsonShown = jsonMine ? shown === jsonMine.seen ? jsonMine.problem : jsonNow : null;
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     if (jsonMine && shown !== undefined && shown !== jsonMine.seen && !jsonNow)
       setJsonRefused(null);
   }, [jsonMine, shown, jsonNow]);
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     if (slug !== undefined && active !== undefined && text === undefined)
       send({ op: "read", doc: slug, version: active });
   }, [slug, active, text, send]);
-  const place = import_react35.useMemo(() => createPlace(), [slug]);
+  const place = import_react36.useMemo(() => createPlace(), [slug]);
   const hash = doc?.hash;
   const outsideHash = doc?.outsideHash;
-  const compareSlug = import_react35.useRef(slug);
-  const pickTaken = import_react35.useRef(false);
-  import_react35.useEffect(() => {
+  const compareSlug = import_react36.useRef(slug);
+  const pickTaken = import_react36.useRef(false);
+  import_react36.useEffect(() => {
     if (compareSlug.current !== slug)
       return;
     if (pickTaken.current) {
@@ -68101,14 +68341,14 @@ function DocumentPane({
       send({ op: "diff", doc: slug, against, ...pick ? { pick: true } : {} });
   }, [mode, slug, active, hash, outsideHash, against, pick, send]);
   const picked = daemon.diff?.picked === true && daemon.diff.doc === slug ? daemon.diff : null;
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     if (!pick || !picked)
       return;
     pickTaken.current = true;
     setPick(false);
     setAgainst(picked.against);
   }, [pick, picked]);
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     compareSlug.current = slug;
     if (mode === "compare") {
       const m = readViewMode(kept.getItem(viewModeKey), { split: splitView });
@@ -68121,8 +68361,8 @@ function DocumentPane({
     setLinking(null);
     setCompareFocus(null);
   }, [slug]);
-  const lastShowDiff = import_react35.useRef(0);
-  import_react35.useEffect(() => {
+  const lastShowDiff = import_react36.useRef(0);
+  import_react36.useEffect(() => {
     if (!showDiff || showDiff.seq === lastShowDiff.current)
       return;
     lastShowDiff.current = showDiff.seq;
@@ -68193,12 +68433,12 @@ function DocumentPane({
     canLink
   });
   const { request } = daemon;
-  const [backlinks, setBacklinks] = import_react35.useState(null);
-  const lastBacklinks = import_react35.useRef("");
+  const [backlinks, setBacklinks] = import_react36.useState(null);
+  const lastBacklinks = import_react36.useRef("");
   const readingRendered = showing !== "raw";
   const live = daemon.connection === "open";
   const snapshot = w.state;
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     if (slug === undefined || !readingRendered || !live)
       return;
     let current = true;
@@ -68223,17 +68463,17 @@ function DocumentPane({
       clearTimeout(t);
     };
   }, [slug, readingRendered, live, request, snapshot]);
-  const [embedTargets, setEmbedTargets] = import_react35.useState([]);
+  const [embedTargets, setEmbedTargets] = import_react36.useState([]);
   const embedKey = embedTargets.join(`
 `);
-  const onEmbedTargets = import_react35.useCallback((targets) => {
+  const onEmbedTargets = import_react36.useCallback((targets) => {
     setEmbedTargets((was) => was.join(`
 `) === targets.join(`
 `) ? was : targets);
   }, []);
-  const [embedViews, setEmbedViews] = import_react35.useState(null);
-  const lastEmbeds = import_react35.useRef("");
-  import_react35.useEffect(() => {
+  const [embedViews, setEmbedViews] = import_react36.useState(null);
+  const lastEmbeds = import_react36.useRef("");
+  import_react36.useEffect(() => {
     if (slug === undefined || !readingRendered || !live || embedKey === "")
       return;
     let current = true;
@@ -68256,21 +68496,21 @@ function DocumentPane({
     };
   }, [slug, readingRendered, live, request, snapshot, embedKey]);
   const { imageUrl } = daemon;
-  const embeds = import_react35.useMemo(() => ({
+  const embeds = import_react36.useMemo(() => ({
     views: embedViews && embedViews.doc === slug ? embedViews.views : NO_EMBEDS,
     src: (v) => v.type === "image/gif" ? imageUrl(v.path, { stamp: v.stamp }) : imageUrl(v.path, { stamp: v.stamp, thumb: 1024 }),
     open: (path) => send({ op: "open", path })
   }), [embedViews, slug, imageUrl, send]);
-  const [profile, setProfile] = import_react35.useState(null);
-  const lastProfile = import_react35.useRef("");
-  const [diskChanged, setDiskChanged] = import_react35.useState(0);
+  const [profile, setProfile] = import_react36.useState(null);
+  const lastProfile = import_react36.useRef("");
+  const [diskChanged, setDiskChanged] = import_react36.useState(0);
   const onDaemonFrame = daemon.onFrame;
-  import_react35.useEffect(() => onDaemonFrame((f) => {
+  import_react36.useEffect(() => onDaemonFrame((f) => {
     if (f.op === "context.changed")
       setDiskChanged((n) => n + 1);
   }), [onDaemonFrame]);
   const edits = daemon.texts;
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     if (slug === undefined || isJson || !readingRendered || !live)
       return;
     let current = true;
@@ -68334,8 +68574,8 @@ function DocumentPane({
     else
       send({ op: "open", path: b.source });
   };
-  const [taking, setTaking] = import_react35.useState(false);
-  const offerNow = import_react35.useRef({ doc, editorMounted, textOffer });
+  const [taking, setTaking] = import_react36.useState(false);
+  const offerNow = import_react36.useRef({ doc, editorMounted, textOffer });
   offerNow.current = { doc, editorMounted, textOffer };
   const takeOffer = (offer) => {
     if (!doc || taking)
@@ -68404,7 +68644,7 @@ function DocumentPane({
   const pendingNote = noteAt && noteAt.from < noteAt.to ? noteAt : null;
   const { focusedNote, showResolvedNotes } = w;
   const docNotes = doc?.notes;
-  const paintedNotes = import_react35.useMemo(() => showResolvedNotes || !docNotes ? docNotes : docNotes.filter((n) => !n.resolved || n.id === focusedNote), [docNotes, showResolvedNotes, focusedNote]);
+  const paintedNotes = import_react36.useMemo(() => showResolvedNotes || !docNotes ? docNotes : docNotes.filter((n) => !n.resolved || n.id === focusedNote), [docNotes, showResolvedNotes, focusedNote]);
   const revealHere = doc && w.reveal && w.reveal.doc === doc.slug && w.reveal.version === doc.active ? {
     from: w.reveal.from,
     to: w.reveal.to,
@@ -68412,9 +68652,9 @@ function DocumentPane({
     ...w.reveal.heading ? { heading: w.reveal.heading } : {}
   } : null;
   const { revealApplied } = w;
-  const [flash, setFlash] = import_react35.useState(null);
-  const flashSeq = import_react35.useRef(0);
-  import_react35.useEffect(() => {
+  const [flash, setFlash] = import_react36.useState(null);
+  const flashSeq = import_react36.useRef(0);
+  import_react36.useEffect(() => {
     if (showing !== "rendered" || !revealHere || shown === undefined)
       return;
     place.report("reveal", lineAt2(shown, revealHere.from));
@@ -68422,22 +68662,22 @@ function DocumentPane({
     setFlash({ from: mark.from, to: mark.to, seq: ++flashSeq.current });
     revealApplied(revealHere.seq);
   }, [showing, revealHere, shown, place, revealApplied]);
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     if (!flash)
       return;
     const t = setTimeout(() => setFlash(null), FLASH_MS);
     return () => clearTimeout(t);
   }, [flash]);
-  const [pointed, setPointed] = import_react35.useState(null);
-  const pointSeq = import_react35.useRef(0);
-  import_react35.useEffect(() => onFrame((frame) => {
+  const [pointed, setPointed] = import_react36.useState(null);
+  const pointSeq = import_react36.useRef(0);
+  import_react36.useEffect(() => onFrame((frame) => {
     if (frame.op !== "show")
       return;
     const { op: _op, ...target } = frame;
     setPointed({ ...target, seq: ++pointSeq.current });
   }), [onFrame]);
   const { announce } = w;
-  import_react35.useEffect(() => {
+  import_react36.useEffect(() => {
     if (!pointed || slug !== pointed.doc)
       return;
     if ("hunk" in pointed) {
@@ -68466,230 +68706,55 @@ function DocumentPane({
       place.report("reveal", lineAt2(text, from));
     setFlash({ from, to, seq: ++flashSeq.current, agent: true });
   }, [pointed, slug, active, text, showing, onMode, announce, place]);
-  const readerToggle = /* @__PURE__ */ jsx_runtime33.jsx("button", {
-    type: "button",
-    onClick: toggleReader,
-    "aria-pressed": reader,
-    "aria-label": READER_LABEL[reader ? "leave" : "enter"],
-    title: READER_LABEL[reader ? "leave" : "enter"],
-    "data-slot": "reader-toggle",
-    className: cn("flex size-6 shrink-0 items-center justify-center rounded-sm outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", !doc && "ml-auto", reader ? "bg-surface-raised text-ink" : "text-ink-faint", fade),
-    children: /* @__PURE__ */ jsx_runtime33.jsx(Glasses, {
-      "aria-hidden": true,
-      className: "size-3.5"
-    })
-  });
   const appActive = !!appView?.active;
   const offer = textOffer && doc && !isJson && !appActive && shown !== undefined ? textOffer(doc, shown) : null;
-  const numbersToggle = lineNumbers && doc && !isJson && !formatView && !appActive && hasEditor(showing) ? /* @__PURE__ */ jsx_runtime33.jsx("button", {
-    type: "button",
-    onMouseDown: (e) => e.preventDefault(),
-    onClick: toggleNumbered,
-    "aria-pressed": numbered,
-    "aria-label": LINE_NUMBERS_LABEL,
-    title: numbered ? `${LINE_NUMBERS_LABEL}: on` : `${LINE_NUMBERS_LABEL}: off`,
-    "data-slot": "line-numbers-toggle",
-    className: cn("flex size-6 shrink-0 items-center justify-center rounded-sm outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", numbered ? "bg-surface-raised text-ink" : "text-ink-faint", fade),
-    children: /* @__PURE__ */ jsx_runtime33.jsx(ListOrdered, {
-      "aria-hidden": true,
-      className: "size-3.5"
-    })
-  }) : null;
-  const appViewButton = appView ? /* @__PURE__ */ jsx_runtime33.jsx("button", {
-    type: "button",
-    onClick: () => appView.onActive(!appActive),
-    "aria-pressed": appActive,
-    "aria-label": appView.label,
-    title: appActive ? `${appView.label}: back to the document` : appView.label,
-    "data-slot": "app-view-toggle",
-    className: cn("flex size-6 items-center justify-center rounded-sm text-ink-faint outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", appActive && "bg-bg text-ink shadow-sm"),
-    children: appView.icon
-  }) : null;
-  return /* @__PURE__ */ jsx_runtime33.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime34.jsxs("div", {
     ref: rootRef,
     "data-reader": reader || undefined,
     className: "flex min-h-0 flex-1 flex-col",
     children: [
-      /* @__PURE__ */ jsx_runtime33.jsx(ActiveVersionToast, {
+      /* @__PURE__ */ jsx_runtime34.jsx(ActiveVersionToast, {
         doc,
         announce: w.announce
       }),
-      /* @__PURE__ */ jsx_runtime33.jsxs("div", {
-        className: cn("flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1", reader ? `${QUIET_GROUP} border-transparent` : "border-edge"),
-        children: [
-          doc ? /* @__PURE__ */ jsx_runtime33.jsxs(jsx_runtime33.Fragment, {
-            children: [
-              /* @__PURE__ */ jsx_runtime33.jsxs("div", {
-                className: cn("flex min-w-0 items-center gap-2", fade),
-                children: [
-                  /* @__PURE__ */ jsx_runtime33.jsx(VersionMenu, {
-                    versions: doc.versions,
-                    active: doc.active,
-                    onActivate: (n) => {
-                      send({ op: "activate", doc: doc.slug, version: n });
-                    },
-                    onCompare: (n) => {
-                      if (daemon.connection === "ended")
-                        return;
-                      chooseSide(n);
-                      setMode("compare");
-                    },
-                    onNewVersion: setNaming,
-                    onReveal: (n) => send({ op: "reveal.version", doc: doc.slug, version: n }),
-                    onDelete: async (n) => {
-                      const v = doc.versions.find((x) => x.n === n);
-                      const ok = await confirm({
-                        title: `Delete ${v?.label?.trim() ? `“${v.label.trim()}”` : `v${n}`}?`,
-                        message: `v${n} and its file are removed from this session. The file on disk and the version you are editing are untouched.`,
-                        warning: [
-                          "Anything written only in this version is lost.",
-                          ...versionDeleteWarnings?.(doc, n) ?? []
-                        ].filter(Boolean).join(" "),
-                        confirmLabel: "Delete",
-                        confirmClassName: "bg-danger text-bg hover:bg-danger/90"
-                      });
-                      if (ok)
-                        send({ op: "version.delete", doc: doc.slug, version: n });
-                    }
-                  }),
-                  /* @__PURE__ */ jsx_runtime33.jsx(Separator2, {
-                    orientation: "vertical",
-                    className: "my-2 shrink-0"
-                  }),
-                  formatView && bundle?.type.icon ? /* @__PURE__ */ jsx_runtime33.jsx("span", {
-                    "aria-hidden": true,
-                    "data-slot": "format-icon",
-                    className: "flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5",
-                    children: bundle.type.icon
-                  }) : isJson ? /* @__PURE__ */ jsx_runtime33.jsx(FileBraces, {
-                    "aria-hidden": true,
-                    className: "size-3.5 shrink-0 text-ink-faint"
-                  }) : /* @__PURE__ */ jsx_runtime33.jsx(FileText, {
-                    "aria-hidden": true,
-                    className: "size-3.5 shrink-0 text-ink-faint"
-                  }),
-                  /* @__PURE__ */ jsx_runtime33.jsx("span", {
-                    className: "truncate text-sm text-ink",
-                    title: doc.original,
-                    children: doc.name
-                  }),
-                  formatView && bundle && /* @__PURE__ */ jsx_runtime33.jsx("span", {
-                    "data-slot": "format-chip",
-                    className: "shrink-0 rounded-sm bg-surface-raised px-1.5 py-px font-mono text-[10.5px] text-ink-dim",
-                    children: bundle.type.label
-                  })
-                ]
-              }),
-              /* @__PURE__ */ jsx_runtime33.jsxs("div", {
-                className: "ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1",
-                children: [
-                  /* @__PURE__ */ jsx_runtime33.jsxs(Button2, {
-                    variant: "ghost",
-                    size: "sm",
-                    onClick: onRevert,
-                    disabled: !doc.dirty && !doc.outsideChanged || !!doc.missing || daemon.connection === "ended",
-                    title: "Take the file on disk back over your edits",
-                    className: cn("h-7 gap-1.5 px-2 text-xs", fade),
-                    children: [
-                      /* @__PURE__ */ jsx_runtime33.jsx(UndoDot, {
-                        className: "size-3.5"
-                      }),
-                      "Revert"
-                    ]
-                  }),
-                  /* @__PURE__ */ jsx_runtime33.jsxs(Button2, {
-                    variant: "ghost",
-                    size: "sm",
-                    onClick: onSave,
-                    disabled: !doc.dirty || daemon.connection === "ended",
-                    title: `Save v${doc.active} to ${doc.name}, the file in your folder (⌘S)`,
-                    className: cn("h-7 gap-1.5 px-2 text-xs", !readerStaysLoud("save", doc) && fade),
-                    children: [
-                      /* @__PURE__ */ jsx_runtime33.jsx(Save, {
-                        className: "size-3.5"
-                      }),
-                      "Save"
-                    ]
-                  }),
-                  /* @__PURE__ */ jsx_runtime33.jsxs("div", {
-                    role: "toolbar",
-                    "aria-label": "How to show this document",
-                    className: cn("flex items-center gap-0.5 rounded-md bg-surface-raised p-0.5", fade),
-                    children: [
-                      MODE_BUTTONS.filter(({ mode: m }) => (m !== "split" || splitView) && (!isJson || m === "raw" || m === "compare")).map(({ mode: m, label: modeLabel, icon: Icon }) => {
-                        const ownView = m === "raw" && formatView && bundle ? bundle.type : null;
-                        const label = ownView ? ownView.label.charAt(0).toUpperCase() + ownView.label.slice(1) : modeLabel;
-                        const noRoom = m === "split" && !splitRoom;
-                        const ended = m === "compare" && daemon.connection === "ended";
-                        const noCompare = m === "compare" && nothingToCompare(doc);
-                        const why = noRoom ? SPLIT_TOO_NARROW : ended ? "The session has ended, so there is nothing to compare" : noCompare ? NOTHING_TO_COMPARE : null;
-                        const whyId = `${modeIds}-${m}-why`;
-                        return /* @__PURE__ */ jsx_runtime33.jsxs(import_react35.Fragment, {
-                          children: [
-                            /* @__PURE__ */ jsx_runtime33.jsx("button", {
-                              type: "button",
-                              onClick: () => {
-                                if (why)
-                                  return;
-                                if (appActive)
-                                  appView?.onActive(false);
-                                if (m === "compare" && showing !== "compare") {
-                                  setCompareFocus(null);
-                                  setPick(true);
-                                }
-                                setMode(m);
-                              },
-                              ...disabledReasonProps(why, whyId),
-                              "aria-pressed": !appActive && showing === m,
-                              "aria-label": label,
-                              title: why ?? label,
-                              className: cn("flex size-6 items-center justify-center rounded-sm text-ink-faint outline-none", "hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", "aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:text-ink-faint", !appActive && showing === m && "bg-bg text-ink shadow-sm"),
-                              children: ownView?.icon ? /* @__PURE__ */ jsx_runtime33.jsx("span", {
-                                "aria-hidden": true,
-                                className: "flex size-3.5 items-center justify-center [&>svg]:size-3.5",
-                                children: ownView.icon
-                              }) : /* @__PURE__ */ jsx_runtime33.jsx(Icon, {
-                                "aria-hidden": true,
-                                className: "size-3.5"
-                              })
-                            }),
-                            /* @__PURE__ */ jsx_runtime33.jsx(DisabledReason, {
-                              reason: why,
-                              id: whyId
-                            })
-                          ]
-                        }, m);
-                      }),
-                      appViewButton
-                    ]
-                  }),
-                  numbersToggle,
-                  !isJson && readerToggle
-                ]
-              })
-            ]
-          }) : /* @__PURE__ */ jsx_runtime33.jsx("span", {
-            className: cn("text-xs font-medium tracking-wide text-ink-dim uppercase", fade),
-            children: "Document"
-          }),
-          !doc && appViewButton && /* @__PURE__ */ jsx_runtime33.jsx("div", {
-            role: "toolbar",
-            "aria-label": "How to show the centre",
-            className: cn("ml-auto flex items-center gap-0.5 rounded-md bg-surface-raised p-0.5", fade),
-            children: appViewButton
-          }),
-          !doc && readerToggle
-        ]
+      /* @__PURE__ */ jsx_runtime34.jsx(PaneHeader, {
+        doc,
+        daemon,
+        send,
+        confirm,
+        versionDeleteWarnings,
+        chooseSide,
+        setMode,
+        setNaming,
+        onSave,
+        onRevert,
+        formatView,
+        bundle,
+        isJson,
+        splitView,
+        splitRoom,
+        modeIds,
+        showing,
+        setCompareFocus,
+        setPick,
+        appView,
+        appActive,
+        reader,
+        toggleReader,
+        fade,
+        lineNumbers,
+        numbered,
+        toggleNumbered
       }),
-      offer && /* @__PURE__ */ jsx_runtime33.jsxs("div", {
+      offer && /* @__PURE__ */ jsx_runtime34.jsxs("div", {
         "data-slot": "text-offer",
         "data-offer": offer.id,
         className: "flex shrink-0 items-center gap-2 border-b border-edge bg-surface-raised/60 px-3 py-1.5 text-xs text-ink-dim",
         children: [
-          /* @__PURE__ */ jsx_runtime33.jsx("span", {
+          /* @__PURE__ */ jsx_runtime34.jsx("span", {
             children: offer.message
           }),
-          /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          /* @__PURE__ */ jsx_runtime34.jsx("button", {
             type: "button",
             onClick: () => takeOffer(offer),
             disabled: taking || daemon.connection === "ended",
@@ -68698,23 +68763,23 @@ function DocumentPane({
           })
         ]
       }),
-      !appActive && doc?.missing && /* @__PURE__ */ jsx_runtime33.jsxs("div", {
+      !appActive && doc?.missing && /* @__PURE__ */ jsx_runtime34.jsxs("div", {
         role: "alert",
         "data-slot": "file-gone",
         className: "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-attention/40 bg-attention/10 px-3 py-1.5 text-xs text-ink",
         children: [
-          /* @__PURE__ */ jsx_runtime33.jsx("span", {
+          /* @__PURE__ */ jsx_runtime34.jsx("span", {
             className: "min-w-0 flex-1",
             children: doc.missing === "folder" ? "This file and its folder are gone from disk. Your text and its versions are still here." : "This file is gone from disk. Your text and its versions are still here."
           }),
-          /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          /* @__PURE__ */ jsx_runtime34.jsx("button", {
             type: "button",
             onClick: onRecreate,
             disabled: daemon.connection === "ended",
             className: "rounded-sm px-1.5 py-0.5 font-medium text-ink underline-offset-2 hover:underline disabled:opacity-50",
             children: doc.missing === "folder" ? "Save, making the folder again" : "Save to recreate it"
           }),
-          /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          /* @__PURE__ */ jsx_runtime34.jsx("button", {
             type: "button",
             onClick: onClose,
             disabled: daemon.connection === "ended",
@@ -68723,15 +68788,15 @@ function DocumentPane({
           })
         ]
       }),
-      !appActive && doc?.outsideChanged && !doc.missing && /* @__PURE__ */ jsx_runtime33.jsxs("div", {
+      !appActive && doc?.outsideChanged && !doc.missing && /* @__PURE__ */ jsx_runtime34.jsxs("div", {
         role: "alert",
         className: "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-attention/40 bg-attention/10 px-3 py-1.5 text-xs text-ink",
         children: [
-          /* @__PURE__ */ jsx_runtime33.jsx("span", {
+          /* @__PURE__ */ jsx_runtime34.jsx("span", {
             className: "min-w-0 flex-1",
             children: doc.dirty ? "This file changed on disk while you have unsaved edits." : "This file changed on disk since this version was made."
           }),
-          /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          /* @__PURE__ */ jsx_runtime34.jsx("button", {
             type: "button",
             onClick: () => {
               chooseSide("original");
@@ -68740,13 +68805,13 @@ function DocumentPane({
             className: "rounded-sm px-1.5 py-0.5 font-medium text-ink underline-offset-2 hover:underline",
             children: "See the difference"
           }),
-          /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          /* @__PURE__ */ jsx_runtime34.jsx("button", {
             type: "button",
             onClick: onSave,
             className: "rounded-sm px-1.5 py-0.5 font-medium text-ink underline-offset-2 hover:underline",
             children: "Keep mine"
           }),
-          /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          /* @__PURE__ */ jsx_runtime34.jsx("button", {
             type: "button",
             onClick: onRevert,
             className: "rounded-sm px-1.5 py-0.5 font-medium text-ink underline-offset-2 hover:underline",
@@ -68754,12 +68819,12 @@ function DocumentPane({
           })
         ]
       }),
-      !appActive && doc && jsonShown && /* @__PURE__ */ jsx_runtime33.jsxs("div", {
+      !appActive && doc && jsonShown && /* @__PURE__ */ jsx_runtime34.jsxs("div", {
         role: "alert",
         "data-slot": "json-refused",
         className: "flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-danger/40 bg-danger/10 px-3 py-1.5 text-xs text-ink",
         children: [
-          /* @__PURE__ */ jsx_runtime33.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime34.jsxs("span", {
             className: "min-w-0 flex-1",
             children: [
               jsonMine?.why === "loaded" ? `v${doc.active} is not valid JSON, so it will not save until it parses.` : "Not saved: this is not valid JSON.",
@@ -68773,7 +68838,7 @@ function DocumentPane({
               jsonMine?.why === "loaded" ? "" : " Your text is kept here."
             ]
           }),
-          showing === "raw" && /* @__PURE__ */ jsx_runtime33.jsx("button", {
+          showing === "raw" && /* @__PURE__ */ jsx_runtime34.jsx("button", {
             type: "button",
             onClick: () => w.requestReveal({
               doc: doc.slug,
@@ -68786,35 +68851,35 @@ function DocumentPane({
           })
         ]
       }),
-      appView && appActive ? /* @__PURE__ */ jsx_runtime33.jsx("div", {
+      appView && appActive ? /* @__PURE__ */ jsx_runtime34.jsx("div", {
         "data-slot": "app-view",
         "data-view": appView.id,
         className: "flex min-h-0 flex-1 flex-col",
         children: appView.render()
-      }) : !doc ? /* @__PURE__ */ jsx_runtime33.jsx(Empty, {
+      }) : !doc ? /* @__PURE__ */ jsx_runtime34.jsx(Empty, {
         className: "flex-1",
-        children: /* @__PURE__ */ jsx_runtime33.jsxs(EmptyHeader, {
+        children: /* @__PURE__ */ jsx_runtime34.jsxs(EmptyHeader, {
           children: [
-            /* @__PURE__ */ jsx_runtime33.jsx(EmptyMedia, {
+            /* @__PURE__ */ jsx_runtime34.jsx(EmptyMedia, {
               variant: "icon",
-              children: /* @__PURE__ */ jsx_runtime33.jsx(FileText, {})
+              children: /* @__PURE__ */ jsx_runtime34.jsx(FileText, {})
             }),
-            /* @__PURE__ */ jsx_runtime33.jsx(EmptyTitle, {
+            /* @__PURE__ */ jsx_runtime34.jsx(EmptyTitle, {
               children: "No document open"
             }),
-            /* @__PURE__ */ jsx_runtime33.jsx(EmptyDescription, {
+            /* @__PURE__ */ jsx_runtime34.jsx(EmptyDescription, {
               children: "Add a document to the context on the left, or drag one in, and open it to edit it here."
             })
           ]
         })
-      }) : shown === undefined ? /* @__PURE__ */ jsx_runtime33.jsx("div", {
+      }) : shown === undefined ? /* @__PURE__ */ jsx_runtime34.jsx("div", {
         className: "flex-1",
         "aria-busy": "true"
-      }) : showing === "compare" ? nothingToCompare(doc) ? /* @__PURE__ */ jsx_runtime33.jsx(NothingToCompare, {
+      }) : showing === "compare" ? nothingToCompare(doc) ? /* @__PURE__ */ jsx_runtime34.jsx(NothingToCompare, {
         active: doc.active
-      }) : daemon.diff && daemon.diff.doc === doc.slug ? /* @__PURE__ */ jsx_runtime33.jsx(ViewBoundary, {
+      }) : daemon.diff && daemon.diff.doc === doc.slug ? /* @__PURE__ */ jsx_runtime34.jsx(ViewBoundary, {
         resetKey: `compare:${doc.slug}`,
-        children: /* @__PURE__ */ jsx_runtime33.jsx(CompareView, {
+        children: /* @__PURE__ */ jsx_runtime34.jsx(CompareView, {
           payload: daemon.diff,
           file: doc.name,
           versions: doc.versions,
@@ -68828,16 +68893,16 @@ function DocumentPane({
           focus: compareFocus,
           onFocused: () => setCompareFocus(null)
         })
-      }) : /* @__PURE__ */ jsx_runtime33.jsx("div", {
+      }) : /* @__PURE__ */ jsx_runtime34.jsx("div", {
         className: "flex-1",
         "aria-busy": "true"
-      }) : formatView && bundle ? /* @__PURE__ */ jsx_runtime33.jsx(ViewBoundary, {
+      }) : formatView && bundle ? /* @__PURE__ */ jsx_runtime34.jsx(ViewBoundary, {
         resetKey: `format:${doc.slug}`,
-        children: /* @__PURE__ */ jsx_runtime33.jsx("div", {
+        children: /* @__PURE__ */ jsx_runtime34.jsx("div", {
           "data-slot": "format-view",
           "data-bundle": bundle.type.type,
           className: "flex min-h-0 flex-1 flex-col",
-          children: import_react35.createElement(formatView, {
+          children: import_react36.createElement(formatView, {
             key: doc.slug,
             doc,
             bundle: bundle.root,
@@ -68852,21 +68917,21 @@ function DocumentPane({
             beforeSave
           })
         })
-      }) : /* @__PURE__ */ jsx_runtime33.jsx(ViewBoundary, {
+      }) : /* @__PURE__ */ jsx_runtime34.jsx(ViewBoundary, {
         resetKey: `${doc.slug}:${showing}`,
-        children: /* @__PURE__ */ jsx_runtime33.jsxs(ResizablePanelGroup, {
+        children: /* @__PURE__ */ jsx_runtime34.jsxs(ResizablePanelGroup, {
           orientation: "horizontal",
           className: "min-h-0 flex-1",
           defaultLayout: splitLayout.defaultLayout,
           onLayoutChanged: onSplitLayout,
           ...showing === "split" ? { "data-slot": "split-view" } : {},
           children: [
-            showing !== "rendered" && /* @__PURE__ */ jsx_runtime33.jsx(ResizablePanel, {
+            showing !== "rendered" && /* @__PURE__ */ jsx_runtime34.jsx(ResizablePanel, {
               id: "doc-raw",
               defaultSize: `${SPLIT_DEFAULT_SIZE}`,
               minSize: `${SPLIT_MIN_SIZE}`,
               className: "flex min-h-0 min-w-0 flex-col",
-              children: /* @__PURE__ */ jsx_runtime33.jsx(DocumentView, {
+              children: /* @__PURE__ */ jsx_runtime34.jsx(DocumentView, {
                 docKey: doc.slug,
                 text: shown,
                 editable: daemon.connection !== "ended",
@@ -68899,19 +68964,19 @@ function DocumentPane({
                 quiet: reader
               })
             }, "raw"),
-            showing === "split" && /* @__PURE__ */ jsx_runtime33.jsx(ResizableHandle, {
+            showing === "split" && /* @__PURE__ */ jsx_runtime34.jsx(ResizableHandle, {
               withHandle: true,
               "aria-label": "Resize raw and rendered"
             }, "divider"),
-            showing !== "raw" && /* @__PURE__ */ jsx_runtime33.jsx(ResizablePanel, {
+            showing !== "raw" && /* @__PURE__ */ jsx_runtime34.jsx(ResizablePanel, {
               id: "doc-rendered",
               defaultSize: `${100 - SPLIT_DEFAULT_SIZE}`,
               minSize: `${SPLIT_MIN_SIZE}`,
               className: "flex min-h-0 min-w-0 flex-col",
-              children: /* @__PURE__ */ jsx_runtime33.jsx("div", {
+              children: /* @__PURE__ */ jsx_runtime34.jsx("div", {
                 className: "flex min-h-0 min-w-0 flex-1 flex-col",
                 ...renderedImageEvents,
-                children: /* @__PURE__ */ jsx_runtime33.jsx(MarkdownView, {
+                children: /* @__PURE__ */ jsx_runtime34.jsx(MarkdownView, {
                   text: shown,
                   textKey: `${doc.slug}@${doc.active}`,
                   notes: paintedNotes,
@@ -68931,7 +68996,7 @@ function DocumentPane({
                   flash,
                   embeds,
                   onEmbedTargets,
-                  footer: /* @__PURE__ */ jsx_runtime33.jsx(Backlinks, {
+                  footer: /* @__PURE__ */ jsx_runtime34.jsx(Backlinks, {
                     data: backlinks?.doc === doc.slug ? backlinks : null,
                     onOpen: openBacklink,
                     onOpenBundle: (b) => w.openAt ? w.openAt(b.source) : send({ op: "open", path: b.source }),
@@ -68949,16 +69014,16 @@ function DocumentPane({
           ]
         })
       }),
-      doc && !appActive && /* @__PURE__ */ jsx_runtime33.jsx(CentreDock, {}),
-      doc && !appActive && /* @__PURE__ */ jsx_runtime33.jsx("div", {
+      doc && !appActive && /* @__PURE__ */ jsx_runtime34.jsx(CentreDock, {}),
+      doc && !appActive && /* @__PURE__ */ jsx_runtime34.jsx("div", {
         className: cn("shrink-0 border-t border-edge px-3 py-1", reader && QUIET_GROUP),
-        children: /* @__PURE__ */ jsx_runtime33.jsx(StatusStrip, {
+        children: /* @__PURE__ */ jsx_runtime34.jsx(StatusStrip, {
           segments,
           fade
         })
       }),
       dialog,
-      /* @__PURE__ */ jsx_runtime33.jsx(NoteAtSelection, {
+      /* @__PURE__ */ jsx_runtime34.jsx(NoteAtSelection, {
         at: noteAt,
         quote: noteAt && shown !== undefined ? shown.slice(noteAt.from, noteAt.to) : "",
         existing: (noteAt?.noteIds ?? []).flatMap((id) => {
@@ -68997,7 +69062,7 @@ function DocumentPane({
           ...daemon.connection === "ended" ? {} : { noteRefusalShown: true }
         } : {}
       }),
-      linking && canLink && /* @__PURE__ */ jsx_runtime33.jsx(LinkPicker, {
+      linking && canLink && /* @__PURE__ */ jsx_runtime34.jsx(LinkPicker, {
         at: linking,
         kind: linking.kind,
         quote: linking.quote,
@@ -69011,7 +69076,7 @@ function DocumentPane({
         onHeadings: (target) => headingsFor(target.path),
         onChoose: (target, relations, heading, label) => chooseLink(linking.kind, linking.quote, linkInsertion(linking.kind, linking.quote, target, relations, heading, label), linking)
       }),
-      doc && /* @__PURE__ */ jsx_runtime33.jsx(NewVersionDialog, {
+      doc && /* @__PURE__ */ jsx_runtime34.jsx(NewVersionDialog, {
         open: naming !== null,
         intent: naming ?? "branch",
         from: doc.active,
@@ -69035,11 +69100,11 @@ function DocumentPane({
 }
 
 // src/kit/shell/WorkspaceShell.tsx
-var import_react66 = __toESM(require_react(), 1);
+var import_react67 = __toESM(require_react(), 1);
 var import_react_dom6 = __toESM(require_react_dom(), 1);
 
 // src/kit/chat/ChatMessageView.tsx
-var import_react36 = __toESM(require_react(), 1);
+var import_react37 = __toESM(require_react(), 1);
 
 // src/kit/lib/oneLine.ts
 function oneLine(text) {
@@ -69084,7 +69149,7 @@ function appAboutParts(about) {
 }
 
 // src/kit/chat/ChatMessageView.tsx
-var jsx_runtime34 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime35 = __toESM(require_jsx_runtime(), 1);
 function linesLabel(a) {
   if (a.fromLine === undefined)
     return null;
@@ -69154,34 +69219,34 @@ function ChatMessageView({
 }) {
   const plain = m.from === "system" || m.type === "info";
   const chip = m.about ? aboutLabel(m.about, docName, pathName, aboutPart, noteName) : null;
-  return /* @__PURE__ */ jsx_runtime34.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime35.jsxs("div", {
     "data-from": m.from,
     "data-type": m.type,
     className: cn("rounded-md px-2 py-1 text-xs leading-relaxed text-ink-dim", m.from === "agent" && "bg-surface-raised text-ink", m.from === "human" && "bg-[color:var(--color-human-bubble,color-mix(in_oklab,var(--color-brand)_10%,transparent))] text-ink ring-1 ring-[color:var(--color-human-bubble-edge,transparent)] ring-inset", m.type === "result" && "border-l-2 border-added"),
     children: [
-      plain ? /* @__PURE__ */ jsx_runtime34.jsxs(jsx_runtime34.Fragment, {
+      plain ? /* @__PURE__ */ jsx_runtime35.jsxs(jsx_runtime35.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime34.jsx("span", {
+          /* @__PURE__ */ jsx_runtime35.jsx("span", {
             className: "mr-1.5 font-medium text-ink-faint",
             children: "·"
           }),
           m.text
         ]
-      }) : /* @__PURE__ */ jsx_runtime34.jsxs(jsx_runtime34.Fragment, {
+      }) : /* @__PURE__ */ jsx_runtime35.jsxs(jsx_runtime35.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime34.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime35.jsxs("span", {
             className: "flex items-center gap-1 text-[11px] font-medium text-ink-faint",
             children: [
-              m.type === "result" && /* @__PURE__ */ jsx_runtime34.jsx(CircleCheck, {
+              m.type === "result" && /* @__PURE__ */ jsx_runtime35.jsx(CircleCheck, {
                 "aria-hidden": true,
                 className: "size-3 text-added"
               }),
               m.from === "agent" ? "Agent" : "You",
-              m.type === "result" && /* @__PURE__ */ jsx_runtime34.jsx("span", {
+              m.type === "result" && /* @__PURE__ */ jsx_runtime35.jsx("span", {
                 className: "font-normal",
                 children: "· result"
               }),
-              m.via && m.via !== "chat" && /* @__PURE__ */ jsx_runtime34.jsxs("span", {
+              m.via && m.via !== "chat" && /* @__PURE__ */ jsx_runtime35.jsxs("span", {
                 "data-slot": "via",
                 className: "font-normal",
                 children: [
@@ -69191,35 +69256,35 @@ function ChatMessageView({
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime34.jsx(ChatMarkdown, {
+          /* @__PURE__ */ jsx_runtime35.jsx(ChatMarkdown, {
             id: m.id,
             text: m.text,
             onFollowLink
           })
         ]
       }),
-      m.about && chip && /* @__PURE__ */ jsx_runtime34.jsxs("p", {
+      m.about && chip && /* @__PURE__ */ jsx_runtime35.jsxs("p", {
         "data-slot": "about-chip",
         className: "mt-1 border-l-2 border-edge pl-2 font-mono text-[11px] text-ink-dim",
         children: [
-          /* @__PURE__ */ jsx_runtime34.jsx("span", {
+          /* @__PURE__ */ jsx_runtime35.jsx("span", {
             className: "text-ink-faint",
             children: chip
           }),
-          typeof m.about.text === "string" && m.about.text && /* @__PURE__ */ jsx_runtime34.jsxs(jsx_runtime34.Fragment, {
+          typeof m.about.text === "string" && m.about.text && /* @__PURE__ */ jsx_runtime35.jsxs(jsx_runtime35.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime34.jsx("br", {}),
+              /* @__PURE__ */ jsx_runtime35.jsx("br", {}),
               oneLine(m.about.text)
             ]
           })
         ]
       }),
-      actions != null && actions !== false && /* @__PURE__ */ jsx_runtime34.jsx("div", {
+      actions != null && actions !== false && /* @__PURE__ */ jsx_runtime35.jsx("div", {
         "data-slot": "message-actions",
         className: "mt-1.5 flex flex-wrap gap-1.5",
         children: actions
       }),
-      badge && /* @__PURE__ */ jsx_runtime34.jsx(WaitingBadge, {
+      badge && /* @__PURE__ */ jsx_runtime35.jsx(WaitingBadge, {
         badge
       })
     ]
@@ -69230,9 +69295,9 @@ function ChatMarkdown({
   text,
   onFollowLink
 }) {
-  const html = import_react36.useMemo(() => renderMarkdown(text, { idPrefix: id, embedReason: EMBED_IN_CHAT }), [text, id]);
-  const htmlProp = import_react36.useMemo(() => ({ __html: html }), [html]);
-  return /* @__PURE__ */ jsx_runtime34.jsx("div", {
+  const html = import_react37.useMemo(() => renderMarkdown(text, { idPrefix: id, embedReason: EMBED_IN_CHAT }), [text, id]);
+  const htmlProp = import_react37.useMemo(() => ({ __html: html }), [html]);
+  return /* @__PURE__ */ jsx_runtime35.jsx("div", {
     className: "md-prose",
     onClick: (e) => onRenderedLinkClick(e, onFollowLink),
     dangerouslySetInnerHTML: htmlProp
@@ -69240,7 +69305,7 @@ function ChatMarkdown({
 }
 
 // src/kit/chat/ChatComposer.tsx
-var jsx_runtime35 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime36 = __toESM(require_jsx_runtime(), 1);
 var NO_REFS = [];
 var NO_AGENT_NOTICE = "No agent is following this session yet. Messages wait here until one picks it up.";
 function ChatComposer({
@@ -69267,31 +69332,31 @@ function ChatComposer({
     onSend(draft, attachable !== null);
     onDraft("");
   };
-  return /* @__PURE__ */ jsx_runtime35.jsxs("form", {
+  return /* @__PURE__ */ jsx_runtime36.jsxs("form", {
     onSubmit: submit,
     "aria-label": floating ? "Message the agent" : undefined,
     className: cn("shrink-0 p-2", floating ? "rounded-lg border border-edge bg-surface shadow-lg" : "border-t border-edge"),
     children: [
-      connected && !ended && !heard && /* @__PURE__ */ jsx_runtime35.jsxs("p", {
+      connected && !ended && !heard && /* @__PURE__ */ jsx_runtime36.jsxs("p", {
         "data-slot": "no-agent",
         role: "status",
         className: "mb-1.5 flex items-center gap-1.5 text-[11px] text-ink-dim",
         children: [
-          /* @__PURE__ */ jsx_runtime35.jsx("span", {
+          /* @__PURE__ */ jsx_runtime36.jsx("span", {
             "aria-hidden": true,
             className: "inline-block size-1.5 shrink-0 rounded-full bg-ink-faint"
           }),
           NO_AGENT_NOTICE
         ]
       }),
-      attachable && /* @__PURE__ */ jsx_runtime35.jsxs("div", {
+      attachable && /* @__PURE__ */ jsx_runtime36.jsxs("div", {
         "data-slot": "selection-chip",
         className: "mb-1.5 flex items-start gap-1.5 rounded-md border border-edge bg-bg px-2 py-1",
         children: [
-          /* @__PURE__ */ jsx_runtime35.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime36.jsxs("div", {
             className: "min-w-0 flex-1",
             children: [
-              /* @__PURE__ */ jsx_runtime35.jsxs("p", {
+              /* @__PURE__ */ jsx_runtime36.jsxs("p", {
                 className: "text-[10px] text-ink-faint",
                 children: [
                   attachable.name,
@@ -69301,104 +69366,104 @@ function ChatComposer({
                   linesLabel(attachable)
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime35.jsx("p", {
+              /* @__PURE__ */ jsx_runtime36.jsx("p", {
                 className: "truncate font-mono text-[11px] text-ink-dim",
                 children: attachable.text.replace(/\s+/gu, " ").trim()
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime35.jsx("button", {
+          /* @__PURE__ */ jsx_runtime36.jsx("button", {
             type: "button",
             onClick: onDrop,
             "aria-label": "Clear the selection",
             title: "Clear the selection: it stops riding along, and stops being highlighted",
             className: "shrink-0 rounded-sm p-0.5 text-ink-faint hover:text-ink",
-            children: /* @__PURE__ */ jsx_runtime35.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime36.jsx(X, {
               "aria-hidden": true,
               className: "size-3"
             })
           })
         ]
       }),
-      (pointed && pointed.length > 0 || pointedLabel) && /* @__PURE__ */ jsx_runtime35.jsxs("div", {
+      (pointed && pointed.length > 0 || pointedLabel) && /* @__PURE__ */ jsx_runtime36.jsxs("div", {
         "data-slot": "pointed-chip",
         className: "mb-1.5 flex items-start gap-1.5 rounded-md border border-edge bg-bg px-2 py-1",
         children: [
-          /* @__PURE__ */ jsx_runtime35.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime36.jsxs("div", {
             className: "min-w-0 flex-1",
             children: [
-              /* @__PURE__ */ jsx_runtime35.jsx("p", {
+              /* @__PURE__ */ jsx_runtime36.jsx("p", {
                 className: "text-[10px] text-ink-faint",
                 children: pointedLabel ?? (pointed?.length === 1 ? "1 document" : `${pointed?.length ?? 0} documents`)
               }),
-              pointed && pointed.length > 0 && /* @__PURE__ */ jsx_runtime35.jsx("p", {
+              pointed && pointed.length > 0 && /* @__PURE__ */ jsx_runtime36.jsx("p", {
                 className: "truncate text-[11px] text-ink-dim",
                 children: pointed.join(", ")
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime35.jsx("button", {
+          /* @__PURE__ */ jsx_runtime36.jsx("button", {
             type: "button",
             onClick: onDropPointed,
             "aria-label": pointedLabel ? `Clear ${pointedLabel}` : "Clear the documents",
             title: pointedLabel ? `Clear ${pointedLabel}: it stops riding along` : "Clear the documents: they stop riding along",
             className: "shrink-0 rounded-sm p-0.5 text-ink-faint hover:text-ink",
-            children: /* @__PURE__ */ jsx_runtime35.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime36.jsx(X, {
               "aria-hidden": true,
               className: "size-3"
             })
           })
         ]
       }),
-      refs.length > 0 && /* @__PURE__ */ jsx_runtime35.jsxs("ul", {
+      refs.length > 0 && /* @__PURE__ */ jsx_runtime36.jsxs("ul", {
         "data-slot": "refs-row",
         "aria-label": "Also refers to",
         className: "mb-1.5 flex flex-wrap items-center gap-1",
         children: [
-          refs.map((r) => /* @__PURE__ */ jsx_runtime35.jsxs("li", {
+          refs.map((r) => /* @__PURE__ */ jsx_runtime36.jsxs("li", {
             "data-slot": "ref-chip",
             "data-role": r.role,
             "data-from": r.from,
             title: r.path,
             className: "flex min-w-0 max-w-full items-center gap-1 rounded-sm border border-edge/70 px-1.5 py-0.5 text-[10px] text-ink-faint",
             children: [
-              r.from === "tree" && /* @__PURE__ */ jsx_runtime35.jsx("span", {
+              r.from === "tree" && /* @__PURE__ */ jsx_runtime36.jsx("span", {
                 "data-slot": "ref-tree-mark",
                 role: "img",
                 "aria-label": "selected in the file tree",
                 title: "Selected in the file tree: it goes with every message until you deselect it there",
                 className: "flex shrink-0 items-center",
-                children: /* @__PURE__ */ jsx_runtime35.jsx(ListTree, {
+                children: /* @__PURE__ */ jsx_runtime36.jsx(ListTree, {
                   "aria-hidden": true,
                   className: "size-2.5"
                 })
               }),
-              /* @__PURE__ */ jsx_runtime35.jsx("span", {
+              /* @__PURE__ */ jsx_runtime36.jsx("span", {
                 className: "shrink-0",
                 children: r.role
               }),
-              /* @__PURE__ */ jsx_runtime35.jsx("span", {
+              /* @__PURE__ */ jsx_runtime36.jsx("span", {
                 "aria-hidden": true,
                 children: "·"
               }),
-              /* @__PURE__ */ jsx_runtime35.jsx("span", {
+              /* @__PURE__ */ jsx_runtime36.jsx("span", {
                 className: "truncate text-ink-dim",
                 children: r.name
               }),
-              /* @__PURE__ */ jsx_runtime35.jsx("button", {
+              /* @__PURE__ */ jsx_runtime36.jsx("button", {
                 type: "button",
                 onClick: () => onDropRef?.(r.path),
                 "aria-label": `Drop the reference ${r.name}`,
                 title: `Drop ${r.name}: it stops riding along`,
                 className: "shrink-0 rounded-sm text-ink-faint hover:text-ink",
-                children: /* @__PURE__ */ jsx_runtime35.jsx(X, {
+                children: /* @__PURE__ */ jsx_runtime36.jsx(X, {
                   "aria-hidden": true,
                   className: "size-2.5"
                 })
               })
             ]
           }, r.path)),
-          refsUnsent > 0 && /* @__PURE__ */ jsx_runtime35.jsxs("li", {
+          refsUnsent > 0 && /* @__PURE__ */ jsx_runtime36.jsxs("li", {
             "data-slot": "refs-unsent",
             className: "text-[10px] text-attention",
             children: [
@@ -69409,7 +69474,7 @@ function ChatComposer({
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime35.jsx("textarea", {
+      /* @__PURE__ */ jsx_runtime36.jsx("textarea", {
         "data-slot": "composer-input",
         "aria-label": "Message to the agent",
         value: draft,
@@ -69423,20 +69488,20 @@ function ChatComposer({
             submit(e);
         }
       }),
-      /* @__PURE__ */ jsx_runtime35.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime36.jsxs("div", {
         className: "mt-1 flex items-center gap-2",
         children: [
-          /* @__PURE__ */ jsx_runtime35.jsx("span", {
+          /* @__PURE__ */ jsx_runtime36.jsx("span", {
             className: "text-[10px] text-ink-faint",
             children: "⌘↩ to send"
           }),
-          /* @__PURE__ */ jsx_runtime35.jsxs(Button2, {
+          /* @__PURE__ */ jsx_runtime36.jsxs(Button2, {
             type: "submit",
             size: "xs",
             disabled: !draft.trim() || !connected,
             className: "ml-auto",
             children: [
-              /* @__PURE__ */ jsx_runtime35.jsx(CornerDownLeft, {
+              /* @__PURE__ */ jsx_runtime36.jsx(CornerDownLeft, {
                 "aria-hidden": true,
                 className: "size-3"
               }),
@@ -69450,8 +69515,8 @@ function ChatComposer({
 }
 
 // src/kit/chat/ChatSidebar.tsx
-var import_react37 = __toESM(require_react(), 1);
-var jsx_runtime36 = __toESM(require_jsx_runtime(), 1);
+var import_react38 = __toESM(require_react(), 1);
+var jsx_runtime37 = __toESM(require_jsx_runtime(), 1);
 function ChatSidebar(props) {
   const {
     messages,
@@ -69465,19 +69530,19 @@ function ChatSidebar(props) {
     onFollowLink,
     messageActions
   } = props;
-  const [draft, setDraft] = import_react37.useState("");
-  const log = import_react37.useRef(null);
+  const [draft, setDraft] = import_react38.useState("");
+  const log = import_react38.useRef(null);
   const last = messages.at(-1)?.id;
-  const stuck = import_react37.useRef(true);
-  import_react37.useEffect(() => {
+  const stuck = import_react38.useRef(true);
+  import_react38.useEffect(() => {
     const el = log.current;
     if (el && stuck.current)
       el.scrollTop = el.scrollHeight;
   }, [last]);
-  return /* @__PURE__ */ jsx_runtime36.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime37.jsxs("div", {
     className: "flex min-h-0 flex-1 flex-col",
     children: [
-      /* @__PURE__ */ jsx_runtime36.jsx("div", {
+      /* @__PURE__ */ jsx_runtime37.jsx("div", {
         ref: log,
         role: "log",
         "aria-label": "Conversation",
@@ -69486,10 +69551,10 @@ function ChatSidebar(props) {
           stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         },
         className: "flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto p-2",
-        children: messages.length === 0 ? /* @__PURE__ */ jsx_runtime36.jsx("p", {
+        children: messages.length === 0 ? /* @__PURE__ */ jsx_runtime37.jsx("p", {
           className: "px-1 py-6 text-center text-xs text-ink-faint",
           children: "Nothing said yet. Ask the agent something below, or wait for it to speak. Text you select goes with your message."
-        }) : messages.map((m) => /* @__PURE__ */ jsx_runtime36.jsx(ChatMessageView, {
+        }) : messages.map((m) => /* @__PURE__ */ jsx_runtime37.jsx(ChatMessageView, {
           message: m,
           badge: waiting?.messageId === m.id ? badgeFor(waiting, agentListening, sessionEnded) : null,
           docName,
@@ -69500,7 +69565,7 @@ function ChatSidebar(props) {
           actions: messageActions?.(m)
         }, m.id))
       }),
-      !("onSend" in props) ? props.composer : /* @__PURE__ */ jsx_runtime36.jsx(ChatComposer, {
+      !("onSend" in props) ? props.composer : /* @__PURE__ */ jsx_runtime37.jsx(ChatComposer, {
         attachable: props.attachable,
         connected: props.connected,
         heard: agentListening,
@@ -69518,7 +69583,7 @@ function ChatSidebar(props) {
 }
 
 // src/kit/chat/FloatingComposer.tsx
-var jsx_runtime37 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime38 = __toESM(require_jsx_runtime(), 1);
 function latestAgentLine(messages) {
   const text = messages.findLast((m) => m.from === "agent")?.text;
   return text === undefined ? null : plainLine(text) || null;
@@ -69564,20 +69629,20 @@ function FloatingComposer({
   const owed = floatNote(notesWaiting, docs, asked);
   const owedAsked = owed !== null && asked?.has(owed.waiting.noteId) === true;
   const owedBadge = owed ? badgeFor(owed.waiting, agentListening, sessionEnded) : null;
-  return /* @__PURE__ */ jsx_runtime37.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime38.jsxs("div", {
     "data-slot": "floating-composer",
     className: "mx-auto flex w-full max-w-2xl flex-col gap-1",
     children: [
-      owed && /* @__PURE__ */ jsx_runtime37.jsxs("div", {
+      owed && /* @__PURE__ */ jsx_runtime38.jsxs("div", {
         "data-slot": "float-note",
         "data-waiting": owed.waiting.badge,
         className: "flex min-h-5 items-center gap-2 pl-1 text-[11px] text-ink-dim",
         children: [
-          /* @__PURE__ */ jsx_runtime37.jsxs("p", {
+          /* @__PURE__ */ jsx_runtime38.jsxs("p", {
             className: "min-w-0 flex-1 truncate",
             title: owed.body,
             children: [
-              /* @__PURE__ */ jsx_runtime37.jsxs("span", {
+              /* @__PURE__ */ jsx_runtime38.jsxs("span", {
                 className: "mr-1.5 font-medium text-ink-faint",
                 children: [
                   "Your note",
@@ -69587,7 +69652,7 @@ function FloatingComposer({
               owed.body
             ]
           }),
-          owed.more > 0 && /* @__PURE__ */ jsx_runtime37.jsxs("span", {
+          owed.more > 0 && /* @__PURE__ */ jsx_runtime38.jsxs("span", {
             className: "shrink-0 text-ink-faint",
             children: [
               "+",
@@ -69595,15 +69660,15 @@ function FloatingComposer({
               " more"
             ]
           }),
-          /* @__PURE__ */ jsx_runtime37.jsx("span", {
+          /* @__PURE__ */ jsx_runtime38.jsx("span", {
             className: "shrink-0",
-            children: /* @__PURE__ */ jsx_runtime37.jsx(WaitingBadge, {
+            children: /* @__PURE__ */ jsx_runtime38.jsx(WaitingBadge, {
               flush: true,
               of: owedAsked ? "asked" : "note",
               badge: owedBadge ?? "working"
             })
           }),
-          onAskNote && !owedAsked && owedBadge === "stalled" && /* @__PURE__ */ jsx_runtime37.jsx(Button2, {
+          onAskNote && !owedAsked && owedBadge === "stalled" && /* @__PURE__ */ jsx_runtime38.jsx(Button2, {
             type: "button",
             variant: "ghost",
             size: "xs",
@@ -69614,40 +69679,40 @@ function FloatingComposer({
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime37.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime38.jsxs("div", {
         className: "flex min-h-6 items-center gap-1 pl-1 text-[11px] text-ink-dim",
         children: [
-          /* @__PURE__ */ jsx_runtime37.jsx("div", {
+          /* @__PURE__ */ jsx_runtime38.jsx("div", {
             "data-slot": "float-line",
             className: "min-w-0 flex-1",
-            children: waiting ? /* @__PURE__ */ jsx_runtime37.jsxs("div", {
+            children: waiting ? /* @__PURE__ */ jsx_runtime38.jsxs("div", {
               "data-slot": "float-waiting",
               className: "flex min-w-0 items-center gap-2",
               children: [
-                waitedOn && /* @__PURE__ */ jsx_runtime37.jsxs("p", {
+                waitedOn && /* @__PURE__ */ jsx_runtime38.jsxs("p", {
                   className: "min-w-0 truncate",
                   title: waitedOn,
                   children: [
-                    /* @__PURE__ */ jsx_runtime37.jsx("span", {
+                    /* @__PURE__ */ jsx_runtime38.jsx("span", {
                       className: "mr-1.5 font-medium text-ink-faint",
                       children: "You"
                     }),
                     waitedOn
                   ]
                 }),
-                /* @__PURE__ */ jsx_runtime37.jsx("span", {
+                /* @__PURE__ */ jsx_runtime38.jsx("span", {
                   className: "shrink-0",
-                  children: /* @__PURE__ */ jsx_runtime37.jsx(WaitingBadge, {
+                  children: /* @__PURE__ */ jsx_runtime38.jsx(WaitingBadge, {
                     flush: true,
                     badge: badgeFor(waiting, agentListening, sessionEnded)
                   })
                 })
               ]
-            }) : line ? /* @__PURE__ */ jsx_runtime37.jsxs("p", {
+            }) : line ? /* @__PURE__ */ jsx_runtime38.jsxs("p", {
               className: "truncate",
               title: line,
               children: [
-                /* @__PURE__ */ jsx_runtime37.jsx("span", {
+                /* @__PURE__ */ jsx_runtime38.jsx("span", {
                   className: "mr-1.5 font-medium text-ink-faint",
                   children: "Agent"
                 }),
@@ -69655,7 +69720,7 @@ function FloatingComposer({
               ]
             }) : null
           }),
-          /* @__PURE__ */ jsx_runtime37.jsx(Button2, {
+          /* @__PURE__ */ jsx_runtime38.jsx(Button2, {
             type: "button",
             variant: "ghost",
             size: "xs",
@@ -69663,7 +69728,7 @@ function FloatingComposer({
             onClick: onOpen,
             children: "Open the conversation"
           }),
-          /* @__PURE__ */ jsx_runtime37.jsx(Button2, {
+          /* @__PURE__ */ jsx_runtime38.jsx(Button2, {
             type: "button",
             variant: "ghost",
             size: "icon-xs",
@@ -69671,7 +69736,7 @@ function FloatingComposer({
             "aria-label": "Close the composer",
             title: "Close the composer: the conversation's rail brings it back",
             onClick: onClose,
-            children: /* @__PURE__ */ jsx_runtime37.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime38.jsx(X, {
               "aria-hidden": true
             })
           })
@@ -69683,7 +69748,7 @@ function FloatingComposer({
 }
 
 // src/kit/chat/NewVersionToasts.tsx
-var import_react38 = __toESM(require_react(), 1);
+var import_react39 = __toESM(require_react(), 1);
 var NEW_VERSION_HOLD_MS = 400;
 function NewVersionToasts({
   doc,
@@ -69694,24 +69759,24 @@ function NewVersionToasts({
   onShowDiff,
   holdMs = NEW_VERSION_HOLD_MS
 }) {
-  const watch = import_react38.useRef(createVersionWatch());
-  const raised = import_react38.useRef([]);
-  const held = import_react38.useRef([]);
-  const current = import_react38.useRef(doc);
+  const watch = import_react39.useRef(createVersionWatch());
+  const raised = import_react39.useRef([]);
+  const held = import_react39.useRef([]);
+  const current = import_react39.useRef(doc);
   current.current = doc;
-  const wiring = import_react38.useRef({ onActivate, onShowDiff });
+  const wiring = import_react39.useRef({ onActivate, onShowDiff });
   wiring.current = { onActivate, onShowDiff };
-  import_react38.useEffect(() => {
+  import_react39.useEffect(() => {
     if (!connected)
       watch.current.disconnected();
   }, [connected]);
-  import_react38.useEffect(() => () => {
+  import_react39.useEffect(() => () => {
     for (const h of held.current)
       clearTimeout(h.timer);
     held.current = [];
   }, []);
   const canDiff = onShowDiff !== undefined;
-  import_react38.useEffect(() => {
+  import_react39.useEffect(() => {
     raised.current = raised.current.filter((r) => {
       if (!(r.elsewhere ? versionSettled(r.target, doc) : withdrawn(r.target, doc)))
         return true;
@@ -69784,8 +69849,8 @@ function NewVersionToasts({
 }
 
 // src/kit/chat/NotesPanel.tsx
-var import_react39 = __toESM(require_react(), 1);
-var jsx_runtime38 = __toESM(require_jsx_runtime(), 1);
+var import_react40 = __toESM(require_react(), 1);
+var jsx_runtime39 = __toESM(require_jsx_runtime(), 1);
 var NONE_WAITING = new Map;
 var NONE_ASKED = new Set;
 var NONE_REPLIED = new Map;
@@ -69822,11 +69887,11 @@ function NoteReplies({
 }) {
   if (replies.length === 0)
     return null;
-  return /* @__PURE__ */ jsx_runtime38.jsx("ul", {
+  return /* @__PURE__ */ jsx_runtime39.jsx("ul", {
     "data-slot": "note-replies",
     "aria-label": "Replies",
     className: "mt-1.5 flex flex-col gap-1",
-    children: replies.map((r) => /* @__PURE__ */ jsx_runtime38.jsx(NoteReplyItem, {
+    children: replies.map((r) => /* @__PURE__ */ jsx_runtime39.jsx(NoteReplyItem, {
       reply: r,
       onFollowLink
     }, r.id))
@@ -69837,33 +69902,33 @@ function NoteReplyItem({
   onFollowLink
 }) {
   const long = replyIsLong(reply.text);
-  const [open, setOpen] = import_react39.useState(false);
+  const [open, setOpen] = import_react40.useState(false);
   const clamped = long && !open;
-  return /* @__PURE__ */ jsx_runtime38.jsxs("li", {
+  return /* @__PURE__ */ jsx_runtime39.jsxs("li", {
     "data-slot": "note-reply",
     className: "rounded-sm bg-surface-raised px-1.5 py-1 text-ink",
     children: [
-      /* @__PURE__ */ jsx_runtime38.jsxs("span", {
+      /* @__PURE__ */ jsx_runtime39.jsxs("span", {
         "data-slot": "note-reply-by",
         className: "flex items-center gap-1 text-[10px] font-medium text-ink-faint",
         children: [
-          /* @__PURE__ */ jsx_runtime38.jsx(CornerDownRight, {
+          /* @__PURE__ */ jsx_runtime39.jsx(CornerDownRight, {
             "aria-hidden": true,
             className: "size-3"
           }),
           "Agent replied"
         ]
       }),
-      /* @__PURE__ */ jsx_runtime38.jsx("div", {
+      /* @__PURE__ */ jsx_runtime39.jsx("div", {
         "data-clamped": clamped || undefined,
         className: cn(clamped && "max-h-24 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]"),
-        children: /* @__PURE__ */ jsx_runtime38.jsx(ChatMarkdown, {
+        children: /* @__PURE__ */ jsx_runtime39.jsx(ChatMarkdown, {
           id: `${reply.id}-note`,
           text: reply.text,
           onFollowLink
         })
       }),
-      long && /* @__PURE__ */ jsx_runtime38.jsx("button", {
+      long && /* @__PURE__ */ jsx_runtime39.jsx("button", {
         type: "button",
         "data-action": "note-reply-more",
         "aria-expanded": open,
@@ -69892,15 +69957,15 @@ function Note({
   const uncertain = UNCERTAIN[note.how];
   const shownBadge = waiting ? badgeFor(waiting, agentListening, sessionEnded) : null;
   const anchored = note.from !== null;
-  const [draft, setDraft] = import_react39.useState(null);
+  const [draft, setDraft] = import_react40.useState(null);
   const replaced = note.editedBy === "agent" ? note.replacedBody : undefined;
-  const [showReplaced, setShowReplaced] = import_react39.useState(false);
-  const row = import_react39.useRef(null);
-  import_react39.useEffect(() => {
+  const [showReplaced, setShowReplaced] = import_react40.useState(false);
+  const row = import_react40.useRef(null);
+  import_react40.useEffect(() => {
     if (focused)
       row.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [focused]);
-  return /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime39.jsxs("div", {
     ref: row,
     "data-slot": "note",
     "data-resolved": note.resolved || undefined,
@@ -69908,10 +69973,10 @@ function Note({
     "data-waiting": waiting?.badge,
     className: cn("group/note rounded-md border border-edge bg-bg px-2 py-1.5 text-xs transition-colors", note.resolved && "opacity-60", focused && "border-selected bg-selected/10 ring-1 ring-selected/40"),
     children: [
-      /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime39.jsxs("div", {
         className: "flex items-start gap-1.5",
         children: [
-          /* @__PURE__ */ jsx_runtime38.jsx("button", {
+          /* @__PURE__ */ jsx_runtime39.jsx("button", {
             type: "button",
             onClick: () => onGoTo(note),
             disabled: !anchored,
@@ -69919,18 +69984,18 @@ function Note({
             className: cn("min-w-0 flex-1 truncate text-left font-mono text-[11px] text-ink-dim", anchored && "hover:text-ink hover:underline", !anchored && "cursor-default line-through"),
             children: oneLine(note.quote) || "—"
           }),
-          uncertain && /* @__PURE__ */ jsx_runtime38.jsx("span", {
+          uncertain && /* @__PURE__ */ jsx_runtime39.jsx("span", {
             title: uncertain.title,
             className: "shrink-0 rounded-sm bg-attention/15 px-1 text-[10px] text-attention",
             children: uncertain.label
           })
         ]
       }),
-      draft === null ? /* @__PURE__ */ jsx_runtime38.jsx("p", {
+      draft === null ? /* @__PURE__ */ jsx_runtime39.jsx("p", {
         "data-slot": "note-body",
         className: "mt-1 whitespace-pre-wrap text-ink",
         children: note.body
-      }) : /* @__PURE__ */ jsx_runtime38.jsxs("form", {
+      }) : /* @__PURE__ */ jsx_runtime39.jsxs("form", {
         className: "mt-1 flex flex-col gap-1",
         onSubmit: (e) => {
           e.preventDefault();
@@ -69939,7 +70004,7 @@ function Note({
           setDraft(null);
         },
         children: [
-          /* @__PURE__ */ jsx_runtime38.jsx("textarea", {
+          /* @__PURE__ */ jsx_runtime39.jsx("textarea", {
             autoFocus: true,
             value: draft,
             onChange: (e) => setDraft(e.target.value),
@@ -69953,14 +70018,14 @@ function Note({
                 e.currentTarget.form?.requestSubmit();
             }
           }),
-          /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime39.jsxs("div", {
             className: "flex items-center gap-2",
             children: [
-              /* @__PURE__ */ jsx_runtime38.jsx("span", {
+              /* @__PURE__ */ jsx_runtime39.jsx("span", {
                 className: "text-[10px] text-ink-faint",
                 children: "⌘↩ to save · esc to cancel"
               }),
-              /* @__PURE__ */ jsx_runtime38.jsx(Button2, {
+              /* @__PURE__ */ jsx_runtime39.jsx(Button2, {
                 type: "button",
                 variant: "ghost",
                 size: "sm",
@@ -69968,7 +70033,7 @@ function Note({
                 className: "ml-auto h-5 px-1.5 text-[11px]",
                 children: "Cancel"
               }),
-              /* @__PURE__ */ jsx_runtime38.jsx(Button2, {
+              /* @__PURE__ */ jsx_runtime39.jsx(Button2, {
                 type: "submit",
                 size: "sm",
                 disabled: !draft.trim(),
@@ -69979,15 +70044,15 @@ function Note({
           })
         ]
       }),
-      replaced !== undefined && showReplaced && /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+      replaced !== undefined && showReplaced && /* @__PURE__ */ jsx_runtime39.jsxs("div", {
         "data-slot": "note-replaced",
         className: "mt-1 rounded-sm border border-edge border-dashed px-1.5 py-1",
         children: [
-          /* @__PURE__ */ jsx_runtime38.jsx("p", {
+          /* @__PURE__ */ jsx_runtime39.jsx("p", {
             className: "whitespace-pre-wrap text-ink-dim",
             children: replaced
           }),
-          /* @__PURE__ */ jsx_runtime38.jsx("button", {
+          /* @__PURE__ */ jsx_runtime39.jsx("button", {
             type: "button",
             "data-action": "note-restore",
             onClick: () => {
@@ -70000,33 +70065,33 @@ function Note({
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime39.jsxs("div", {
         className: "mt-1 flex items-center gap-1 text-[10px] text-ink-faint",
         children: [
-          /* @__PURE__ */ jsx_runtime38.jsx("span", {
+          /* @__PURE__ */ jsx_runtime39.jsx("span", {
             children: note.by === "agent" ? "Agent" : "You"
           }),
-          /* @__PURE__ */ jsx_runtime38.jsx("span", {
+          /* @__PURE__ */ jsx_runtime39.jsx("span", {
             children: "·"
           }),
-          /* @__PURE__ */ jsx_runtime38.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime39.jsxs("span", {
             children: [
               "v",
               note.version
             ]
           }),
-          note.editedAt !== undefined && /* @__PURE__ */ jsx_runtime38.jsxs(jsx_runtime38.Fragment, {
+          note.editedAt !== undefined && /* @__PURE__ */ jsx_runtime39.jsxs(jsx_runtime39.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime38.jsx("span", {
+              /* @__PURE__ */ jsx_runtime39.jsx("span", {
                 children: "·"
               }),
-              /* @__PURE__ */ jsx_runtime38.jsx("span", {
+              /* @__PURE__ */ jsx_runtime39.jsx("span", {
                 "data-slot": "note-edited",
                 children: replaced !== undefined ? "edited by the agent" : "edited"
               })
             ]
           }),
-          replaced !== undefined && /* @__PURE__ */ jsx_runtime38.jsx("button", {
+          replaced !== undefined && /* @__PURE__ */ jsx_runtime39.jsx("button", {
             type: "button",
             "data-action": "note-show-replaced",
             "aria-expanded": showReplaced,
@@ -70034,41 +70099,41 @@ function Note({
             className: "rounded-sm underline-offset-2 hover:text-ink hover:underline",
             children: showReplaced ? "hide what it replaced" : "show what it replaced"
           }),
-          /* @__PURE__ */ jsx_runtime38.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime39.jsxs("span", {
             className: "ml-auto flex items-center gap-0.5 opacity-0 group-hover/note:opacity-100 focus-within:opacity-100",
             children: [
-              /* @__PURE__ */ jsx_runtime38.jsx("button", {
+              /* @__PURE__ */ jsx_runtime39.jsx("button", {
                 type: "button",
                 onClick: () => setDraft(note.body),
                 title: "Rewrite this note",
                 "aria-label": "Edit note",
                 className: "rounded-sm p-0.5 hover:bg-surface-raised hover:text-ink",
-                children: /* @__PURE__ */ jsx_runtime38.jsx(Pencil, {
+                children: /* @__PURE__ */ jsx_runtime39.jsx(Pencil, {
                   "aria-hidden": true,
                   className: "size-3"
                 })
               }),
-              /* @__PURE__ */ jsx_runtime38.jsx("button", {
+              /* @__PURE__ */ jsx_runtime39.jsx("button", {
                 type: "button",
                 onClick: () => onResolve(note.id, !note.resolved),
                 title: note.resolved ? "Put this note back" : "Mark this note dealt with",
                 "aria-label": note.resolved ? "Reopen note" : "Resolve note",
                 className: "rounded-sm p-0.5 hover:bg-surface-raised hover:text-ink",
-                children: note.resolved ? /* @__PURE__ */ jsx_runtime38.jsx(UndoDot, {
+                children: note.resolved ? /* @__PURE__ */ jsx_runtime39.jsx(UndoDot, {
                   "aria-hidden": true,
                   className: "size-3"
-                }) : /* @__PURE__ */ jsx_runtime38.jsx(Check, {
+                }) : /* @__PURE__ */ jsx_runtime39.jsx(Check, {
                   "aria-hidden": true,
                   className: "size-3"
                 })
               }),
-              /* @__PURE__ */ jsx_runtime38.jsx("button", {
+              /* @__PURE__ */ jsx_runtime39.jsx("button", {
                 type: "button",
                 onClick: () => onRemove(note.id),
                 title: "Delete this note",
                 "aria-label": "Delete note",
                 className: "rounded-sm p-0.5 hover:bg-surface-raised hover:text-danger",
-                children: /* @__PURE__ */ jsx_runtime38.jsx(Trash2, {
+                children: /* @__PURE__ */ jsx_runtime39.jsx(Trash2, {
                   "aria-hidden": true,
                   className: "size-3"
                 })
@@ -70077,21 +70142,21 @@ function Note({
           })
         ]
       }),
-      waiting && /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+      waiting && /* @__PURE__ */ jsx_runtime39.jsxs("div", {
         className: "flex flex-wrap items-center gap-x-2",
         children: [
-          /* @__PURE__ */ jsx_runtime38.jsx(WaitingBadge, {
+          /* @__PURE__ */ jsx_runtime39.jsx(WaitingBadge, {
             of: asked ? "asked" : "note",
             badge: shownBadge ?? "working"
           }),
-          onAsk && !asked && shownBadge === "stalled" && /* @__PURE__ */ jsx_runtime38.jsxs("button", {
+          onAsk && !asked && shownBadge === "stalled" && /* @__PURE__ */ jsx_runtime39.jsxs("button", {
             type: "button",
             "data-action": "note-ask",
             onClick: () => onAsk(note),
             title: "Send this note to the agent as a message in the conversation",
             className: "mt-1 flex items-center gap-1 rounded-sm text-[11px] text-ink-dim underline-offset-2 hover:text-ink hover:underline",
             children: [
-              /* @__PURE__ */ jsx_runtime38.jsx(MessageCircleQuestionMark, {
+              /* @__PURE__ */ jsx_runtime39.jsx(MessageCircleQuestionMark, {
                 "aria-hidden": true,
                 className: "size-3"
               }),
@@ -70100,7 +70165,7 @@ function Note({
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime38.jsx(NoteReplies, {
+      /* @__PURE__ */ jsx_runtime39.jsx(NoteReplies, {
         replies,
         onFollowLink
       })
@@ -70130,8 +70195,8 @@ function NotesPanel({
   onResolve,
   onRemove
 }) {
-  const [body, setBody] = import_react39.useState("");
-  const [ownShowResolved, setOwnShowResolved] = import_react39.useState(false);
+  const [body, setBody] = import_react40.useState("");
+  const [ownShowResolved, setOwnShowResolved] = import_react40.useState(false);
   const showResolved = showResolvedProp ?? ownShowResolved;
   const setShowResolved = (show) => {
     setOwnShowResolved(show);
@@ -70154,27 +70219,27 @@ function NotesPanel({
     e.preventDefault();
     onLetGo();
   };
-  return /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime39.jsxs("div", {
     className: "flex min-h-0 flex-1 flex-col",
     onKeyDown: letGo,
     children: [
-      /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime39.jsxs("div", {
         className: "min-h-0 flex-1 overflow-auto p-3",
         children: [
-          others.length > 0 && /* @__PURE__ */ jsx_runtime38.jsx("div", {
+          others.length > 0 && /* @__PURE__ */ jsx_runtime39.jsx("div", {
             "data-slot": "notes-elsewhere",
             className: "mb-2 flex flex-col gap-0.5 rounded-md border border-edge px-2 py-1 text-[11px] text-ink-dim",
-            children: others.map((o) => /* @__PURE__ */ jsx_runtime38.jsxs("button", {
+            children: others.map((o) => /* @__PURE__ */ jsx_runtime39.jsxs("button", {
               type: "button",
               onClick: () => onOpenDoc?.(o.doc),
               title: `Open ${o.name} to see its notes`,
               className: "flex items-center gap-1.5 rounded-sm text-left hover:text-ink hover:underline",
               children: [
-                /* @__PURE__ */ jsx_runtime38.jsx(WaitingDot, {
+                /* @__PURE__ */ jsx_runtime39.jsx(WaitingDot, {
                   of: "note",
                   badge: badgeFor(o, agentListening, sessionEnded)
                 }),
-                /* @__PURE__ */ jsx_runtime38.jsxs("span", {
+                /* @__PURE__ */ jsx_runtime39.jsxs("span", {
                   className: "min-w-0 truncate",
                   children: [
                     o.count === 1 ? "A note" : `${o.count} notes`,
@@ -70185,12 +70250,12 @@ function NotesPanel({
               ]
             }, o.doc))
           }),
-          shown.length === 0 ? /* @__PURE__ */ jsx_runtime38.jsx("p", {
+          shown.length === 0 ? /* @__PURE__ */ jsx_runtime39.jsx("p", {
             className: "px-1 py-6 text-center text-xs text-ink-faint",
             children: addUnavailable ? "No notes on this document." : "Select some text in the document and write a note about it."
-          }) : /* @__PURE__ */ jsx_runtime38.jsx("div", {
+          }) : /* @__PURE__ */ jsx_runtime39.jsx("div", {
             className: "flex flex-col gap-2",
-            children: shown.map((n) => /* @__PURE__ */ jsx_runtime38.jsx(Note, {
+            children: shown.map((n) => /* @__PURE__ */ jsx_runtime39.jsx(Note, {
               note: n,
               focused: n.id === focusedId,
               waiting: waiting.get(n.id),
@@ -70206,7 +70271,7 @@ function NotesPanel({
               onRemove
             }, n.id))
           }),
-          resolved.length > 0 && /* @__PURE__ */ jsx_runtime38.jsxs("button", {
+          resolved.length > 0 && /* @__PURE__ */ jsx_runtime39.jsxs("button", {
             type: "button",
             onClick: () => setShowResolved(!showResolved),
             className: "mt-2 w-full rounded-sm px-1 py-1 text-[11px] text-ink-faint hover:text-ink",
@@ -70219,24 +70284,24 @@ function NotesPanel({
           })
         ]
       }),
-      addUnavailable ? /* @__PURE__ */ jsx_runtime38.jsx("p", {
+      addUnavailable ? /* @__PURE__ */ jsx_runtime39.jsx("p", {
         className: "shrink-0 border-t border-edge p-2 text-[11px] text-ink-faint",
         children: addUnavailable
-      }) : /* @__PURE__ */ jsx_runtime38.jsxs("form", {
+      }) : /* @__PURE__ */ jsx_runtime39.jsxs("form", {
         onSubmit: submit,
         className: "shrink-0 border-t border-edge p-2",
         children: [
-          /* @__PURE__ */ jsx_runtime38.jsx("p", {
+          /* @__PURE__ */ jsx_runtime39.jsx("p", {
             className: "mb-1 truncate font-mono text-[11px] text-ink-faint",
             children: selection ? oneLine(selection.text) : "No selection"
           }),
-          selection?.refusal && /* @__PURE__ */ jsx_runtime38.jsx("p", {
+          selection?.refusal && /* @__PURE__ */ jsx_runtime39.jsx("p", {
             role: "alert",
             "data-slot": "note-refusal",
             className: "mb-1 text-[11px] text-ink-dim",
             children: selection.refusal
           }),
-          /* @__PURE__ */ jsx_runtime38.jsx("textarea", {
+          /* @__PURE__ */ jsx_runtime39.jsx("textarea", {
             value: body,
             onChange: (e) => setBody(e.target.value),
             disabled: !selection,
@@ -70249,20 +70314,20 @@ function NotesPanel({
                 submit(e);
             }
           }),
-          /* @__PURE__ */ jsx_runtime38.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime39.jsxs("div", {
             className: "mt-1 flex items-center gap-2",
             children: [
-              /* @__PURE__ */ jsx_runtime38.jsx("span", {
+              /* @__PURE__ */ jsx_runtime39.jsx("span", {
                 className: "text-[10px] text-ink-faint",
                 children: "⌘↩ to add"
               }),
-              /* @__PURE__ */ jsx_runtime38.jsxs(Button2, {
+              /* @__PURE__ */ jsx_runtime39.jsxs(Button2, {
                 type: "submit",
                 size: "sm",
                 disabled: !selection || !!selection.refusal || !body.trim(),
                 className: "ml-auto h-6 px-2 text-xs",
                 children: [
-                  /* @__PURE__ */ jsx_runtime38.jsx(MessageSquarePlus, {
+                  /* @__PURE__ */ jsx_runtime39.jsx(MessageSquarePlus, {
                     "aria-hidden": true,
                     className: "size-3"
                   }),
@@ -70278,7 +70343,7 @@ function NotesPanel({
 }
 
 // src/kit/chat/OutsideChangeToasts.tsx
-var import_react40 = __toESM(require_react(), 1);
+var import_react41 = __toESM(require_react(), 1);
 
 // src/kit/chat/outsideChange.ts
 function outsideChangeToast(doc) {
@@ -70311,11 +70376,11 @@ function OutsideChangeToasts({
   onReload,
   onShowDiff
 }) {
-  const watch = import_react40.useRef(createOutsideWatch());
-  const raised = import_react40.useRef(new Map);
-  const wiring = import_react40.useRef({ onReload, onShowDiff });
+  const watch = import_react41.useRef(createOutsideWatch());
+  const raised = import_react41.useRef(new Map);
+  const wiring = import_react41.useRef({ onReload, onShowDiff });
   wiring.current = { onReload, onShowDiff };
-  import_react40.useEffect(() => {
+  import_react41.useEffect(() => {
     if (!doc)
       return;
     const news = watch.current.snapshot(doc);
@@ -70367,8 +70432,8 @@ function OutsideChangeToasts({
 }
 
 // src/kit/chat/TasksPanel.tsx
-var import_react41 = __toESM(require_react(), 1);
-var jsx_runtime39 = __toESM(require_jsx_runtime(), 1);
+var import_react42 = __toESM(require_react(), 1);
+var jsx_runtime40 = __toESM(require_jsx_runtime(), 1);
 var FINISHED_STATUSES = ["done", "failed", "cancelled"];
 var isFinishedStatus = (s) => FINISHED_STATUSES.includes(s);
 var WHO = { human: "You", agent: "Agent", daemon: "Workspace" };
@@ -70384,7 +70449,7 @@ var when2 = (iso) => {
   return Number.isNaN(t) ? "" : new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(t);
 };
 function Spinner({ className }) {
-  return /* @__PURE__ */ jsx_runtime39.jsx(Loader, {
+  return /* @__PURE__ */ jsx_runtime40.jsx(Loader, {
     "aria-hidden": true,
     className: cn("size-3 animate-spin", className)
   });
@@ -70392,39 +70457,39 @@ function Spinner({ className }) {
 function StatusMark({ status }) {
   const cls = "mt-0.5 size-3 shrink-0";
   if (status === "running")
-    return /* @__PURE__ */ jsx_runtime39.jsx(Spinner, {
+    return /* @__PURE__ */ jsx_runtime40.jsx(Spinner, {
       className: cn(cls, "text-brand")
     });
   if (status === "open")
-    return /* @__PURE__ */ jsx_runtime39.jsx(CircleDashed, {
+    return /* @__PURE__ */ jsx_runtime40.jsx(CircleDashed, {
       "aria-hidden": true,
       className: cn(cls, "text-ink-faint")
     });
   if (status === "done")
-    return /* @__PURE__ */ jsx_runtime39.jsx(Check, {
+    return /* @__PURE__ */ jsx_runtime40.jsx(Check, {
       "aria-hidden": true,
       className: cn(cls, "text-added")
     });
   if (status === "failed")
-    return /* @__PURE__ */ jsx_runtime39.jsx(X, {
+    return /* @__PURE__ */ jsx_runtime40.jsx(X, {
       "aria-hidden": true,
       className: cn(cls, "text-danger")
     });
-  return /* @__PURE__ */ jsx_runtime39.jsx(Ban, {
+  return /* @__PURE__ */ jsx_runtime40.jsx(Ban, {
     "aria-hidden": true,
     className: cn(cls, "text-ink-faint")
   });
 }
 function ProgressBar({ progress }) {
   const pct = Math.round(Math.min(1, Math.max(0, progress)) * 100);
-  return /* @__PURE__ */ jsx_runtime39.jsx("div", {
+  return /* @__PURE__ */ jsx_runtime40.jsx("div", {
     role: "progressbar",
     "aria-label": "Progress",
     "aria-valuemin": 0,
     "aria-valuemax": 100,
     "aria-valuenow": pct,
     className: "mt-1 h-1 overflow-hidden rounded-full bg-edge",
-    children: /* @__PURE__ */ jsx_runtime39.jsx("div", {
+    children: /* @__PURE__ */ jsx_runtime40.jsx("div", {
       className: "h-full rounded-full bg-brand transition-[width]",
       style: { width: `${pct}%` }
     })
@@ -70437,33 +70502,33 @@ function Row({
   onRemove
 }) {
   const finished = isFinishedStatus(task.status);
-  return /* @__PURE__ */ jsx_runtime39.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime40.jsxs("div", {
     "data-slot": "task",
     "data-status": task.status,
     "data-by": task.by,
     className: cn("group/task rounded-md border border-edge bg-bg px-2 py-1.5 text-xs", finished && "opacity-60"),
     children: [
-      /* @__PURE__ */ jsx_runtime39.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime40.jsxs("div", {
         className: "flex items-start gap-1.5",
         children: [
-          /* @__PURE__ */ jsx_runtime39.jsx(StatusMark, {
+          /* @__PURE__ */ jsx_runtime40.jsx(StatusMark, {
             status: task.status
           }),
-          /* @__PURE__ */ jsx_runtime39.jsx("p", {
+          /* @__PURE__ */ jsx_runtime40.jsx("p", {
             className: cn("min-w-0 flex-1 whitespace-pre-wrap text-ink", task.status === "cancelled" && "line-through"),
             children: task.title
           }),
-          finished ? /* @__PURE__ */ jsx_runtime39.jsx("button", {
+          finished ? /* @__PURE__ */ jsx_runtime40.jsx("button", {
             type: "button",
             onClick: () => onRemove(task.id),
             "aria-label": `Remove task: ${task.title}`,
             title: "Forget this task",
             className: "shrink-0 rounded-sm p-0.5 text-ink-faint opacity-0 group-hover/task:opacity-100 hover:text-ink focus-visible:opacity-100",
-            children: /* @__PURE__ */ jsx_runtime39.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime40.jsx(X, {
               "aria-hidden": true,
               className: "size-3"
             })
-          }) : /* @__PURE__ */ jsx_runtime39.jsx(Button2, {
+          }) : /* @__PURE__ */ jsx_runtime40.jsx(Button2, {
             type: "button",
             variant: "ghost",
             size: "sm",
@@ -70474,21 +70539,21 @@ function Row({
           })
         ]
       }),
-      task.status === "running" && task.progress !== undefined && /* @__PURE__ */ jsx_runtime39.jsx("div", {
+      task.status === "running" && task.progress !== undefined && /* @__PURE__ */ jsx_runtime40.jsx("div", {
         className: "pl-4.5",
-        children: /* @__PURE__ */ jsx_runtime39.jsx(ProgressBar, {
+        children: /* @__PURE__ */ jsx_runtime40.jsx(ProgressBar, {
           progress: task.progress
         })
       }),
-      parent ? /* @__PURE__ */ jsx_runtime39.jsxs("p", {
+      parent ? /* @__PURE__ */ jsx_runtime40.jsxs("p", {
         "data-slot": "task-parent",
         className: "mt-0.5 flex items-center gap-1 pl-4.5 text-[11px] text-ink-faint",
         children: [
-          /* @__PURE__ */ jsx_runtime39.jsx(CornerDownRight, {
+          /* @__PURE__ */ jsx_runtime40.jsx(CornerDownRight, {
             "aria-hidden": true,
             className: "size-3 shrink-0"
           }),
-          /* @__PURE__ */ jsx_runtime39.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime40.jsxs("span", {
             className: "min-w-0 truncate",
             title: parent.title,
             children: [
@@ -70497,51 +70562,51 @@ function Row({
             ]
           })
         ]
-      }) : task.parent && /* @__PURE__ */ jsx_runtime39.jsxs("p", {
+      }) : task.parent && /* @__PURE__ */ jsx_runtime40.jsxs("p", {
         "data-slot": "task-parent",
         className: "mt-0.5 flex items-center gap-1 pl-4.5 text-[11px] text-ink-faint",
         children: [
-          /* @__PURE__ */ jsx_runtime39.jsx(CornerDownRight, {
+          /* @__PURE__ */ jsx_runtime40.jsx(CornerDownRight, {
             "aria-hidden": true,
             className: "size-3 shrink-0"
           }),
           "delegated from another task"
         ]
       }),
-      task.detail && /* @__PURE__ */ jsx_runtime39.jsx("p", {
+      task.detail && /* @__PURE__ */ jsx_runtime40.jsx("p", {
         className: "mt-0.5 pl-4.5 text-[11px] text-ink-dim italic",
         children: task.detail
       }),
-      task.outcome && /* @__PURE__ */ jsx_runtime39.jsx("p", {
+      task.outcome && /* @__PURE__ */ jsx_runtime40.jsx("p", {
         className: "mt-0.5 pl-4.5 text-[11px] text-ink-dim",
         children: task.outcome
       }),
-      /* @__PURE__ */ jsx_runtime39.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime40.jsxs("div", {
         className: "mt-1 flex items-center gap-1.5 pl-4.5 text-[10px] text-ink-faint",
         children: [
-          /* @__PURE__ */ jsx_runtime39.jsx("span", {
+          /* @__PURE__ */ jsx_runtime40.jsx("span", {
             children: WHO[task.by]
           }),
-          /* @__PURE__ */ jsx_runtime39.jsx("span", {
+          /* @__PURE__ */ jsx_runtime40.jsx("span", {
             children: "·"
           }),
-          /* @__PURE__ */ jsx_runtime39.jsx("span", {
+          /* @__PURE__ */ jsx_runtime40.jsx("span", {
             children: STATUS_LABEL[task.status]
           }),
-          task.kind && /* @__PURE__ */ jsx_runtime39.jsxs(jsx_runtime39.Fragment, {
+          task.kind && /* @__PURE__ */ jsx_runtime40.jsxs(jsx_runtime40.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime39.jsx("span", {
+              /* @__PURE__ */ jsx_runtime40.jsx("span", {
                 children: "·"
               }),
-              /* @__PURE__ */ jsx_runtime39.jsx("span", {
+              /* @__PURE__ */ jsx_runtime40.jsx("span", {
                 children: task.kind
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime39.jsx("span", {
+          /* @__PURE__ */ jsx_runtime40.jsx("span", {
             children: "·"
           }),
-          /* @__PURE__ */ jsx_runtime39.jsx("span", {
+          /* @__PURE__ */ jsx_runtime40.jsx("span", {
             children: when2(task.createdAt)
           })
         ]
@@ -70556,7 +70621,7 @@ function TasksPanel({
   onClear,
   onCreate
 }) {
-  const [title, setTitle] = import_react41.useState("");
+  const [title, setTitle] = import_react42.useState("");
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const open = tasks.filter((t) => !isFinishedStatus(t.status));
   const done = tasks.filter((t) => isFinishedStatus(t.status));
@@ -70567,31 +70632,31 @@ function TasksPanel({
     onCreate(title.trim());
     setTitle("");
   };
-  return /* @__PURE__ */ jsx_runtime39.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime40.jsxs("div", {
     className: "flex min-h-0 flex-1 flex-col",
     children: [
-      /* @__PURE__ */ jsx_runtime39.jsx("div", {
+      /* @__PURE__ */ jsx_runtime40.jsx("div", {
         className: "min-h-0 flex-1 overflow-auto p-3",
-        children: tasks.length === 0 ? /* @__PURE__ */ jsx_runtime39.jsx("p", {
+        children: tasks.length === 0 ? /* @__PURE__ */ jsx_runtime40.jsx("p", {
           className: "px-1 py-6 text-center text-xs text-ink-faint",
           children: "Work the agent has started shows up here, and clears when it finishes."
-        }) : /* @__PURE__ */ jsx_runtime39.jsxs("div", {
+        }) : /* @__PURE__ */ jsx_runtime40.jsxs("div", {
           className: "flex flex-col gap-2",
           children: [
-            open.map((t) => /* @__PURE__ */ jsx_runtime39.jsx(Row, {
+            open.map((t) => /* @__PURE__ */ jsx_runtime40.jsx(Row, {
               task: t,
               parent: t.parent ? byId.get(t.parent) : undefined,
               onCancel,
               onRemove
             }, t.id)),
-            done.length > 0 && /* @__PURE__ */ jsx_runtime39.jsxs("div", {
+            done.length > 0 && /* @__PURE__ */ jsx_runtime40.jsxs("div", {
               className: "mt-1 flex items-center gap-2",
               children: [
-                /* @__PURE__ */ jsx_runtime39.jsx("p", {
+                /* @__PURE__ */ jsx_runtime40.jsx("p", {
                   className: "text-[10px] tracking-wide text-ink-faint uppercase",
                   children: "Finished"
                 }),
-                /* @__PURE__ */ jsx_runtime39.jsxs(Button2, {
+                /* @__PURE__ */ jsx_runtime40.jsxs(Button2, {
                   type: "button",
                   variant: "ghost",
                   size: "sm",
@@ -70606,7 +70671,7 @@ function TasksPanel({
                 })
               ]
             }),
-            done.slice(0, 20).map((t) => /* @__PURE__ */ jsx_runtime39.jsx(Row, {
+            done.slice(0, 20).map((t) => /* @__PURE__ */ jsx_runtime40.jsx(Row, {
               task: t,
               parent: t.parent ? byId.get(t.parent) : undefined,
               onCancel,
@@ -70615,25 +70680,25 @@ function TasksPanel({
           ]
         })
       }),
-      /* @__PURE__ */ jsx_runtime39.jsxs("form", {
+      /* @__PURE__ */ jsx_runtime40.jsxs("form", {
         onSubmit: submit,
         className: "flex shrink-0 items-center gap-1 border-t border-edge p-2",
         children: [
-          /* @__PURE__ */ jsx_runtime39.jsx(Input2, {
+          /* @__PURE__ */ jsx_runtime40.jsx(Input2, {
             value: title,
             onChange: (e) => setTitle(e.target.value),
             placeholder: "Ask the agent to do something…",
             "aria-label": "New task",
             className: "h-8 min-w-0 flex-1 text-xs"
           }),
-          /* @__PURE__ */ jsx_runtime39.jsx(Button2, {
+          /* @__PURE__ */ jsx_runtime40.jsx(Button2, {
             type: "submit",
             variant: "ghost",
             size: "icon-sm",
             disabled: !title.trim(),
             "aria-label": "Add task",
             title: "Add a task for the agent",
-            children: /* @__PURE__ */ jsx_runtime39.jsx(Plus, {})
+            children: /* @__PURE__ */ jsx_runtime40.jsx(Plus, {})
           })
         ]
       })
@@ -70642,7 +70707,7 @@ function TasksPanel({
 }
 
 // src/kit/chat/TaskToasts.tsx
-var import_react42 = __toESM(require_react(), 1);
+var import_react43 = __toESM(require_react(), 1);
 var SHOW_TASKS_ACTION = {
   label: "Show tasks",
   ariaLabel: "Open the conversation column on the Tasks tab"
@@ -70653,13 +70718,13 @@ function TaskToasts({
   onShowTasks,
   startsInView = false
 }) {
-  const seen = import_react42.useRef(null);
-  const started = import_react42.useRef(null);
-  const showTasks = import_react42.useRef(onShowTasks);
+  const seen = import_react43.useRef(null);
+  const started = import_react43.useRef(null);
+  const showTasks = import_react43.useRef(onShowTasks);
   showTasks.current = onShowTasks;
-  const inView = import_react42.useRef(startsInView);
+  const inView = import_react43.useRef(startsInView);
   inView.current = startsInView;
-  import_react42.useEffect(() => {
+  import_react43.useEffect(() => {
     const finished = new Set(tasks.filter((t) => t.status === "done" || t.status === "failed").map((t) => t.id));
     const cancelled = tasks.filter((t) => t.status === "cancelled").map((t) => t.id);
     const underway = tasks.filter((t) => t.status !== "open").map((t) => t.id);
@@ -70691,7 +70756,7 @@ function TaskToasts({
 }
 
 // src/kit/context/ContextSidebar.tsx
-var import_react48 = __toESM(require_react(), 1);
+var import_react49 = __toESM(require_react(), 1);
 
 // node_modules/@headless-tree/core/dist/index.mjs
 var __defProp2 = Object.defineProperty;
@@ -72245,12 +72310,12 @@ var __spreadValues2 = (a, b) => {
 var __spreadProps2 = (a, b) => __defProps2(a, __getOwnPropDescs2(b));
 
 // node_modules/@headless-tree/react/dist/index.mjs
-var import_react43 = __toESM(require_react(), 1);
 var import_react44 = __toESM(require_react(), 1);
+var import_react45 = __toESM(require_react(), 1);
 var useTree = (config) => {
-  const [tree] = import_react44.useState(() => ({ current: createTree(config) }));
-  const [state, setState] = import_react44.useState(() => tree.current.getState());
-  import_react44.useEffect(() => {
+  const [tree] = import_react45.useState(() => ({ current: createTree(config) }));
+  const [state, setState] = import_react45.useState(() => tree.current.getState());
+  import_react45.useEffect(() => {
     tree.current.setMounted(true);
     tree.current.rebuildTree();
     return () => {
@@ -72269,16 +72334,16 @@ var useTree = (config) => {
 };
 
 // src/kit/context/EntryTree.tsx
-var import_react46 = __toESM(require_react(), 1);
+var import_react47 = __toESM(require_react(), 1);
 var import_react_dom5 = __toESM(require_react_dom(), 1);
 
 // src/kit/context/menus.tsx
-var jsx_runtime40 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime41 = __toESM(require_jsx_runtime(), 1);
 function MoveToItem({ onAsk }) {
-  return /* @__PURE__ */ jsx_runtime40.jsxs(ContextMenuItem, {
+  return /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
     onClick: onAsk,
     children: [
-      /* @__PURE__ */ jsx_runtime40.jsx(FolderInput, {}),
+      /* @__PURE__ */ jsx_runtime41.jsx(FolderInput, {}),
       "Move to…"
     ]
   });
@@ -72286,10 +72351,10 @@ function MoveToItem({ onAsk }) {
 function AppMenuItems({ actions }) {
   if (actions.length === 0)
     return null;
-  return /* @__PURE__ */ jsx_runtime40.jsxs(jsx_runtime40.Fragment, {
+  return /* @__PURE__ */ jsx_runtime41.jsxs(jsx_runtime41.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime40.jsx(ContextMenuSeparator, {}),
-      actions.map((a) => /* @__PURE__ */ jsx_runtime40.jsxs(ContextMenuItem, {
+      /* @__PURE__ */ jsx_runtime41.jsx(ContextMenuSeparator, {}),
+      actions.map((a) => /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
         disabled: a.disabled,
         variant: a.destructive ? "destructive" : "default",
         onClick: a.onSelect,
@@ -72327,23 +72392,23 @@ function dropNotice(skipped, folders, svg = []) {
 }
 var revealLabel = () => /Mac/i.test(navigator.userAgent) ? "Reveal in Finder" : "Show in file manager";
 function RevealItem({ onReveal }) {
-  return /* @__PURE__ */ jsx_runtime40.jsxs(ContextMenuItem, {
+  return /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
     onClick: onReveal,
     children: [
-      /* @__PURE__ */ jsx_runtime40.jsx(FolderSearch, {}),
+      /* @__PURE__ */ jsx_runtime41.jsx(FolderSearch, {}),
       revealLabel()
     ]
   });
 }
 function DeleteItem({ onDelete }) {
-  return /* @__PURE__ */ jsx_runtime40.jsxs(jsx_runtime40.Fragment, {
+  return /* @__PURE__ */ jsx_runtime41.jsxs(jsx_runtime41.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime40.jsx(ContextMenuSeparator, {}),
-      /* @__PURE__ */ jsx_runtime40.jsxs(ContextMenuItem, {
+      /* @__PURE__ */ jsx_runtime41.jsx(ContextMenuSeparator, {}),
+      /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
         variant: "destructive",
         onClick: onDelete,
         children: [
-          /* @__PURE__ */ jsx_runtime40.jsx(Trash2, {}),
+          /* @__PURE__ */ jsx_runtime41.jsx(Trash2, {}),
           "Move to Trash…"
         ]
       })
@@ -72352,7 +72417,7 @@ function DeleteItem({ onDelete }) {
 }
 
 // src/kit/context/EntryTree.tsx
-var jsx_runtime41 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime42 = __toESM(require_jsx_runtime(), 1);
 var INDENT_PX = 14;
 var NO_ROWS = [];
 var ROOT_NODE = { kind: "group", rel: ROOT_ID, children: [] };
@@ -72365,10 +72430,10 @@ function NewBundleItems({
   dir,
   onStructure
 }) {
-  return bundleTypes().map((t) => /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+  return bundleTypes().map((t) => /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
     onClick: () => onStructure({ op: "bundle.create", dir, extension: t.extension }),
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx(BundleIcon, {
+      /* @__PURE__ */ jsx_runtime42.jsx(BundleIcon, {
         type: t
       }),
       "New ",
@@ -72377,10 +72442,10 @@ function NewBundleItems({
   }, t.extension));
 }
 function DuplicateItem({ onDuplicate }) {
-  return /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+  return /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
     onClick: onDuplicate,
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx(CopyPlus, {}),
+      /* @__PURE__ */ jsx_runtime42.jsx(CopyPlus, {}),
       "Duplicate"
     ]
   });
@@ -72413,9 +72478,9 @@ function EntryTree({
   onLinkDrop,
   userHome = null
 }) {
-  const index = import_react46.useMemo(() => indexTree(entry.nodes), [entry.nodes]);
+  const index = import_react47.useMemo(() => indexTree(entry.nodes), [entry.nodes]);
   const shownRel = activeRel === null ? null : activeRaw && index.byId.get(activeRel)?.kind === "file" ? activeRel : index.imageOf.get(activeRel) ?? index.bundleOf.get(activeRel) ?? activeRel;
-  const indexRef = import_react46.useRef(index);
+  const indexRef = import_react47.useRef(index);
   indexRef.current = index;
   const pathOf = (id) => id === ROOT_ID ? entry.root : joinPath(entry.root, id);
   const dirFor = (id) => {
@@ -72424,11 +72489,11 @@ function EntryTree({
     const node = indexRef.current.byId.get(id);
     return node ? dropDirOf(entry.root, node) : dirOf(joinPath(entry.root, id));
   };
-  const foreignHandled = import_react46.useRef(false);
-  const selectedIds = import_react46.useMemo(() => selected.filter((p) => p.startsWith(`${entry.root}/`)).map((p) => p.slice(entry.root.length + 1)).filter((id) => index.byId.has(id)), [selected, entry.root, index]);
-  const plainClick = import_react46.useRef(false);
-  const unreported = import_react46.useRef(false);
-  const selectedRef = import_react46.useRef(selected);
+  const foreignHandled = import_react47.useRef(false);
+  const selectedIds = import_react47.useMemo(() => selected.filter((p) => p.startsWith(`${entry.root}/`)).map((p) => p.slice(entry.root.length + 1)).filter((id) => index.byId.has(id)), [selected, entry.root, index]);
+  const plainClick = import_react47.useRef(false);
+  const unreported = import_react47.useRef(false);
+  const selectedRef = import_react47.useRef(selected);
   selectedRef.current = selected;
   const tree = useTree({
     rootItemId: ROOT_ID,
@@ -72525,10 +72590,10 @@ function EntryTree({
       renamingFeature
     ]
   });
-  import_react46.useEffect(() => {
+  import_react47.useEffect(() => {
     tree.rebuildTree();
   }, [index, tree]);
-  import_react46.useEffect(() => {
+  import_react47.useEffect(() => {
     if (!focusPath?.startsWith(`${entry.root}/`))
       return;
     const rel = focusPath.slice(entry.root.length + 1);
@@ -72540,7 +72605,7 @@ function EntryTree({
     tree.updateDomFocus();
     onFocused?.();
   }, [focusPath, index, entry.root, tree, onFocused]);
-  import_react46.useEffect(() => {
+  import_react47.useEffect(() => {
     if (!renamePath?.startsWith(`${entry.root}/`))
       return;
     const rel = renamePath.slice(entry.root.length + 1);
@@ -72551,9 +72616,9 @@ function EntryTree({
     tree.getItemInstance(rel)?.startRenaming();
     onRenameStarted();
   }, [renamePath, index, entry.root, tree, onRenameStarted]);
-  const revealed = import_react46.useRef(null);
-  const [scrollTo, setScrollTo] = import_react46.useState(null);
-  import_react46.useEffect(() => {
+  const revealed = import_react47.useRef(null);
+  const [scrollTo, setScrollTo] = import_react47.useState(null);
+  import_react47.useEffect(() => {
     if (shownRel === revealed.current)
       return;
     if (shownRel !== null && !index.byId.has(shownRel))
@@ -72568,7 +72633,7 @@ function EntryTree({
     }
     setScrollTo(shownRel);
   }, [shownRel, index, tree]);
-  import_react46.useEffect(() => {
+  import_react47.useEffect(() => {
     if (scrollTo === null)
       return;
     let timer;
@@ -72606,8 +72671,8 @@ function EntryTree({
       watcher?.disconnect();
     };
   }, [scrollTo, tree]);
-  const [menuFor, setMenuFor] = import_react46.useState(null);
-  const [bgDrop, setBgDrop] = import_react46.useState(false);
+  const [menuFor, setMenuFor] = import_react47.useState(null);
+  const [bgDrop, setBgDrop] = import_react47.useState(false);
   const renameItem = (rel) => tree.getItemInstance(rel)?.startRenaming();
   const onBgDragOver = (e) => {
     if (e.target.closest('[role="treeitem"]'))
@@ -72646,27 +72711,27 @@ function EntryTree({
   const menuOpens = menuFor !== null && menuFor.kind !== "group" && (menuFor.kind !== "file" || isBundleMain(menuPath));
   const menuExpands = menuFor?.kind === "bundle" && menuFor.contents !== undefined;
   const menuItem = menuFor ? tree.getItemInstance(menuFor.rel) : undefined;
-  return /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenu, {
+  return /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenu, {
     onOpenChange: (open) => {
       if (!open)
         setMenuFor(null);
     },
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuTrigger2, {
-        render: /* @__PURE__ */ jsx_runtime41.jsx("div", {
+      /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuTrigger2, {
+        render: /* @__PURE__ */ jsx_runtime42.jsx("div", {
           onDragOver: onBgDragOver,
           onDragLeave: () => setBgDrop(false),
           onDrop: onBgDrop,
           className: cn("flex min-h-full flex-col rounded-md", bgDrop && "bg-brand/8 ring-1 ring-brand/40 ring-inset")
         }),
         children: [
-          items.length === 0 ? /* @__PURE__ */ jsx_runtime41.jsx("p", {
+          items.length === 0 ? /* @__PURE__ */ jsx_runtime42.jsx("p", {
             className: "px-3 py-4 text-xs text-ink-dim",
             children: "This folder has no documents yet. Right-click to make one, or drop files here."
-          }) : /* @__PURE__ */ jsx_runtime41.jsx("div", {
+          }) : /* @__PURE__ */ jsx_runtime42.jsx("div", {
             ...tree.getContainerProps(`${entry.label} documents`),
             className: "flex flex-col py-1 outline-none",
-            children: items.map((item) => /* @__PURE__ */ jsx_runtime41.jsx(Row2, {
+            children: items.map((item) => /* @__PURE__ */ jsx_runtime42.jsx(Row2, {
               item,
               stale: !index.byId.has(item.getId()),
               badge: item.getItemData().kind === "group" ? folderBadgeFor(pathOf(item.getId())) : item.getItemData().kind === "file" ? null : badgeFor(docPathOf(entry.root, item.getItemData())),
@@ -72682,96 +72747,96 @@ function EntryTree({
               thumb: thumbFor && item.getItemData().kind === "image" ? thumbFor(pathOf(item.getId())) : undefined
             }, item.getId()))
           }),
-          /* @__PURE__ */ jsx_runtime41.jsx("div", {
+          /* @__PURE__ */ jsx_runtime42.jsx("div", {
             className: "min-h-8 flex-1"
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuContent, {
+      /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuContent, {
         children: [
-          menuFor && menuOpens && /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+          menuFor && menuOpens && /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
             onClick: () => onOpenDoc(menuFor.rel),
             children: [
-              menuFor.kind === "image" ? /* @__PURE__ */ jsx_runtime41.jsx(Image, {}) : menuFor.kind === "bundle" ? /* @__PURE__ */ jsx_runtime41.jsx(BundleIcon, {
+              menuFor.kind === "image" ? /* @__PURE__ */ jsx_runtime42.jsx(Image, {}) : menuFor.kind === "bundle" ? /* @__PURE__ */ jsx_runtime42.jsx(BundleIcon, {
                 type: bundleTypeOf(menuFor.rel)
-              }) : menuFor.kind === "file" ? /* @__PURE__ */ jsx_runtime41.jsx(FileBraces, {}) : /* @__PURE__ */ jsx_runtime41.jsx(FileText, {}),
+              }) : menuFor.kind === "file" ? /* @__PURE__ */ jsx_runtime42.jsx(FileBraces, {}) : /* @__PURE__ */ jsx_runtime42.jsx(FileText, {}),
               "Open"
             ]
           }),
-          menuExpands && menuItem && /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+          menuExpands && menuItem && /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
             onClick: () => menuItem.isExpanded() ? menuItem.collapse() : menuItem.expand(),
             children: [
-              /* @__PURE__ */ jsx_runtime41.jsx(ChevronRight, {
+              /* @__PURE__ */ jsx_runtime42.jsx(ChevronRight, {
                 className: cn(menuItem.isExpanded() && "rotate-90")
               }),
               menuItem.isExpanded() ? "Hide contents" : "Show contents"
             ]
           }),
-          menuFor && onAddRef && menuOpens && menuFor.kind !== "file" && /* @__PURE__ */ jsx_runtime41.jsx(AddRefItem, {
+          menuFor && onAddRef && menuOpens && menuFor.kind !== "file" && /* @__PURE__ */ jsx_runtime42.jsx(AddRefItem, {
             onAdd: () => onAddRef(docPathOf(entry.root, menuFor), nodeLabel(menuFor))
           }),
-          menuFor?.kind === "image" && /* @__PURE__ */ jsx_runtime41.jsx(DescriptionItem, {
+          menuFor?.kind === "image" && /* @__PURE__ */ jsx_runtime42.jsx(DescriptionItem, {
             sidecar: menuSidecar,
             onEdit: (rel) => onOpenDoc(rel),
             onAsk: onAskDescribe ? () => onAskDescribe(menuPath) : undefined
           }),
-          menuLink && onOpenAsSet && /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+          menuLink && onOpenAsSet && /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
             onClick: () => onOpenAsSet(menuPath),
             children: [
-              /* @__PURE__ */ jsx_runtime41.jsx(Library, {}),
+              /* @__PURE__ */ jsx_runtime42.jsx(Library, {}),
               "Open as its own set"
             ]
           }),
-          menuMakes && /* @__PURE__ */ jsx_runtime41.jsxs(jsx_runtime41.Fragment, {
+          menuMakes && /* @__PURE__ */ jsx_runtime42.jsxs(jsx_runtime42.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+              /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
                 onClick: () => onStructure({ op: "doc.create", dir: menuDir }),
                 children: [
-                  /* @__PURE__ */ jsx_runtime41.jsx(FilePlus, {}),
+                  /* @__PURE__ */ jsx_runtime42.jsx(FilePlus, {}),
                   "New document"
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+              /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
                 onClick: () => onStructure({ op: "folder.create", dir: menuDir }),
                 children: [
-                  /* @__PURE__ */ jsx_runtime41.jsx(FolderPlus, {}),
+                  /* @__PURE__ */ jsx_runtime42.jsx(FolderPlus, {}),
                   "New folder"
                 ]
               }),
-              menuPlace === null && /* @__PURE__ */ jsx_runtime41.jsx(NewBundleItems, {
+              menuPlace === null && /* @__PURE__ */ jsx_runtime42.jsx(NewBundleItems, {
                 dir: menuDir,
                 onStructure
               })
             ]
           }),
-          menuFor && menuActs && /* @__PURE__ */ jsx_runtime41.jsxs(jsx_runtime41.Fragment, {
+          menuFor && menuActs && /* @__PURE__ */ jsx_runtime42.jsxs(jsx_runtime42.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime41.jsx(ContextMenuSeparator, {}),
-              /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+              /* @__PURE__ */ jsx_runtime42.jsx(ContextMenuSeparator, {}),
+              /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
                 onClick: () => renameItem(menuFor.rel),
                 children: [
-                  /* @__PURE__ */ jsx_runtime41.jsx(Pencil, {}),
+                  /* @__PURE__ */ jsx_runtime42.jsx(Pencil, {}),
                   "Rename",
-                  /* @__PURE__ */ jsx_runtime41.jsx(ContextMenuShortcut, {
+                  /* @__PURE__ */ jsx_runtime42.jsx(ContextMenuShortcut, {
                     children: "F2"
                   })
                 ]
               }),
-              (menuFor.kind === "doc" || menuFor.kind === "bundle") && /* @__PURE__ */ jsx_runtime41.jsx(DuplicateItem, {
+              (menuFor.kind === "doc" || menuFor.kind === "bundle") && /* @__PURE__ */ jsx_runtime42.jsx(DuplicateItem, {
                 onDuplicate: () => onStructure({ op: "duplicate", path: menuPath })
               }),
-              /* @__PURE__ */ jsx_runtime41.jsx(MoveToItem, {
+              /* @__PURE__ */ jsx_runtime42.jsx(MoveToItem, {
                 onAsk: () => onAskMove(menuPath)
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime41.jsx(RevealItem, {
+          /* @__PURE__ */ jsx_runtime42.jsx(RevealItem, {
             onReveal: () => onReveal(menuPath)
           }),
-          !(menuFor?.kind === "group" && menuPlace === "own") && /* @__PURE__ */ jsx_runtime41.jsx(AppMenuItems, {
+          !(menuFor?.kind === "group" && menuPlace === "own") && /* @__PURE__ */ jsx_runtime42.jsx(AppMenuItems, {
             actions: appActionsFor({ kind: menuKind, path: menuPath, entry })
           }),
-          menuFor && menuActs && onDelete && /* @__PURE__ */ jsx_runtime41.jsx(DeleteItem, {
+          menuFor && menuActs && onDelete && /* @__PURE__ */ jsx_runtime42.jsx(DeleteItem, {
             onDelete: () => onDelete(menuPath)
           })
         ]
@@ -72780,10 +72845,10 @@ function EntryTree({
   });
 }
 function AddRefItem({ onAdd }) {
-  return /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+  return /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
     onClick: onAdd,
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx(BookmarkPlus, {}),
+      /* @__PURE__ */ jsx_runtime42.jsx(BookmarkPlus, {}),
       "Add as reference"
     ]
   });
@@ -72794,34 +72859,34 @@ function DescriptionItem({
   onAsk
 }) {
   if (sidecar !== undefined)
-    return /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+    return /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
       onClick: () => onEdit(sidecar),
       children: [
-        /* @__PURE__ */ jsx_runtime41.jsx(FilePenLine, {}),
+        /* @__PURE__ */ jsx_runtime42.jsx(FilePenLine, {}),
         "Edit description"
       ]
     });
   if (!onAsk)
     return null;
-  return /* @__PURE__ */ jsx_runtime41.jsxs(ContextMenuItem, {
+  return /* @__PURE__ */ jsx_runtime42.jsxs(ContextMenuItem, {
     onClick: onAsk,
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx(MessageSquareText, {}),
+      /* @__PURE__ */ jsx_runtime42.jsx(MessageSquareText, {}),
       "Ask the agent to describe"
     ]
   });
 }
 function DescribedMark() {
-  return /* @__PURE__ */ jsx_runtime41.jsxs("span", {
+  return /* @__PURE__ */ jsx_runtime42.jsxs("span", {
     "data-slot": "described-mark",
     title: "Has a description",
     className: "flex shrink-0 items-center text-ink-faint",
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx(TextQuote, {
+      /* @__PURE__ */ jsx_runtime42.jsx(TextQuote, {
         "aria-hidden": true,
         className: "size-3"
       }),
-      /* @__PURE__ */ jsx_runtime41.jsx("span", {
+      /* @__PURE__ */ jsx_runtime42.jsx("span", {
         className: "sr-only",
         children: ", has a description"
       })
@@ -72833,12 +72898,12 @@ function BundleIcon({
   className
 }) {
   if (!type?.icon)
-    return /* @__PURE__ */ jsx_runtime41.jsx(Package, {
+    return /* @__PURE__ */ jsx_runtime42.jsx(Package, {
       "aria-hidden": true,
       "data-format": "bundle",
       className
     });
-  return /* @__PURE__ */ jsx_runtime41.jsx("span", {
+  return /* @__PURE__ */ jsx_runtime42.jsx("span", {
     "aria-hidden": true,
     "data-format": "bundle",
     "data-bundle": type.type,
@@ -72849,21 +72914,21 @@ function BundleIcon({
 function DocIcon({ name, className }) {
   const bundle = bundleTypeOf(name);
   if (bundle)
-    return /* @__PURE__ */ jsx_runtime41.jsx(BundleIcon, {
+    return /* @__PURE__ */ jsx_runtime42.jsx(BundleIcon, {
       type: bundle,
       className
     });
   if (isImageName(name))
-    return /* @__PURE__ */ jsx_runtime41.jsx(Image, {
+    return /* @__PURE__ */ jsx_runtime42.jsx(Image, {
       "aria-hidden": true,
       "data-format": "image",
       className
     });
-  return docFormat(name) === "json" ? /* @__PURE__ */ jsx_runtime41.jsx(FileBraces, {
+  return docFormat(name) === "json" ? /* @__PURE__ */ jsx_runtime42.jsx(FileBraces, {
     "aria-hidden": true,
     "data-format": "json",
     className
-  }) : /* @__PURE__ */ jsx_runtime41.jsx(FileText, {
+  }) : /* @__PURE__ */ jsx_runtime42.jsx(FileText, {
     "aria-hidden": true,
     className
   });
@@ -72901,35 +72966,35 @@ function Row2({
   const tone = item.isDragTarget() ? "bg-brand/15 text-ink ring-1 ring-brand/50 ring-inset" : isActive ? "bg-selected/15 font-medium text-ink" : refSelected ? "bg-[color:var(--color-ref-row,color-mix(in_oklab,var(--color-brand)_10%,transparent))] shadow-[inset_2px_0_0_var(--color-ref-row-bar,transparent)] text-ink" : item.isSelected() ? "bg-surface-raised text-ink" : cn(item.isFocused() && "bg-surface-raised/60", node.kind === "file" && node.convention ? "text-ink-faint" : "text-ink-dim");
   const rowClass = cn("flex h-7 w-full min-w-0 items-center gap-1.5 rounded-sm pr-2 text-left text-sm outline-none", "hover:bg-surface-raised hover:text-ink", "focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset", tone);
   const toggle = () => item.isExpanded() ? item.collapse() : item.expand();
-  const icon = link ? /* @__PURE__ */ jsx_runtime41.jsxs(jsx_runtime41.Fragment, {
+  const icon = link ? /* @__PURE__ */ jsx_runtime42.jsxs(jsx_runtime42.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx("span", {
+      /* @__PURE__ */ jsx_runtime42.jsx("span", {
         "aria-hidden": true,
         className: "size-3.5 shrink-0"
       }),
-      /* @__PURE__ */ jsx_runtime41.jsx(FolderSymlink, {
+      /* @__PURE__ */ jsx_runtime42.jsx(FolderSymlink, {
         "aria-hidden": true,
         "data-slot": "link-icon",
         className: "size-4 shrink-0 text-ink-faint"
       })
     ]
-  }) : isGroup ? /* @__PURE__ */ jsx_runtime41.jsxs(jsx_runtime41.Fragment, {
+  }) : isGroup ? /* @__PURE__ */ jsx_runtime42.jsxs(jsx_runtime42.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx(ChevronRight, {
+      /* @__PURE__ */ jsx_runtime42.jsx(ChevronRight, {
         "aria-hidden": true,
         className: cn("size-3.5 shrink-0 text-ink-faint transition-transform", item.isExpanded() && "rotate-90")
       }),
-      item.isExpanded() ? /* @__PURE__ */ jsx_runtime41.jsx(FolderOpen, {
+      item.isExpanded() ? /* @__PURE__ */ jsx_runtime42.jsx(FolderOpen, {
         "aria-hidden": true,
         className: "size-4 shrink-0 text-ink-faint"
-      }) : /* @__PURE__ */ jsx_runtime41.jsx(Folder, {
+      }) : /* @__PURE__ */ jsx_runtime42.jsx(Folder, {
         "aria-hidden": true,
         className: "size-4 shrink-0 text-ink-faint"
       })
     ]
-  }) : /* @__PURE__ */ jsx_runtime41.jsxs(jsx_runtime41.Fragment, {
+  }) : /* @__PURE__ */ jsx_runtime42.jsxs(jsx_runtime42.Fragment, {
     children: [
-      expandable ? /* @__PURE__ */ jsx_runtime41.jsx("span", {
+      expandable ? /* @__PURE__ */ jsx_runtime42.jsx("span", {
         "data-slot": "bundle-chevron",
         title: item.isExpanded() ? "Hide contents" : "Show contents",
         onClick: (e) => {
@@ -72937,18 +73002,18 @@ function Row2({
           toggle();
         },
         className: "flex size-3.5 shrink-0 items-center justify-center rounded-sm hover:bg-surface-raised",
-        children: /* @__PURE__ */ jsx_runtime41.jsx(ChevronRight, {
+        children: /* @__PURE__ */ jsx_runtime42.jsx(ChevronRight, {
           "aria-hidden": true,
           className: cn("size-3.5 text-ink-faint transition-transform", item.isExpanded() && "rotate-90")
         })
-      }) : /* @__PURE__ */ jsx_runtime41.jsx("span", {
+      }) : /* @__PURE__ */ jsx_runtime42.jsx("span", {
         "aria-hidden": true,
         className: "size-3.5 shrink-0"
       }),
-      isFile && !isDocName(node.rel) ? /* @__PURE__ */ jsx_runtime41.jsx(File, {
+      isFile && !isDocName(node.rel) ? /* @__PURE__ */ jsx_runtime42.jsx(File, {
         "aria-hidden": true,
         className: "size-4 shrink-0 text-ink-faint"
-      }) : /* @__PURE__ */ jsx_runtime41.jsx(DocIcon, {
+      }) : /* @__PURE__ */ jsx_runtime42.jsx(DocIcon, {
         name: node.rel,
         className: cn("size-4 shrink-0", isActive ? "text-selected" : "text-ink-faint")
       })
@@ -72957,12 +73022,12 @@ function Row2({
   const style = { paddingLeft: `${8 + level * INDENT_PX}px` };
   if (item.isRenaming()) {
     const input = item.getRenameInputProps();
-    return /* @__PURE__ */ jsx_runtime41.jsxs("div", {
+    return /* @__PURE__ */ jsx_runtime42.jsxs("div", {
       style,
       className: rowClass,
       children: [
         icon,
-        /* @__PURE__ */ jsx_runtime41.jsx("input", {
+        /* @__PURE__ */ jsx_runtime42.jsx("input", {
           ...input,
           autoFocus: true,
           onFocus: (e) => selectStem(e.currentTarget, node.kind === "bundle"),
@@ -72973,7 +73038,7 @@ function Row2({
       ]
     });
   }
-  return /* @__PURE__ */ jsx_runtime41.jsxs("button", {
+  return /* @__PURE__ */ jsx_runtime42.jsxs("button", {
     ...props,
     type: "button",
     onClick: (e) => {
@@ -73020,24 +73085,24 @@ function Row2({
     className: rowClass,
     children: [
       icon,
-      /* @__PURE__ */ jsx_runtime41.jsx("span", {
+      /* @__PURE__ */ jsx_runtime42.jsx("span", {
         className: "truncate",
         children: item.getItemName()
       }),
-      described && /* @__PURE__ */ jsx_runtime41.jsx(DescribedMark, {}),
-      node.kind === "bundle" && node.warnings && node.warnings.length > 0 && /* @__PURE__ */ jsx_runtime41.jsx(WarningsMark, {
+      described && /* @__PURE__ */ jsx_runtime42.jsx(DescribedMark, {}),
+      node.kind === "bundle" && node.warnings && node.warnings.length > 0 && /* @__PURE__ */ jsx_runtime42.jsx(WarningsMark, {
         warnings: node.warnings
       }),
-      node.kind === "bundle" && node.truncated && /* @__PURE__ */ jsx_runtime41.jsx(PartialMark, {}),
-      badge && /* @__PURE__ */ jsx_runtime41.jsx("span", {
+      node.kind === "bundle" && node.truncated && /* @__PURE__ */ jsx_runtime42.jsx(PartialMark, {}),
+      badge && /* @__PURE__ */ jsx_runtime42.jsx("span", {
         className: "ml-auto flex shrink-0 items-center",
         children: badge
       }),
-      !badge && node.kind === "file" && node.size !== undefined && /* @__PURE__ */ jsx_runtime41.jsx("span", {
+      !badge && node.kind === "file" && node.size !== undefined && /* @__PURE__ */ jsx_runtime42.jsx("span", {
         className: "ml-auto shrink-0 font-mono text-[10px] text-ink-faint",
         children: fileSize(node.size)
       }),
-      thumb && /* @__PURE__ */ jsx_runtime41.jsx(ImagePeek, {
+      thumb && /* @__PURE__ */ jsx_runtime42.jsx(ImagePeek, {
         src: thumb
       })
     ]
@@ -73045,18 +73110,18 @@ function Row2({
 }
 function WarningsMark({ warnings }) {
   const n = warnings.length;
-  return /* @__PURE__ */ jsx_runtime41.jsxs("span", {
+  return /* @__PURE__ */ jsx_runtime42.jsxs("span", {
     "data-slot": "bundle-warnings",
     title: warnings.map((w) => w.message).join(`
 `),
     className: "flex shrink-0 items-center gap-0.5 text-[11px] text-attention",
     children: [
-      /* @__PURE__ */ jsx_runtime41.jsx(TriangleAlert, {
+      /* @__PURE__ */ jsx_runtime42.jsx(TriangleAlert, {
         "aria-hidden": true,
         className: "size-3"
       }),
       n,
-      /* @__PURE__ */ jsx_runtime41.jsxs("span", {
+      /* @__PURE__ */ jsx_runtime42.jsxs("span", {
         className: "sr-only",
         children: [
           ", ",
@@ -73069,7 +73134,7 @@ function WarningsMark({ warnings }) {
   });
 }
 function PartialMark() {
-  return /* @__PURE__ */ jsx_runtime41.jsx("span", {
+  return /* @__PURE__ */ jsx_runtime42.jsx("span", {
     "data-slot": "bundle-partial",
     title: "This holds more files than the sidebar lists: the read stopped at its cap.",
     className: "shrink-0 rounded-sm bg-attention/15 px-1 font-sans text-[10px] font-medium text-attention",
@@ -73113,11 +73178,11 @@ function isLinkNode(node) {
 }
 var PEEK_DELAY_MS = 450;
 function ImagePeek({ src }) {
-  const anchor = import_react46.useRef(null);
-  const [at, setAt] = import_react46.useState(null);
-  const [failed, setFailed] = import_react46.useState(false);
-  import_react46.useEffect(() => setFailed(false), [src]);
-  import_react46.useEffect(() => {
+  const anchor = import_react47.useRef(null);
+  const [at, setAt] = import_react47.useState(null);
+  const [failed, setFailed] = import_react47.useState(false);
+  import_react47.useEffect(() => setFailed(false), [src]);
+  import_react47.useEffect(() => {
     const row = anchor.current?.parentElement;
     if (!row)
       return;
@@ -73145,14 +73210,14 @@ function ImagePeek({ src }) {
       row.removeEventListener("dragstart", hide);
     };
   }, []);
-  return /* @__PURE__ */ jsx_runtime41.jsx("span", {
+  return /* @__PURE__ */ jsx_runtime42.jsx("span", {
     ref: anchor,
     hidden: true,
-    children: at && !failed && import_react_dom5.createPortal(/* @__PURE__ */ jsx_runtime41.jsx("div", {
+    children: at && !failed && import_react_dom5.createPortal(/* @__PURE__ */ jsx_runtime42.jsx("div", {
       "data-slot": "image-peek",
       className: "pointer-events-none fixed z-50 rounded-md border border-edge bg-surface p-1 shadow-lg",
       style: { left: at.left, top: at.top },
-      children: /* @__PURE__ */ jsx_runtime41.jsx("img", {
+      children: /* @__PURE__ */ jsx_runtime42.jsx("img", {
         src,
         alt: "",
         onError: () => setFailed(true),
@@ -73163,8 +73228,8 @@ function ImagePeek({ src }) {
 }
 
 // src/kit/context/MoveToDialog.tsx
-var import_react47 = __toESM(require_react(), 1);
-var jsx_runtime42 = __toESM(require_jsx_runtime(), 1);
+var import_react48 = __toESM(require_react(), 1);
+var jsx_runtime43 = __toESM(require_jsx_runtime(), 1);
 function MoveToDialog({
   path,
   targets,
@@ -73172,13 +73237,13 @@ function MoveToDialog({
   onMove,
   onClose
 }) {
-  const [query, setQuery] = import_react47.useState("");
-  const [at, setAt] = import_react47.useState(-1);
-  const shown = import_react47.useMemo(() => filterMoveTargets(targets, query), [targets, query]);
-  const listId = import_react47.useId();
-  const listRef = import_react47.useRef(null);
-  import_react47.useEffect(() => setAt(query.trim() === "" ? -1 : 0), [query]);
-  import_react47.useEffect(() => {
+  const [query, setQuery] = import_react48.useState("");
+  const [at, setAt] = import_react48.useState(-1);
+  const shown = import_react48.useMemo(() => filterMoveTargets(targets, query), [targets, query]);
+  const listId = import_react48.useId();
+  const listRef = import_react48.useRef(null);
+  import_react48.useEffect(() => setAt(query.trim() === "" ? -1 : 0), [query]);
+  import_react48.useEffect(() => {
     listRef.current?.querySelector(`[data-index="${at}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [at]);
   const choose = (t) => {
@@ -73199,23 +73264,23 @@ function MoveToDialog({
       choose(shown[at]);
     }
   };
-  return /* @__PURE__ */ jsx_runtime42.jsx(DialogRoot, {
+  return /* @__PURE__ */ jsx_runtime43.jsx(DialogRoot, {
     open: true,
     onOpenChange: (open) => {
       if (!open)
         onClose();
     },
-    children: /* @__PURE__ */ jsx_runtime42.jsxs(DialogPortal, {
+    children: /* @__PURE__ */ jsx_runtime43.jsxs(DialogPortal, {
       children: [
-        /* @__PURE__ */ jsx_runtime42.jsx(DialogBackdrop, {
+        /* @__PURE__ */ jsx_runtime43.jsx(DialogBackdrop, {
           className: "fixed inset-0 isolate z-50 bg-black/30 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
         }),
-        /* @__PURE__ */ jsx_runtime42.jsxs(DialogPopup, {
+        /* @__PURE__ */ jsx_runtime43.jsxs(DialogPopup, {
           ref: inertOutsideRef,
           "data-slot": "move-to-dialog",
           className: "fixed top-1/2 left-1/2 z-50 flex max-h-[70vh] w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 flex-col gap-2 rounded-xl border border-edge bg-surface p-3 text-ink shadow-lg duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           children: [
-            /* @__PURE__ */ jsx_runtime42.jsxs(DialogTitle, {
+            /* @__PURE__ */ jsx_runtime43.jsxs(DialogTitle, {
               className: "truncate text-sm font-semibold text-ink",
               children: [
                 "Move ",
@@ -73223,7 +73288,7 @@ function MoveToDialog({
                 " to"
               ]
             }),
-            /* @__PURE__ */ jsx_runtime42.jsx("input", {
+            /* @__PURE__ */ jsx_runtime43.jsx("input", {
               value: query,
               onChange: (e) => setQuery(e.target.value),
               onKeyDown: onKey,
@@ -73237,10 +73302,10 @@ function MoveToDialog({
               spellCheck: false,
               className: "h-8 w-full min-w-0 rounded-md border border-edge bg-bg px-2 text-sm text-ink outline-none placeholder:text-ink-faint focus-visible:ring-2 focus-visible:ring-ring/60"
             }),
-            shown.length === 0 ? /* @__PURE__ */ jsx_runtime42.jsx("p", {
+            shown.length === 0 ? /* @__PURE__ */ jsx_runtime43.jsx("p", {
               className: "px-1 py-2 text-xs text-ink-faint",
               children: targets.length === 0 ? "There is no other set to move this into." : "No set or folder matches."
-            }) : /* @__PURE__ */ jsx_runtime42.jsx("div", {
+            }) : /* @__PURE__ */ jsx_runtime43.jsx("div", {
               ref: listRef,
               id: listId,
               role: "listbox",
@@ -73248,7 +73313,7 @@ function MoveToDialog({
               className: "flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto",
               children: shown.map((t, i) => {
                 const Icon = t.kind === "workspace" ? House : t.kind === "set" ? FolderTree : Folder;
-                return /* @__PURE__ */ jsx_runtime42.jsxs("div", {
+                return /* @__PURE__ */ jsx_runtime43.jsxs("div", {
                   id: `${listId}-${i}`,
                   "data-index": i,
                   role: "option",
@@ -73260,18 +73325,18 @@ function MoveToDialog({
                   onClick: () => choose(t),
                   className: cn("flex cursor-default items-center gap-2 rounded-md px-2 py-1.5", i === at && "bg-surface-raised"),
                   children: [
-                    /* @__PURE__ */ jsx_runtime42.jsx(Icon, {
+                    /* @__PURE__ */ jsx_runtime43.jsx(Icon, {
                       "aria-hidden": true,
                       className: "size-4 shrink-0 text-ink-faint"
                     }),
-                    /* @__PURE__ */ jsx_runtime42.jsxs("span", {
+                    /* @__PURE__ */ jsx_runtime43.jsxs("span", {
                       className: "flex min-w-0 flex-1 flex-col",
                       children: [
-                        /* @__PURE__ */ jsx_runtime42.jsx("span", {
+                        /* @__PURE__ */ jsx_runtime43.jsx("span", {
                           className: "truncate text-sm",
                           children: t.label
                         }),
-                        t.kind === "workspace" && /* @__PURE__ */ jsx_runtime42.jsx("span", {
+                        t.kind === "workspace" && /* @__PURE__ */ jsx_runtime43.jsx("span", {
                           className: "truncate font-mono text-[11px] text-ink-dim",
                           children: shortPath(t.path, userHome)
                         })
@@ -73359,10 +73424,10 @@ function trashDialog(p) {
 }
 
 // src/kit/context/ContextSidebar.tsx
-var jsx_runtime43 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime44 = __toESM(require_jsx_runtime(), 1);
 var SPRING_MS = 600;
 function TruncatedBadge() {
-  return /* @__PURE__ */ jsx_runtime43.jsx("span", {
+  return /* @__PURE__ */ jsx_runtime44.jsx("span", {
     className: "shrink-0 rounded-sm bg-attention/15 px-1 font-sans text-[10px] font-medium text-attention",
     title: "This folder has more files than the sidebar lists: the scan stopped at its cap.",
     children: "partial"
@@ -73380,7 +73445,7 @@ function withRowMarker(badgeFor, rowMarker) {
       return badge;
     if (!badge)
       return mark;
-    return /* @__PURE__ */ jsx_runtime43.jsxs("span", {
+    return /* @__PURE__ */ jsx_runtime44.jsxs("span", {
       className: "flex items-center gap-1",
       children: [
         badge,
@@ -73436,18 +73501,18 @@ function ContextSidebar({
   beforeMoveTimeoutMs,
   uncheckedMoveNote
 }) {
-  const badgeFor = import_react48.useMemo(() => rowMarker ? withRowMarker(appBadgeFor, rowMarker) : appBadgeFor, [appBadgeFor, rowMarker]);
-  const [drilled, setDrilled] = import_react48.useState(null);
+  const badgeFor = import_react49.useMemo(() => rowMarker ? withRowMarker(appBadgeFor, rowMarker) : appBadgeFor, [appBadgeFor, rowMarker]);
+  const [drilled, setDrilled] = import_react49.useState(null);
   const drilledEntry = drilled ? entries.find((e) => e.id === drilled) : undefined;
-  const [renamePath, setRenamePath] = import_react48.useState(null);
-  const [localNotice, setLocalNotice] = import_react48.useState(null);
-  import_react48.useEffect(() => {
+  const [renamePath, setRenamePath] = import_react49.useState(null);
+  const [localNotice, setLocalNotice] = import_react49.useState(null);
+  import_react49.useEffect(() => {
     if (drilled && !drilledEntry)
       setDrilled(null);
   }, [drilled, drilledEntry]);
-  const entriesRef = import_react48.useRef(entries);
+  const entriesRef = import_react49.useRef(entries);
   entriesRef.current = entries;
-  import_react48.useEffect(() => {
+  import_react49.useEffect(() => {
     if (!created)
       return;
     const all = entriesRef.current;
@@ -73458,13 +73523,13 @@ function ContextSidebar({
       setDrilled(inSet.id);
     setRenamePath(created.path);
   }, [created]);
-  const renameStarted = import_react48.useCallback(() => setRenamePath(null), []);
-  const [openSetAt, setOpenSetAt] = import_react48.useState(null);
-  const openAsSet = import_react48.useCallback((path) => {
+  const renameStarted = import_react49.useCallback(() => setRenamePath(null), []);
+  const [openSetAt, setOpenSetAt] = import_react49.useState(null);
+  const openAsSet = import_react49.useCallback((path) => {
     setOpenSetAt(path);
     onAddPath(path);
   }, [onAddPath]);
-  import_react48.useEffect(() => {
+  import_react49.useEffect(() => {
     if (!openSetAt)
       return;
     const set = entries.find((e) => e.membership === "mirrored" && e.root === openSetAt);
@@ -73473,8 +73538,8 @@ function ContextSidebar({
     setDrilled(set.id);
     setOpenSetAt(null);
   }, [openSetAt, entries]);
-  const lastActive = import_react48.useRef(activeDoc ? `${activeDoc.entryId}/${activeDoc.rel}` : null);
-  import_react48.useEffect(() => {
+  const lastActive = import_react49.useRef(activeDoc ? `${activeDoc.entryId}/${activeDoc.rel}` : null);
+  import_react49.useEffect(() => {
     const key = activeDoc ? `${activeDoc.entryId}/${activeDoc.rel}` : null;
     if (key === lastActive.current)
       return;
@@ -73485,18 +73550,18 @@ function ContextSidebar({
     if (holder?.membership === "mirrored")
       setDrilled(holder.id);
   }, [activeDoc, drilled]);
-  const [moving, setMoving] = import_react48.useState(null);
-  const onAskMove = import_react48.useCallback((path) => setMoving(path), []);
-  const [focusPath, setFocusPath] = import_react48.useState(null);
-  const focused = import_react48.useCallback(() => setFocusPath(null), []);
-  const expectMove = import_react48.useRef(null);
-  import_react48.useEffect(() => {
+  const [moving, setMoving] = import_react49.useState(null);
+  const onAskMove = import_react49.useCallback((path) => setMoving(path), []);
+  const [focusPath, setFocusPath] = import_react49.useState(null);
+  const focused = import_react49.useCallback(() => setFocusPath(null), []);
+  const expectMove = import_react49.useRef(null);
+  import_react49.useEffect(() => {
     if (!moved || moved.path !== expectMove.current)
       return;
     expectMove.current = null;
     setFocusPath(moved.path);
   }, [moved]);
-  import_react48.useEffect(() => {
+  import_react49.useEffect(() => {
     if (!focusPath)
       return;
     if (entries.some((e) => entryPath(e) === focusPath))
@@ -73506,8 +73571,8 @@ function ContextSidebar({
       setDrilled(holder.id);
   }, [focusPath, entries]);
   const { confirm, dialog } = useConfirm();
-  const moves = import_react48.useRef(Promise.resolve());
-  const move = import_react48.useCallback((path, into) => {
+  const moves = import_react49.useRef(Promise.resolve());
+  const move = import_react49.useCallback((path, into) => {
     if (!beforeMove) {
       onStructure({ op: "move", path, into });
       return true;
@@ -73523,7 +73588,7 @@ function ContextSidebar({
     moves.current = asked.catch(() => {});
     return asked;
   }, [onStructure, beforeMove, beforeMoveTimeoutMs, uncheckedMoveNote, confirm]);
-  const moveToWorkspace = import_react48.useCallback((rows) => {
+  const moveToWorkspace = import_react49.useCallback((rows) => {
     if (!workspace)
       return;
     for (const r of rows) {
@@ -73534,7 +73599,7 @@ function ContextSidebar({
         move(r.path, workspace);
     }
   }, [workspace, move]);
-  const importOneImage = import_react48.useCallback(async (f, into) => {
+  const importOneImage = import_react49.useCallback(async (f, into) => {
     if (!importImage)
       return `${f.name}: this app does not take images.`;
     const dir = into ? { dir: into } : {};
@@ -73554,13 +73619,13 @@ function ContextSidebar({
       return r.kept && r.note ? `${f.name} was ${r.note}.` : null;
     return `${f.name} was not brought in: ${r.error}`;
   }, [importImage, confirm]);
-  const addWhereItLives = import_react48.useCallback((path) => {
+  const addWhereItLives = import_react49.useCallback((path) => {
     if (rowsShown(entriesRef.current, [path]).length > 0)
       onSelect?.([path]);
     else
       onAddPath(path);
   }, [onAddPath, onSelect]);
-  const beforeCopy = import_react48.useCallback(async (f, into, image) => {
+  const beforeCopy = import_react49.useCallback(async (f, into, image) => {
     if (!fileAt)
       return "copy";
     const there = joinPath(into, f.name);
@@ -73594,7 +73659,7 @@ function ContextSidebar({
     });
     return copy ? "copy" : "skip";
   }, [fileAt, userHome, confirm, addWhereItLives]);
-  const importDropped = import_react48.useCallback(({ files, folders }, into) => {
+  const importDropped = import_react49.useCallback(({ files, folders }, into) => {
     const { docs, images, svg, skipped } = splitDropped(files);
     setLocalNotice(dropNotice(skipped, folders, svg));
     (async () => {
@@ -73617,9 +73682,9 @@ function ContextSidebar({
         setLocalNotice(refused.join(" "));
     })();
   }, [onStructure, importOneImage, beforeCopy]);
-  const importFiles = import_react48.useCallback((dt, into) => importDropped(droppedFiles(dt), into), [importDropped]);
+  const importFiles = import_react49.useCallback((dt, into) => importDropped(droppedFiles(dt), into), [importDropped]);
   const asks = !workspace && askLocation ? askLocation : undefined;
-  const askAndCreate = import_react48.useCallback(async (what, extension, label) => {
+  const askAndCreate = import_react49.useCallback(async (what, extension, label) => {
     if (!asks)
       return;
     const name = what === "bundle" ? label ?? "bundle" : what;
@@ -73633,7 +73698,7 @@ function ContextSidebar({
     else
       onStructure({ op: "bundle.create", dir, ...extension ? { extension } : {} });
   }, [asks, onStructure]);
-  const importOnList = import_react48.useCallback((dt, into) => {
+  const importOnList = import_react49.useCallback((dt, into) => {
     if (into || !asks)
       return importFiles(dt, into);
     const dropped = droppedFiles(dt);
@@ -73649,7 +73714,7 @@ function ContextSidebar({
         importDropped(dropped, dir);
     });
   }, [asks, importFiles, importDropped, addWhereItLives]);
-  const askDelete = import_react48.useCallback(async (path) => {
+  const askDelete = import_react49.useCallback(async (path) => {
     if (!trashPreview || !onTrash)
       return;
     let pre;
@@ -73671,7 +73736,7 @@ function ContextSidebar({
       onTrash(pre.path);
   }, [trashPreview, onTrash, confirm]);
   const onDelete = trashPreview && onTrash ? askDelete : undefined;
-  const linkDrop = import_react48.useCallback(async (path, linkTo) => {
+  const linkDrop = import_react49.useCallback(async (path, linkTo) => {
     const ok = await confirm({
       title: "Nothing is dropped into a linked folder",
       message: `${baseName(path)} is a link${linkTo ? ` to ${tildify(linkTo, userHome)}` : ""}. What is dropped there would land outside this set. Open it as its own set, then drop there.`,
@@ -73687,10 +73752,10 @@ function ContextSidebar({
     else
       onDismissNotice?.();
   };
-  return /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime44.jsxs("div", {
     className: "flex min-h-0 flex-1 flex-col",
     children: [
-      drilledEntry ? /* @__PURE__ */ jsx_runtime43.jsx(SetView, {
+      drilledEntry ? /* @__PURE__ */ jsx_runtime44.jsx(SetView, {
         entry: drilledEntry,
         activeRel: activeDoc?.entryId === drilledEntry.id ? activeDoc.rel : null,
         activeRaw: activeDoc?.raw === true,
@@ -73718,7 +73783,7 @@ function ContextSidebar({
         onAddRef,
         onOpenAsSet: openAsSet,
         onLinkDrop: linkDrop
-      }) : /* @__PURE__ */ jsx_runtime43.jsx(ListView, {
+      }) : /* @__PURE__ */ jsx_runtime44.jsx(ListView, {
         entries,
         activeDoc,
         userHome,
@@ -73749,7 +73814,7 @@ function ContextSidebar({
         onAddRef
       }),
       dialog,
-      moving && /* @__PURE__ */ jsx_runtime43.jsx(MoveToDialog, {
+      moving && /* @__PURE__ */ jsx_runtime44.jsx(MoveToDialog, {
         path: moving,
         targets: moveTargets(entries, moving, workspace ?? null),
         userHome,
@@ -73763,26 +73828,26 @@ function ContextSidebar({
         },
         onClose: () => setMoving(null)
       }),
-      shown && /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+      shown && /* @__PURE__ */ jsx_runtime44.jsxs("div", {
         role: "alert",
         className: "mx-2 mb-1 flex items-start gap-2 rounded-md border border-danger/40 bg-danger/10 px-2 py-1.5 text-xs text-ink",
         children: [
-          /* @__PURE__ */ jsx_runtime43.jsx("span", {
+          /* @__PURE__ */ jsx_runtime44.jsx("span", {
             className: "min-w-0 flex-1 break-words",
             children: shown
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx("button", {
+          /* @__PURE__ */ jsx_runtime44.jsx("button", {
             type: "button",
             onClick: dismiss,
             "aria-label": "Dismiss",
             className: "shrink-0 text-ink-dim hover:text-ink",
-            children: /* @__PURE__ */ jsx_runtime43.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime44.jsx(X, {
               className: "size-3.5"
             })
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime43.jsx(AddPath, {
+      /* @__PURE__ */ jsx_runtime44.jsx(AddPath, {
         listDir,
         onAdd: onAddPath,
         onPick: (kind) => onPick(kind === "file" ? "context-file" : "context-folder")
@@ -73795,7 +73860,7 @@ function ToolButton({
   onClick,
   children
 }) {
-  return /* @__PURE__ */ jsx_runtime43.jsx(Button2, {
+  return /* @__PURE__ */ jsx_runtime44.jsx(Button2, {
     variant: "ghost",
     size: "icon-sm",
     onClick,
@@ -73809,10 +73874,10 @@ function NewBundleButtons({
   where,
   onStructure
 }) {
-  return bundleTypes().map((t) => /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+  return bundleTypes().map((t) => /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
     label: `New ${t.label}${where ?? ""}`,
     onClick: () => onStructure({ op: "bundle.create", dir, extension: t.extension }),
-    children: /* @__PURE__ */ jsx_runtime43.jsx(BundleIcon, {
+    children: /* @__PURE__ */ jsx_runtime44.jsx(BundleIcon, {
       type: t
     })
   }, t.extension));
@@ -73824,49 +73889,49 @@ function WorkspaceRow({
   onSetWorkspace,
   onStructure
 }) {
-  const [editing, setEditing] = import_react48.useState(false);
-  return /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+  const [editing, setEditing] = import_react49.useState(false);
+  return /* @__PURE__ */ jsx_runtime44.jsxs("div", {
     className: "shrink-0 border-b border-edge px-1.5 py-1",
     children: [
-      /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime44.jsxs("div", {
         className: "flex items-center gap-1",
         children: [
-          /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime44.jsxs("div", {
             className: "flex min-w-0 flex-1 flex-col px-1",
             title: workspace,
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx("span", {
+              /* @__PURE__ */ jsx_runtime44.jsx("span", {
                 className: "text-[11px] text-ink-faint",
                 children: "Workspace"
               }),
-              /* @__PURE__ */ jsx_runtime43.jsx("span", {
+              /* @__PURE__ */ jsx_runtime44.jsx("span", {
                 className: "truncate font-mono text-[11px] text-ink-dim",
                 children: shortPath(workspace, userHome)
               })
             ]
           }),
-          onSetWorkspace && /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+          onSetWorkspace && /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
             label: "Change the workspace folder",
             onClick: () => setEditing((v) => !v),
-            children: /* @__PURE__ */ jsx_runtime43.jsx(Pencil, {})
+            children: /* @__PURE__ */ jsx_runtime44.jsx(Pencil, {})
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+          /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
             label: "New document",
             onClick: () => onStructure({ op: "doc.create", dir: workspace }),
-            children: /* @__PURE__ */ jsx_runtime43.jsx(FilePlus, {})
+            children: /* @__PURE__ */ jsx_runtime44.jsx(FilePlus, {})
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+          /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
             label: "New set",
             onClick: () => onStructure({ op: "folder.create", dir: workspace }),
-            children: /* @__PURE__ */ jsx_runtime43.jsx(FolderPlus, {})
+            children: /* @__PURE__ */ jsx_runtime44.jsx(FolderPlus, {})
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx(NewBundleButtons, {
+          /* @__PURE__ */ jsx_runtime44.jsx(NewBundleButtons, {
             dir: workspace,
             onStructure
           })
         ]
       }),
-      editing && onSetWorkspace && /* @__PURE__ */ jsx_runtime43.jsx(AddPath, {
+      editing && onSetWorkspace && /* @__PURE__ */ jsx_runtime44.jsx(AddPath, {
         listDir,
         foldersOnly: true,
         autoFocus: true,
@@ -73889,8 +73954,8 @@ function RenameBox({
   whole = false,
   onDone
 }) {
-  const [value, setValue] = import_react48.useState(initial);
-  return /* @__PURE__ */ jsx_runtime43.jsx("input", {
+  const [value, setValue] = import_react49.useState(initial);
+  return /* @__PURE__ */ jsx_runtime44.jsx("input", {
     value,
     onChange: (e) => setValue(e.target.value),
     autoFocus: true,
@@ -73941,12 +74006,12 @@ function ListView({
   onFocused,
   onAskCreate
 }) {
-  const [menuFor, setMenuFor] = import_react48.useState(null);
+  const [menuFor, setMenuFor] = import_react49.useState(null);
   const { entries: rows, described } = foldListedSidecars(entries);
-  const [renaming, setRenaming] = import_react48.useState(null);
-  const [dropOn, setDropOn] = import_react48.useState(null);
-  const listRef = import_react48.useRef(null);
-  import_react48.useEffect(() => {
+  const [renaming, setRenaming] = import_react49.useState(null);
+  const [dropOn, setDropOn] = import_react49.useState(null);
+  const listRef = import_react49.useRef(null);
+  import_react49.useEffect(() => {
     if (!focusPath)
       return;
     const row = [...listRef.current?.querySelectorAll("[data-row-path]") ?? []].find((b) => b.dataset.rowPath === focusPath);
@@ -73955,7 +74020,7 @@ function ListView({
     row.focus();
     onFocused();
   }, [focusPath, entries, onFocused]);
-  import_react48.useEffect(() => {
+  import_react49.useEffect(() => {
     if (!renamePath)
       return;
     if (entries.some((e) => entryPath(e) === renamePath)) {
@@ -73980,23 +74045,23 @@ function ListView({
   const single = menuFor ? singleFile(menuFor) : null;
   const menuPath = menuFor ? entryPath(menuFor) : "";
   const menuSidecar = menuFor ? described.get(menuFor.id) : undefined;
-  const menu = /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuContent, {
+  const menu = /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuContent, {
     children: [
-      menuFor && single ? /* @__PURE__ */ jsx_runtime43.jsxs(jsx_runtime43.Fragment, {
+      menuFor && single ? /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+          /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
             onClick: () => onOpenDoc(menuFor, single.rel),
             children: [
-              single.kind === "image" ? /* @__PURE__ */ jsx_runtime43.jsx(Image, {}) : single.kind === "bundle" ? /* @__PURE__ */ jsx_runtime43.jsx(BundleIcon, {
+              single.kind === "image" ? /* @__PURE__ */ jsx_runtime44.jsx(Image, {}) : single.kind === "bundle" ? /* @__PURE__ */ jsx_runtime44.jsx(BundleIcon, {
                 type: bundleTypeOf(single.rel)
-              }) : /* @__PURE__ */ jsx_runtime43.jsx(FileText, {}),
+              }) : /* @__PURE__ */ jsx_runtime44.jsx(FileText, {}),
               "Open"
             ]
           }),
-          onAddRef && /* @__PURE__ */ jsx_runtime43.jsx(AddRefItem, {
+          onAddRef && /* @__PURE__ */ jsx_runtime44.jsx(AddRefItem, {
             onAdd: () => onAddRef(docPathOf(menuFor.root, single), nodeLabel(single))
           }),
-          single.kind === "image" && /* @__PURE__ */ jsx_runtime43.jsx(DescriptionItem, {
+          single.kind === "image" && /* @__PURE__ */ jsx_runtime44.jsx(DescriptionItem, {
             sidecar: menuSidecar?.id,
             onEdit: () => {
               const doc = menuSidecar ? singleFile(menuSidecar) : null;
@@ -74005,131 +74070,131 @@ function ListView({
             },
             onAsk: onAskDescribe ? () => onAskDescribe(menuPath) : undefined
           }),
-          /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+          /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
             onClick: () => setRenaming(menuPath),
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx(Pencil, {}),
+              /* @__PURE__ */ jsx_runtime44.jsx(Pencil, {}),
               "Rename"
             ]
           }),
-          (single.kind === "doc" || single.kind === "bundle") && /* @__PURE__ */ jsx_runtime43.jsx(DuplicateItem, {
+          (single.kind === "doc" || single.kind === "bundle") && /* @__PURE__ */ jsx_runtime44.jsx(DuplicateItem, {
             onDuplicate: () => onStructure({ op: "duplicate", path: menuPath })
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx(MoveToItem, {
+          /* @__PURE__ */ jsx_runtime44.jsx(MoveToItem, {
             onAsk: () => onAskMove(menuPath)
           })
         ]
-      }) : menuFor ? /* @__PURE__ */ jsx_runtime43.jsxs(jsx_runtime43.Fragment, {
+      }) : menuFor ? /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+          /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
             onClick: () => onDrill(menuFor),
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx(FolderTree, {}),
+              /* @__PURE__ */ jsx_runtime44.jsx(FolderTree, {}),
               "Open set"
             ]
           }),
-          menuFor.membership === "mirrored" && /* @__PURE__ */ jsx_runtime43.jsxs(jsx_runtime43.Fragment, {
+          menuFor.membership === "mirrored" && /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+              /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
                 onClick: () => onStructure({ op: "doc.create", dir: menuFor.root }),
                 children: [
-                  /* @__PURE__ */ jsx_runtime43.jsx(FilePlus, {}),
+                  /* @__PURE__ */ jsx_runtime44.jsx(FilePlus, {}),
                   "New document"
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+              /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
                 onClick: () => onStructure({ op: "folder.create", dir: menuFor.root }),
                 children: [
-                  /* @__PURE__ */ jsx_runtime43.jsx(FolderPlus, {}),
+                  /* @__PURE__ */ jsx_runtime44.jsx(FolderPlus, {}),
                   "New folder"
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime43.jsx(NewBundleItems, {
+              /* @__PURE__ */ jsx_runtime44.jsx(NewBundleItems, {
                 dir: menuFor.root,
                 onStructure
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+          /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
             onClick: () => setRenaming(menuPath),
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx(Pencil, {}),
+              /* @__PURE__ */ jsx_runtime44.jsx(Pencil, {}),
               "Rename"
             ]
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx(MoveToItem, {
+          /* @__PURE__ */ jsx_runtime44.jsx(MoveToItem, {
             onAsk: () => onAskMove(menuPath)
           })
         ]
-      }) : /* @__PURE__ */ jsx_runtime43.jsxs(jsx_runtime43.Fragment, {
+      }) : /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
         children: [
-          onAskCreate && /* @__PURE__ */ jsx_runtime43.jsxs(jsx_runtime43.Fragment, {
+          onAskCreate && /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+              /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
                 onClick: () => onAskCreate("document"),
                 children: [
-                  /* @__PURE__ */ jsx_runtime43.jsx(FilePlus, {}),
+                  /* @__PURE__ */ jsx_runtime44.jsx(FilePlus, {}),
                   "New document…"
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+              /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
                 onClick: () => onAskCreate("folder"),
                 children: [
-                  /* @__PURE__ */ jsx_runtime43.jsx(FolderPlus, {}),
+                  /* @__PURE__ */ jsx_runtime44.jsx(FolderPlus, {}),
                   "New folder…"
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime43.jsx(ContextMenuSeparator, {})
+              /* @__PURE__ */ jsx_runtime44.jsx(ContextMenuSeparator, {})
             ]
           }),
-          /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+          /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
             onClick: () => onPick("context-file"),
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx(FilePlus, {}),
+              /* @__PURE__ */ jsx_runtime44.jsx(FilePlus, {}),
               "Add documents…"
             ]
           }),
-          /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+          /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
             onClick: () => onPick("context-folder"),
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx(FolderPlus, {}),
+              /* @__PURE__ */ jsx_runtime44.jsx(FolderPlus, {}),
               "Add a folder…"
             ]
           })
         ]
       }),
-      menuFor && /* @__PURE__ */ jsx_runtime43.jsx(RevealItem, {
+      menuFor && /* @__PURE__ */ jsx_runtime44.jsx(RevealItem, {
         onReveal: () => onReveal(menuPath)
       }),
-      /* @__PURE__ */ jsx_runtime43.jsx(AppMenuItems, {
+      /* @__PURE__ */ jsx_runtime44.jsx(AppMenuItems, {
         actions: appActionsFor(menuFor ? { kind: "entry", path: menuPath, entry: menuFor } : { kind: "background", path: "" })
       }),
-      menuFor && /* @__PURE__ */ jsx_runtime43.jsxs(jsx_runtime43.Fragment, {
+      menuFor && /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime43.jsx(ContextMenuSeparator, {}),
-          /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuItem, {
+          /* @__PURE__ */ jsx_runtime44.jsx(ContextMenuSeparator, {}),
+          /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuItem, {
             variant: "destructive",
             onClick: () => onRemoveEntry(menuFor.id),
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx(X, {}),
+              /* @__PURE__ */ jsx_runtime44.jsx(X, {}),
               "Remove from context"
             ]
           })
         ]
       }),
-      menuFor && single && onDelete && /* @__PURE__ */ jsx_runtime43.jsx(DeleteItem, {
+      menuFor && single && onDelete && /* @__PURE__ */ jsx_runtime44.jsx(DeleteItem, {
         onDelete: () => onDelete(menuPath)
       })
     ]
   });
-  return /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenu, {
+  return /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenu, {
     onOpenChange: (open) => {
       if (!open)
         setMenuFor(null);
     },
     children: [
-      /* @__PURE__ */ jsx_runtime43.jsxs(ContextMenuTrigger2, {
-        render: /* @__PURE__ */ jsx_runtime43.jsx("div", {
+      /* @__PURE__ */ jsx_runtime44.jsxs(ContextMenuTrigger2, {
+        render: /* @__PURE__ */ jsx_runtime44.jsx("div", {
           onDragOver: (e) => {
             if (!acceptsDrag(e))
               return;
@@ -74144,37 +74209,37 @@ function ListView({
           className: cn("flex min-h-0 flex-1 flex-col", dropOn === "" && "bg-brand/8 ring-1 ring-brand/40 ring-inset")
         }),
         children: [
-          workspace !== null && /* @__PURE__ */ jsx_runtime43.jsx(WorkspaceRow, {
+          workspace !== null && /* @__PURE__ */ jsx_runtime44.jsx(WorkspaceRow, {
             workspace,
             userHome,
             listDir,
             onSetWorkspace,
             onStructure
           }),
-          /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime44.jsxs("div", {
             className: "flex shrink-0 items-center gap-0.5 px-1.5 pt-1",
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx("span", {
+              /* @__PURE__ */ jsx_runtime44.jsx("span", {
                 "data-slot": "drop-hint",
                 className: "min-w-0 flex-1 px-1 text-[11px] text-ink-faint",
                 children: workspace !== null ? "Drop documents or images here to copy them into the workspace" : onAskCreate ? "Drop files, then choose where they go" : "Drop documents or images here to copy them in"
               }),
-              onAskCreate && /* @__PURE__ */ jsx_runtime43.jsxs(jsx_runtime43.Fragment, {
+              onAskCreate && /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
                 children: [
-                  /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+                  /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
                     label: "New document…",
                     onClick: () => onAskCreate("document"),
-                    children: /* @__PURE__ */ jsx_runtime43.jsx(FilePlus, {})
+                    children: /* @__PURE__ */ jsx_runtime44.jsx(FilePlus, {})
                   }),
-                  /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+                  /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
                     label: "New folder…",
                     onClick: () => onAskCreate("folder"),
-                    children: /* @__PURE__ */ jsx_runtime43.jsx(FolderPlus, {})
+                    children: /* @__PURE__ */ jsx_runtime44.jsx(FolderPlus, {})
                   }),
-                  bundleTypes().map((t) => /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+                  bundleTypes().map((t) => /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
                     label: `New ${t.label}…`,
                     onClick: () => onAskCreate("bundle", t.extension, t.label),
-                    children: /* @__PURE__ */ jsx_runtime43.jsx(BundleIcon, {
+                    children: /* @__PURE__ */ jsx_runtime44.jsx(BundleIcon, {
                       type: t
                     })
                   }, t.extension))
@@ -74182,23 +74247,23 @@ function ListView({
               })
             ]
           }),
-          rows.length === 0 ? /* @__PURE__ */ jsx_runtime43.jsx(Empty, {
+          rows.length === 0 ? /* @__PURE__ */ jsx_runtime44.jsx(Empty, {
             className: "flex-1",
-            children: /* @__PURE__ */ jsx_runtime43.jsxs(EmptyHeader, {
+            children: /* @__PURE__ */ jsx_runtime44.jsxs(EmptyHeader, {
               children: [
-                /* @__PURE__ */ jsx_runtime43.jsx(EmptyMedia, {
+                /* @__PURE__ */ jsx_runtime44.jsx(EmptyMedia, {
                   variant: "icon",
-                  children: /* @__PURE__ */ jsx_runtime43.jsx(FolderTree, {})
+                  children: /* @__PURE__ */ jsx_runtime44.jsx(FolderTree, {})
                 }),
-                /* @__PURE__ */ jsx_runtime43.jsx(EmptyTitle, {
+                /* @__PURE__ */ jsx_runtime44.jsx(EmptyTitle, {
                   children: "No context yet"
                 }),
-                /* @__PURE__ */ jsx_runtime43.jsx(EmptyDescription, {
+                /* @__PURE__ */ jsx_runtime44.jsx(EmptyDescription, {
                   children: onAskCreate ? "Add a markdown file, an image or a folder by path below, or ask the agent to add one. A document or image dropped here is copied into a set you choose." : "Add a markdown file, an image or a folder by path below, drop documents or images here to copy them in, or ask the agent to add one."
                 })
               ]
             })
-          }) : /* @__PURE__ */ jsx_runtime43.jsx("ul", {
+          }) : /* @__PURE__ */ jsx_runtime44.jsx("ul", {
             ref: listRef,
             className: "flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1.5",
             "aria-label": "Context",
@@ -74214,19 +74279,19 @@ function ListView({
               const where = shortPath(entry.root, userHome);
               const name = only ? nodeLabel(only) : entry.label;
               const badge = only ? badgeFor(docPathOf(entry.root, only)) : folderBadgeFor(entryPath(entry));
-              const icon = only ? /* @__PURE__ */ jsx_runtime43.jsx(DocIcon, {
+              const icon = only ? /* @__PURE__ */ jsx_runtime44.jsx(DocIcon, {
                 name: only.rel,
                 className: cn("size-4 shrink-0", isActiveDoc ? "text-selected" : "text-ink-faint")
-              }) : /* @__PURE__ */ jsx_runtime43.jsx(FolderTree, {
+              }) : /* @__PURE__ */ jsx_runtime44.jsx(FolderTree, {
                 "aria-hidden": true,
                 className: cn("size-4 shrink-0", holdsActive ? "text-selected" : "text-ink-faint")
               });
               if (renaming === full) {
-                return /* @__PURE__ */ jsx_runtime43.jsxs("li", {
+                return /* @__PURE__ */ jsx_runtime44.jsxs("li", {
                   className: "flex items-center gap-2 rounded-md bg-surface-raised px-2 py-1.5",
                   children: [
                     icon,
-                    /* @__PURE__ */ jsx_runtime43.jsx(RenameBox, {
+                    /* @__PURE__ */ jsx_runtime44.jsx(RenameBox, {
                       initial: name,
                       whole: only?.kind === "bundle",
                       onDone: (next) => {
@@ -74238,8 +74303,8 @@ function ListView({
                   ]
                 }, entry.id);
               }
-              return /* @__PURE__ */ jsx_runtime43.jsx("li", {
-                children: /* @__PURE__ */ jsx_runtime43.jsxs("button", {
+              return /* @__PURE__ */ jsx_runtime44.jsx("li", {
+                children: /* @__PURE__ */ jsx_runtime44.jsxs("button", {
                   type: "button",
                   "data-row-path": full,
                   draggable: true,
@@ -74274,56 +74339,56 @@ function ListView({
                   className: cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none", "hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-ring/60", (isActiveDoc || holdsActive && !only) && "bg-selected/15", dropOn === entry.id && "bg-brand/15 ring-1 ring-brand/50 ring-inset"),
                   children: [
                     icon,
-                    /* @__PURE__ */ jsx_runtime43.jsxs("span", {
+                    /* @__PURE__ */ jsx_runtime44.jsxs("span", {
                       className: "flex min-w-0 flex-1 flex-col",
                       children: [
-                        /* @__PURE__ */ jsx_runtime43.jsx("span", {
+                        /* @__PURE__ */ jsx_runtime44.jsx("span", {
                           className: cn("truncate text-sm", isActiveDoc ? "font-medium text-ink" : "text-ink"),
                           children: name
                         }),
-                        /* @__PURE__ */ jsx_runtime43.jsxs("span", {
+                        /* @__PURE__ */ jsx_runtime44.jsxs("span", {
                           className: "flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-ink-dim",
                           children: [
-                            sidecar && /* @__PURE__ */ jsx_runtime43.jsx(DescribedMark, {}),
-                            entry.truncated && /* @__PURE__ */ jsx_runtime43.jsx(TruncatedBadge, {}),
-                            !only && /* @__PURE__ */ jsx_runtime43.jsxs("span", {
+                            sidecar && /* @__PURE__ */ jsx_runtime44.jsx(DescribedMark, {}),
+                            entry.truncated && /* @__PURE__ */ jsx_runtime44.jsx(TruncatedBadge, {}),
+                            !only && /* @__PURE__ */ jsx_runtime44.jsxs("span", {
                               "data-slot": "set-counts",
                               title: countsInWords(docCount, imageCount),
                               className: "flex shrink-0 items-center gap-1.5",
                               children: [
-                                /* @__PURE__ */ jsx_runtime43.jsx("span", {
+                                /* @__PURE__ */ jsx_runtime44.jsx("span", {
                                   className: "sr-only",
                                   children: countsInWords(docCount, imageCount)
                                 }),
-                                /* @__PURE__ */ jsx_runtime43.jsxs("span", {
+                                /* @__PURE__ */ jsx_runtime44.jsxs("span", {
                                   "aria-hidden": true,
                                   className: "flex items-center gap-0.5",
                                   children: [
-                                    /* @__PURE__ */ jsx_runtime43.jsx(FileText, {
+                                    /* @__PURE__ */ jsx_runtime44.jsx(FileText, {
                                       "aria-hidden": true,
                                       className: "size-3"
                                     }),
                                     docCount
                                   ]
                                 }),
-                                imageCount > 0 && /* @__PURE__ */ jsx_runtime43.jsxs("span", {
+                                imageCount > 0 && /* @__PURE__ */ jsx_runtime44.jsxs("span", {
                                   "aria-hidden": true,
                                   className: "flex items-center gap-0.5",
                                   children: [
-                                    /* @__PURE__ */ jsx_runtime43.jsx(Image, {
+                                    /* @__PURE__ */ jsx_runtime44.jsx(Image, {
                                       "aria-hidden": true,
                                       className: "size-3"
                                     }),
                                     imageCount
                                   ]
                                 }),
-                                /* @__PURE__ */ jsx_runtime43.jsx("span", {
+                                /* @__PURE__ */ jsx_runtime44.jsx("span", {
                                   "aria-hidden": true,
                                   children: "·"
                                 })
                               ]
                             }),
-                            /* @__PURE__ */ jsx_runtime43.jsx("span", {
+                            /* @__PURE__ */ jsx_runtime44.jsx("span", {
                               className: "truncate",
                               children: where
                             })
@@ -74331,11 +74396,11 @@ function ListView({
                         })
                       ]
                     }),
-                    badge && /* @__PURE__ */ jsx_runtime43.jsx("span", {
+                    badge && /* @__PURE__ */ jsx_runtime44.jsx("span", {
                       className: "flex shrink-0 items-center",
                       children: badge
                     }),
-                    only?.kind === "image" && thumbFor && /* @__PURE__ */ jsx_runtime43.jsx(ImagePeek, {
+                    only?.kind === "image" && thumbFor && /* @__PURE__ */ jsx_runtime44.jsx(ImagePeek, {
                       src: thumbFor(full)
                     })
                   ]
@@ -74378,24 +74443,24 @@ function SetView({
   onOpenAsSet,
   onLinkDrop
 }) {
-  const [backDrop, setBackDrop] = import_react48.useState(false);
-  const spring = import_react48.useRef(null);
+  const [backDrop, setBackDrop] = import_react49.useState(false);
+  const spring = import_react49.useRef(null);
   const unspring = () => {
     if (spring.current)
       clearTimeout(spring.current);
     spring.current = null;
   };
-  import_react48.useEffect(() => () => {
+  import_react49.useEffect(() => () => {
     if (spring.current)
       clearTimeout(spring.current);
   }, []);
-  return /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime44.jsxs("div", {
     className: "flex min-h-0 flex-1 flex-col",
     children: [
-      /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime44.jsxs("div", {
         className: "flex shrink-0 items-center gap-1 border-b border-edge px-1.5 py-1",
         children: [
-          /* @__PURE__ */ jsx_runtime43.jsx(Button2, {
+          /* @__PURE__ */ jsx_runtime44.jsx(Button2, {
             variant: "ghost",
             size: "icon-sm",
             onClick: onBack,
@@ -74424,42 +74489,42 @@ function SetView({
               onMoveToWorkspace(readRowDrag(e.dataTransfer) ?? []);
             },
             className: cn(backDrop && "bg-brand/15 ring-1 ring-brand/50 ring-inset"),
-            children: /* @__PURE__ */ jsx_runtime43.jsx(ArrowLeft, {})
+            children: /* @__PURE__ */ jsx_runtime44.jsx(ArrowLeft, {})
           }),
-          /* @__PURE__ */ jsx_runtime43.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime44.jsxs("div", {
             className: "flex min-w-0 flex-1 flex-col",
             children: [
-              /* @__PURE__ */ jsx_runtime43.jsx("span", {
+              /* @__PURE__ */ jsx_runtime44.jsx("span", {
                 className: "truncate text-sm font-medium text-ink",
                 children: entry.label
               }),
-              /* @__PURE__ */ jsx_runtime43.jsxs("span", {
+              /* @__PURE__ */ jsx_runtime44.jsxs("span", {
                 className: "flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px] text-ink-dim",
                 title: entry.root,
                 children: [
-                  entry.truncated && /* @__PURE__ */ jsx_runtime43.jsx(TruncatedBadge, {}),
+                  entry.truncated && /* @__PURE__ */ jsx_runtime44.jsx(TruncatedBadge, {}),
                   shortPath(entry.root, userHome)
                 ]
               })
             ]
           }),
           folderBadgeFor(entryPath(entry)),
-          /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+          /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
             label: "New document in this set",
             onClick: () => onStructure({ op: "doc.create", dir: entry.root }),
-            children: /* @__PURE__ */ jsx_runtime43.jsx(FilePlus, {})
+            children: /* @__PURE__ */ jsx_runtime44.jsx(FilePlus, {})
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx(ToolButton, {
+          /* @__PURE__ */ jsx_runtime44.jsx(ToolButton, {
             label: "New folder in this set",
             onClick: () => onStructure({ op: "folder.create", dir: entry.root }),
-            children: /* @__PURE__ */ jsx_runtime43.jsx(FolderPlus, {})
+            children: /* @__PURE__ */ jsx_runtime44.jsx(FolderPlus, {})
           }),
-          /* @__PURE__ */ jsx_runtime43.jsx(NewBundleButtons, {
+          /* @__PURE__ */ jsx_runtime44.jsx(NewBundleButtons, {
             dir: entry.root,
             where: " in this set",
             onStructure
           }),
-          appActionsFor({ kind: "entry", path: entryPath(entry), entry }).filter((a) => a.header && a.icon).map((a) => /* @__PURE__ */ jsx_runtime43.jsx(Button2, {
+          appActionsFor({ kind: "entry", path: entryPath(entry), entry }).filter((a) => a.header && a.icon).map((a) => /* @__PURE__ */ jsx_runtime44.jsx(Button2, {
             variant: a.destructive ? "destructive" : "ghost",
             size: "icon-sm",
             "data-action": a.id,
@@ -74472,9 +74537,9 @@ function SetView({
           }, a.id))
         ]
       }),
-      /* @__PURE__ */ jsx_runtime43.jsx("div", {
+      /* @__PURE__ */ jsx_runtime44.jsx("div", {
         className: "flex min-h-0 flex-1 flex-col overflow-auto px-1",
-        children: /* @__PURE__ */ jsx_runtime43.jsx(EntryTree, {
+        children: /* @__PURE__ */ jsx_runtime44.jsx(EntryTree, {
           entry,
           activeRel,
           activeRaw,
@@ -74508,7 +74573,7 @@ function SetView({
 }
 
 // src/kit/context/HistoryArrows.tsx
-var jsx_runtime44 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime45 = __toESM(require_jsx_runtime(), 1);
 function HistoryArrows({
   history,
   display,
@@ -74520,9 +74585,9 @@ function HistoryArrows({
   const many = (deletes?.also?.length ?? 0) > 0;
   const named = deletes ? listed([deletes.path, ...deletes.also ?? []].map(display)) : "";
   const undoTitle = history.canUndo ? deletes ? `Undo: ${history.undoLabel} — this deletes ${named}` : `Undo: ${history.undoLabel}` : "Nothing to undo in the context";
-  return /* @__PURE__ */ jsx_runtime44.jsxs(jsx_runtime44.Fragment, {
+  return /* @__PURE__ */ jsx_runtime45.jsxs(jsx_runtime45.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime44.jsx("button", {
+      /* @__PURE__ */ jsx_runtime45.jsx("button", {
         type: "button",
         "aria-label": undoTitle,
         "data-action": "history-undo",
@@ -74546,19 +74611,19 @@ function HistoryArrows({
             onUndo(true);
         },
         className: cn("flex size-6 items-center justify-center rounded-sm outline-none", "text-ink-faint hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", "disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:text-ink-faint", deletes && history.canUndo && "text-attention hover:text-attention"),
-        children: /* @__PURE__ */ jsx_runtime44.jsx(Undo2, {
+        children: /* @__PURE__ */ jsx_runtime45.jsx(Undo2, {
           "aria-hidden": true,
           className: "size-3.5"
         })
       }),
-      /* @__PURE__ */ jsx_runtime44.jsx("button", {
+      /* @__PURE__ */ jsx_runtime45.jsx("button", {
         type: "button",
         "aria-label": history.canRedo ? `Redo: ${history.redoLabel}` : "Nothing to redo in the context",
         title: history.canRedo ? `Redo: ${history.redoLabel}` : "Nothing to redo in the context",
         disabled: !history.canRedo,
         onClick: () => onRedo(),
         className: cn("flex size-6 items-center justify-center rounded-sm outline-none", "text-ink-faint hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", "disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:text-ink-faint"),
-        children: /* @__PURE__ */ jsx_runtime44.jsx(Redo2, {
+        children: /* @__PURE__ */ jsx_runtime45.jsx(Redo2, {
           "aria-hidden": true,
           className: "size-3.5"
         })
@@ -74574,8 +74639,8 @@ function listed(names) {
 }
 
 // src/kit/context/RelinkBar.tsx
-var import_react49 = __toESM(require_react(), 1);
-var jsx_runtime45 = __toESM(require_jsx_runtime(), 1);
+var import_react50 = __toESM(require_react(), 1);
+var jsx_runtime46 = __toESM(require_jsx_runtime(), 1);
 var plural2 = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function RelinkBar({
   offer,
@@ -74583,8 +74648,8 @@ function RelinkBar({
   onLeave,
   focusAfter
 }) {
-  const [shown, setShown] = import_react49.useState(false);
-  const bar = import_react49.useRef(null);
+  const [shown, setShown] = import_react50.useState(false);
+  const bar = import_react50.useRef(null);
   const links = plural2(offer.count, "link");
   const answer = (act) => () => {
     const inside = bar.current?.contains(document.activeElement) ?? false;
@@ -74592,13 +74657,13 @@ function RelinkBar({
     if (inside)
       focusAfter?.();
   };
-  return /* @__PURE__ */ jsx_runtime45.jsxs("section", {
+  return /* @__PURE__ */ jsx_runtime46.jsxs("section", {
     ref: bar,
     "data-slot": "relink-bar",
     "aria-label": "Links to update",
     className: "mx-2 mb-2 rounded-md border border-attention/50 bg-surface-raised px-2.5 py-2 text-xs text-ink",
     children: [
-      /* @__PURE__ */ jsx_runtime45.jsxs("p", {
+      /* @__PURE__ */ jsx_runtime46.jsxs("p", {
         children: [
           links,
           " in ",
@@ -74606,7 +74671,7 @@ function RelinkBar({
           " still ",
           offer.count === 1 ? "points" : "point",
           " at where ",
-          /* @__PURE__ */ jsx_runtime45.jsx("span", {
+          /* @__PURE__ */ jsx_runtime46.jsx("span", {
             className: "font-medium",
             children: offer.what
           }),
@@ -74615,10 +74680,10 @@ function RelinkBar({
           "."
         ]
       }),
-      /* @__PURE__ */ jsx_runtime45.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime46.jsxs("div", {
         className: "mt-1.5 flex flex-wrap gap-1.5",
         children: [
-          /* @__PURE__ */ jsx_runtime45.jsxs(Button2, {
+          /* @__PURE__ */ jsx_runtime46.jsxs(Button2, {
             size: "xs",
             onClick: answer(onUpdate),
             "data-action": "relink-update",
@@ -74627,7 +74692,7 @@ function RelinkBar({
               links
             ]
           }),
-          /* @__PURE__ */ jsx_runtime45.jsx(Button2, {
+          /* @__PURE__ */ jsx_runtime46.jsx(Button2, {
             size: "xs",
             variant: "ghost",
             "aria-expanded": shown,
@@ -74635,7 +74700,7 @@ function RelinkBar({
             "data-action": "relink-show",
             children: shown ? "Hide" : "Show"
           }),
-          /* @__PURE__ */ jsx_runtime45.jsx(Button2, {
+          /* @__PURE__ */ jsx_runtime46.jsx(Button2, {
             size: "xs",
             variant: "ghost",
             onClick: answer(onLeave),
@@ -74644,29 +74709,29 @@ function RelinkBar({
           })
         ]
       }),
-      shown && /* @__PURE__ */ jsx_runtime45.jsxs("ul", {
+      shown && /* @__PURE__ */ jsx_runtime46.jsxs("ul", {
         "data-slot": "relink-list",
         className: "mt-2 max-h-48 space-y-1.5 overflow-y-auto",
         children: [
-          offer.docs.map((d) => /* @__PURE__ */ jsx_runtime45.jsxs("li", {
+          offer.docs.map((d) => /* @__PURE__ */ jsx_runtime46.jsxs("li", {
             children: [
-              /* @__PURE__ */ jsx_runtime45.jsx("div", {
+              /* @__PURE__ */ jsx_runtime46.jsx("div", {
                 className: "truncate font-medium",
                 title: d.path,
                 children: d.noun ? `the ${d.noun} ${d.shown}` : d.shown
               }),
-              /* @__PURE__ */ jsx_runtime45.jsx("ul", {
+              /* @__PURE__ */ jsx_runtime46.jsx("ul", {
                 className: "space-y-0.5 pl-2 text-ink-faint",
-                children: d.fixes.map((f, i) => /* @__PURE__ */ jsx_runtime45.jsxs("li", {
+                children: d.fixes.map((f, i) => /* @__PURE__ */ jsx_runtime46.jsxs("li", {
                   className: "break-all",
                   children: [
                     d.noun ? "" : `line ${f.line}: `,
                     f.label && d.noun ? `${f.label}: ` : "",
-                    /* @__PURE__ */ jsx_runtime45.jsx("code", {
+                    /* @__PURE__ */ jsx_runtime46.jsx("code", {
                       children: f.from
                     }),
                     " → ",
-                    /* @__PURE__ */ jsx_runtime45.jsx("code", {
+                    /* @__PURE__ */ jsx_runtime46.jsx("code", {
                       className: "text-ink",
                       children: f.to
                     })
@@ -74675,10 +74740,10 @@ function RelinkBar({
               })
             ]
           }, d.path)),
-          offer.wiki.map((w, i) => /* @__PURE__ */ jsx_runtime45.jsxs("li", {
+          offer.wiki.map((w, i) => /* @__PURE__ */ jsx_runtime46.jsxs("li", {
             className: "break-all text-ink-faint",
             children: [
-              /* @__PURE__ */ jsx_runtime45.jsx("span", {
+              /* @__PURE__ */ jsx_runtime46.jsx("span", {
                 className: "font-medium text-ink",
                 children: w.shown
               }),
@@ -74686,7 +74751,7 @@ function RelinkBar({
               w.line,
               ":",
               " ",
-              /* @__PURE__ */ jsx_runtime45.jsxs("code", {
+              /* @__PURE__ */ jsx_runtime46.jsxs("code", {
                 children: [
                   "[[",
                   w.raw,
@@ -74721,8 +74786,8 @@ var THEME_PREPAINT = `(() => {
 })();`;
 
 // src/kit/shell/ColumnChrome.tsx
-var import_react50 = __toESM(require_react(), 1);
-var jsx_runtime46 = __toESM(require_jsx_runtime(), 1);
+var import_react51 = __toESM(require_react(), 1);
+var jsx_runtime47 = __toESM(require_jsx_runtime(), 1);
 var FLOAT_INPUT = '[data-slot="floating-composer"] [data-slot="composer-input"]';
 var COLUMN_INPUT = '[data-pane="chat"] [data-slot="composer-input"]';
 function ColumnButton({
@@ -74734,11 +74799,11 @@ function ColumnButton({
   className,
   children
 }) {
-  const whyId = import_react50.useId();
+  const whyId = import_react51.useId();
   const why = disabled ? disabledReason : undefined;
-  return /* @__PURE__ */ jsx_runtime46.jsxs(jsx_runtime46.Fragment, {
+  return /* @__PURE__ */ jsx_runtime47.jsxs(jsx_runtime47.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime46.jsx("button", {
+      /* @__PURE__ */ jsx_runtime47.jsx("button", {
         type: "button",
         onClick: () => {
           if (!why)
@@ -74752,7 +74817,7 @@ function ColumnButton({
         className: cn("flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-faint outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-40 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed [&_svg]:size-3.5", className),
         children
       }),
-      /* @__PURE__ */ jsx_runtime46.jsx(DisabledReason, {
+      /* @__PURE__ */ jsx_runtime47.jsx(DisabledReason, {
         reason: why,
         id: whyId
       })
@@ -74764,15 +74829,15 @@ function Rail({
   below,
   children
 }) {
-  return /* @__PURE__ */ jsx_runtime46.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime47.jsxs("div", {
     "data-slot": "column-rail",
     className: "flex min-h-0 flex-1 flex-col",
     children: [
-      /* @__PURE__ */ jsx_runtime46.jsx("div", {
+      /* @__PURE__ */ jsx_runtime47.jsx("div", {
         className: cn("flex h-9 shrink-0 items-center justify-center border-b", quiet ? `${QUIET_GROUP} border-transparent` : "border-edge"),
         children
       }),
-      below && /* @__PURE__ */ jsx_runtime46.jsx("div", {
+      below && /* @__PURE__ */ jsx_runtime47.jsx("div", {
         className: "flex shrink-0 justify-center",
         children: below
       })
@@ -74863,7 +74928,7 @@ function floatOnRail(collapsed, closed) {
 }
 
 // src/kit/shell/ChatColumn.tsx
-var jsx_runtime47 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime48 = __toESM(require_jsx_runtime(), 1);
 function ChatColumn({
   chatPanel,
   collapsed,
@@ -74880,7 +74945,7 @@ function ChatColumn({
   activePanel,
   storageKey
 }) {
-  return /* @__PURE__ */ jsx_runtime47.jsxs(ResizablePanel, {
+  return /* @__PURE__ */ jsx_runtime48.jsxs(ResizablePanel, {
     id: "chat",
     panelRef: chatPanel,
     collapsible: true,
@@ -74889,15 +74954,15 @@ function ChatColumn({
     collapsedSize: `${RAIL_PX}px`,
     className: "flex flex-col bg-surface",
     children: [
-      collapsed.chat && /* @__PURE__ */ jsx_runtime47.jsx(Rail, {
+      collapsed.chat && /* @__PURE__ */ jsx_runtime48.jsx(Rail, {
         quiet,
-        below: (floatIcon || chatUnseen) && /* @__PURE__ */ jsx_runtime47.jsxs("div", {
+        below: (floatIcon || chatUnseen) && /* @__PURE__ */ jsx_runtime48.jsxs("div", {
           className: "flex flex-col items-center",
           children: [
-            floatIcon && /* @__PURE__ */ jsx_runtime47.jsxs("span", {
+            floatIcon && /* @__PURE__ */ jsx_runtime48.jsxs("span", {
               className: "relative flex",
               children: [
-                /* @__PURE__ */ jsx_runtime47.jsx(ColumnButton, {
+                /* @__PURE__ */ jsx_runtime48.jsx(ColumnButton, {
                   label: composerWaiting ? `Show the composer (${composerWaiting.label})` : "Show the composer",
                   control: "chat-float-show",
                   onClick: () => {
@@ -74905,20 +74970,20 @@ function ChatColumn({
                     focusNext.current = FLOAT_INPUT;
                   },
                   className: fade,
-                  children: /* @__PURE__ */ jsx_runtime47.jsx(MessageSquare, {
+                  children: /* @__PURE__ */ jsx_runtime48.jsx(MessageSquare, {
                     "aria-hidden": true
                   })
                 }),
-                composerWaiting && /* @__PURE__ */ jsx_runtime47.jsx("span", {
+                composerWaiting && /* @__PURE__ */ jsx_runtime48.jsx("span", {
                   "aria-hidden": true,
                   "data-slot": "chat-rail-waiting",
                   className: "pointer-events-none absolute top-0.5 right-0.5 flex",
-                  children: /* @__PURE__ */ jsx_runtime47.jsx(WaitingDot, {
+                  children: /* @__PURE__ */ jsx_runtime48.jsx(WaitingDot, {
                     badge: composerWaiting.badge,
                     label: composerWaiting.label
                   })
                 }),
-                /* @__PURE__ */ jsx_runtime47.jsx("span", {
+                /* @__PURE__ */ jsx_runtime48.jsx("span", {
                   "aria-live": "polite",
                   "aria-atomic": "true",
                   "data-slot": "chat-rail-waiting-live",
@@ -74927,7 +74992,7 @@ function ChatColumn({
                 })
               ]
             }),
-            chatUnseen && /* @__PURE__ */ jsx_runtime47.jsx("button", {
+            chatUnseen && /* @__PURE__ */ jsx_runtime48.jsx("button", {
               type: "button",
               "data-slot": "chat-unseen",
               "aria-label": "Open the conversation: the agent has said something new",
@@ -74937,34 +75002,34 @@ function ChatColumn({
                 toggleFrom("chat", "expand");
               },
               className: "flex size-6 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-              children: /* @__PURE__ */ jsx_runtime47.jsx("span", {
+              children: /* @__PURE__ */ jsx_runtime48.jsx("span", {
                 "aria-hidden": true,
                 className: "size-2 rounded-full bg-attention"
               })
             })
           ]
         }),
-        children: /* @__PURE__ */ jsx_runtime47.jsx(ColumnButton, {
+        children: /* @__PURE__ */ jsx_runtime48.jsx(ColumnButton, {
           label: chatUnseen ? "Reopen the conversation column: the agent has said something new" : "Reopen the conversation column",
           control: "chat-reopen",
           onClick: () => toggleFrom("chat", "expand"),
           className: fade,
-          children: /* @__PURE__ */ jsx_runtime47.jsx(PanelRightOpen, {
+          children: /* @__PURE__ */ jsx_runtime48.jsx(PanelRightOpen, {
             "aria-hidden": true
           })
         })
       }),
-      /* @__PURE__ */ jsx_runtime47.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime48.jsxs("div", {
         "data-pane": "chat",
         tabIndex: -1,
         inert: collapsed.chat,
         hidden: collapsed.chat,
         className: cn("min-h-0 flex-1 flex-col outline-none", collapsed.chat ? "hidden" : "flex"),
         children: [
-          /* @__PURE__ */ jsx_runtime47.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime48.jsxs("div", {
             className: "flex min-h-9 shrink-0 items-center gap-0.5 border-b border-edge px-2 py-1",
             children: [
-              /* @__PURE__ */ jsx_runtime47.jsx("div", {
+              /* @__PURE__ */ jsx_runtime48.jsx("div", {
                 role: "tablist",
                 "aria-label": "Conversation column",
                 className: "flex min-w-0 flex-1 flex-wrap items-center gap-0.5 overflow-hidden",
@@ -74977,7 +75042,7 @@ function ChatColumn({
                   setPanelId(to.id);
                   requestAnimationFrame(() => document.getElementById(`${storageKey}-tab-${to.id}`)?.focus());
                 },
-                children: tabs.map((p) => /* @__PURE__ */ jsx_runtime47.jsx("button", {
+                children: tabs.map((p) => /* @__PURE__ */ jsx_runtime48.jsx("button", {
                   id: `${storageKey}-tab-${p.id}`,
                   type: "button",
                   role: "tab",
@@ -74989,20 +75054,20 @@ function ChatColumn({
                   children: p.label
                 }, p.id))
               }),
-              /* @__PURE__ */ jsx_runtime47.jsx("div", {
+              /* @__PURE__ */ jsx_runtime48.jsx("div", {
                 className: "shrink-0",
-                children: /* @__PURE__ */ jsx_runtime47.jsx(ColumnButton, {
+                children: /* @__PURE__ */ jsx_runtime48.jsx(ColumnButton, {
                   label: "Collapse the conversation column",
                   control: "chat-collapse",
                   onClick: () => toggleFrom("chat", "collapse"),
-                  children: /* @__PURE__ */ jsx_runtime47.jsx(PanelRightClose, {
+                  children: /* @__PURE__ */ jsx_runtime48.jsx(PanelRightClose, {
                     "aria-hidden": true
                   })
                 })
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime47.jsx("div", {
+          /* @__PURE__ */ jsx_runtime48.jsx("div", {
             id: `${storageKey}-tabpanel`,
             role: "tabpanel",
             "aria-labelledby": `${storageKey}-tab-${activePanel.id}`,
@@ -75016,8 +75081,8 @@ function ChatColumn({
 }
 
 // src/kit/shell/ImageDescription.tsx
-var import_react51 = __toESM(require_react(), 1);
-var jsx_runtime48 = __toESM(require_jsx_runtime(), 1);
+var import_react52 = __toESM(require_react(), 1);
+var jsx_runtime49 = __toESM(require_jsx_runtime(), 1);
 var ICON = { user: Upload, web: Globe };
 function paragraphs(body) {
   return body.split(/\n[ \t]*\n/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -75026,17 +75091,17 @@ function openPage(href) {
   window.open(href, "_blank", "noopener,noreferrer");
 }
 function OriginMark({ description }) {
-  const [open, setOpen] = import_react51.useState(false);
+  const [open, setOpen] = import_react52.useState(false);
   const source = description.source;
   const amber = description.licenceUnknown === true;
   const Icon = source ? ICON[source] : TriangleAlert;
   const label = source ? `${SOURCE_LABEL[source]}${amber ? ", licence unknown" : ""}` : description.sourceWritten ? `Origin "${description.sourceWritten}" is not one of ${IMAGE_SOURCES.join(" or ")}` : "Origin not recorded";
   const page = source === "web" ? description.page : undefined;
-  return /* @__PURE__ */ jsx_runtime48.jsxs(Popover, {
+  return /* @__PURE__ */ jsx_runtime49.jsxs(Popover, {
     open,
     onOpenChange: setOpen,
     children: [
-      /* @__PURE__ */ jsx_runtime48.jsx(PopoverTrigger2, {
+      /* @__PURE__ */ jsx_runtime49.jsx(PopoverTrigger2, {
         openOnHover: true,
         delay: 150,
         "data-slot": "origin-mark",
@@ -75045,58 +75110,58 @@ function OriginMark({ description }) {
         "aria-label": page ? `${label}: open the source page` : `${label}: show where it came from`,
         onClick: page ? () => openPage(page) : undefined,
         className: cn("flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/60", amber ? "bg-attention/15 text-attention ring-1 ring-attention/30 ring-inset hover:bg-attention/25" : source ? "text-ink-dim hover:bg-surface-raised hover:text-ink" : "text-ink-faint hover:bg-surface-raised"),
-        children: /* @__PURE__ */ jsx_runtime48.jsx(Icon, {
+        children: /* @__PURE__ */ jsx_runtime49.jsx(Icon, {
           "aria-hidden": true,
           className: "size-3.5"
         })
       }),
-      /* @__PURE__ */ jsx_runtime48.jsxs(PopoverContent, {
+      /* @__PURE__ */ jsx_runtime49.jsxs(PopoverContent, {
         side: "bottom",
         align: "start",
         "data-slot": "origin-popover",
         className: "w-[min(24rem,calc(100vw-1rem))]",
         children: [
-          /* @__PURE__ */ jsx_runtime48.jsx(PopoverTitle2, {
+          /* @__PURE__ */ jsx_runtime49.jsx(PopoverTitle2, {
             className: "text-[13px]",
             children: label
           }),
-          description.provenance.length > 0 ? /* @__PURE__ */ jsx_runtime48.jsx("dl", {
+          description.provenance.length > 0 ? /* @__PURE__ */ jsx_runtime49.jsx("dl", {
             "data-slot": "provenance",
             className: "mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1",
             children: description.provenance.map(({ field, value }) => {
               const unknown = field === "licence" && value.toLowerCase() === LICENCE_UNKNOWN;
-              return /* @__PURE__ */ jsx_runtime48.jsxs("div", {
+              return /* @__PURE__ */ jsx_runtime49.jsxs("div", {
                 "data-field": field,
                 className: "contents",
                 children: [
-                  /* @__PURE__ */ jsx_runtime48.jsx("dt", {
+                  /* @__PURE__ */ jsx_runtime49.jsx("dt", {
                     className: "font-mono text-[10px] leading-5 text-ink-faint",
                     children: field
                   }),
-                  /* @__PURE__ */ jsx_runtime48.jsx("dd", {
+                  /* @__PURE__ */ jsx_runtime49.jsx("dd", {
                     className: cn("min-w-0 text-[12px] leading-5 break-words", unknown ? "font-medium text-attention" : "text-ink"),
                     children: value
                   })
                 ]
               }, field);
             })
-          }) : /* @__PURE__ */ jsx_runtime48.jsx("p", {
+          }) : /* @__PURE__ */ jsx_runtime49.jsx("p", {
             className: "mt-1 text-[12px] text-ink-dim",
             children: source ? "No fields recorded yet." : "The description does not say where it came from."
           }),
-          amber && /* @__PURE__ */ jsx_runtime48.jsx("p", {
+          amber && /* @__PURE__ */ jsx_runtime49.jsx("p", {
             "data-slot": "licence-unknown",
             className: "mt-2 text-[12px] text-attention",
             children: "The licence was not found. Check it before anything using this image is published."
           }),
-          page && /* @__PURE__ */ jsx_runtime48.jsxs("a", {
+          page && /* @__PURE__ */ jsx_runtime49.jsxs("a", {
             href: page,
             target: "_blank",
             rel: "noopener noreferrer",
             "data-slot": "source-page",
             className: "mt-2 inline-flex items-center gap-1 text-[12px] text-brand underline-offset-2 hover:underline",
             children: [
-              /* @__PURE__ */ jsx_runtime48.jsx(Globe, {
+              /* @__PURE__ */ jsx_runtime49.jsx(Globe, {
                 "aria-hidden": true,
                 className: "size-3"
               }),
@@ -75114,19 +75179,19 @@ function ImageDescriptionPanel({
   onEdit,
   onAsk
 }) {
-  const [asked, setAsked] = import_react51.useState(false);
+  const [asked, setAsked] = import_react52.useState(false);
   if (!description)
-    return /* @__PURE__ */ jsx_runtime48.jsxs("aside", {
+    return /* @__PURE__ */ jsx_runtime49.jsxs("aside", {
       "data-slot": "image-description",
       "data-state": "none",
       className: "flex flex-col gap-1.5 p-3 text-xs text-ink-dim",
       children: [
-        /* @__PURE__ */ jsx_runtime48.jsx("p", {
+        /* @__PURE__ */ jsx_runtime49.jsx("p", {
           "data-slot": "no-description",
           className: "text-ink-faint",
           children: "No description yet"
         }),
-        onAsk && /* @__PURE__ */ jsx_runtime48.jsx("button", {
+        onAsk && /* @__PURE__ */ jsx_runtime49.jsx("button", {
           type: "button",
           "data-slot": "describe-ask",
           "aria-label": asked ? `Asked the agent to describe ${name}` : `Ask the agent to describe ${name}`,
@@ -75137,9 +75202,9 @@ function ImageDescriptionPanel({
             setAsked(true);
           },
           className: cn("inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-ring/60", asked ? "text-ink-faint" : "-ml-1.5 text-brand hover:bg-brand/10"),
-          children: asked ? /* @__PURE__ */ jsx_runtime48.jsxs(jsx_runtime48.Fragment, {
+          children: asked ? /* @__PURE__ */ jsx_runtime49.jsxs(jsx_runtime49.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime48.jsx(Check, {
+              /* @__PURE__ */ jsx_runtime49.jsx(Check, {
                 "aria-hidden": true,
                 className: "size-3"
               }),
@@ -75149,56 +75214,56 @@ function ImageDescriptionPanel({
         })
       ]
     });
-  return /* @__PURE__ */ jsx_runtime48.jsxs("aside", {
+  return /* @__PURE__ */ jsx_runtime49.jsxs("aside", {
     "data-slot": "image-description",
     "data-state": "described",
     className: "flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain p-3 text-xs",
     children: [
-      /* @__PURE__ */ jsx_runtime48.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime49.jsxs("div", {
         className: "flex items-start gap-2",
         children: [
-          /* @__PURE__ */ jsx_runtime48.jsx(OriginMark, {
+          /* @__PURE__ */ jsx_runtime49.jsx(OriginMark, {
             description
           }),
-          /* @__PURE__ */ jsx_runtime48.jsx("h2", {
+          /* @__PURE__ */ jsx_runtime49.jsx("h2", {
             "data-slot": "description-title",
             className: "min-w-0 flex-1 pt-0.5 text-sm font-medium leading-5 break-words text-ink",
             children: description.title ?? name
           }),
-          onEdit && /* @__PURE__ */ jsx_runtime48.jsx("button", {
+          onEdit && /* @__PURE__ */ jsx_runtime49.jsx("button", {
             type: "button",
             "data-slot": "description-edit",
             onClick: () => onEdit(description.path),
             "aria-label": "Edit description",
             title: "Edit the description (opens it as a document)",
             className: "flex size-6 shrink-0 items-center justify-center rounded-md text-ink-faint outline-none hover:bg-surface-raised hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60",
-            children: /* @__PURE__ */ jsx_runtime48.jsx(FilePenLine, {
+            children: /* @__PURE__ */ jsx_runtime49.jsx(FilePenLine, {
               "aria-hidden": true,
               className: "size-3.5"
             })
           })
         ]
       }),
-      description.summary && /* @__PURE__ */ jsx_runtime48.jsx("p", {
+      description.summary && /* @__PURE__ */ jsx_runtime49.jsx("p", {
         "data-slot": "description-summary",
         className: "text-[12px] leading-5 text-ink",
         children: description.summary
       }),
-      description.body && /* @__PURE__ */ jsx_runtime48.jsx("div", {
+      description.body && /* @__PURE__ */ jsx_runtime49.jsx("div", {
         "data-slot": "description-body",
         className: "flex flex-col gap-2",
-        children: paragraphs(description.body).map((p, i) => /* @__PURE__ */ jsx_runtime48.jsx("p", {
+        children: paragraphs(description.body).map((p, i) => /* @__PURE__ */ jsx_runtime49.jsx("p", {
           className: "text-[12px] leading-5 text-ink-dim",
           children: p
         }, i))
       }),
-      description.more && onEdit && /* @__PURE__ */ jsx_runtime48.jsx("button", {
+      description.more && onEdit && /* @__PURE__ */ jsx_runtime49.jsx("button", {
         type: "button",
         onClick: () => onEdit(description.path),
         className: "w-fit text-[11px] text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60",
         children: "Read the whole description"
       }),
-      description.unparsed && /* @__PURE__ */ jsx_runtime48.jsxs("p", {
+      description.unparsed && /* @__PURE__ */ jsx_runtime49.jsxs("p", {
         "data-slot": "description-unparsed",
         className: "text-[11px] text-attention",
         children: [
@@ -75212,8 +75277,8 @@ function ImageDescriptionPanel({
 }
 
 // src/kit/shell/ImageLinkedFrom.tsx
-var import_react52 = __toESM(require_react(), 1);
-var jsx_runtime49 = __toESM(require_jsx_runtime(), 1);
+var import_react53 = __toESM(require_react(), 1);
+var jsx_runtime50 = __toESM(require_jsx_runtime(), 1);
 function folderOf3(shown) {
   const slash = shown.lastIndexOf("/");
   return slash === -1 ? "" : shown.slice(0, slash + 1);
@@ -75222,34 +75287,34 @@ function ImageLinkedFrom({
   data,
   onOpen
 }) {
-  const [open, setOpen] = import_react52.useState(false);
+  const [open, setOpen] = import_react53.useState(false);
   if (!data || data.count === 0)
     return null;
   const label = `Linked from ${data.count === 1 ? "1 place" : `${data.count} places`}`;
-  return /* @__PURE__ */ jsx_runtime49.jsxs(DropdownMenu, {
+  return /* @__PURE__ */ jsx_runtime50.jsxs(DropdownMenu, {
     open,
     onOpenChange: setOpen,
     children: [
-      /* @__PURE__ */ jsx_runtime49.jsxs(DropdownMenuTrigger, {
+      /* @__PURE__ */ jsx_runtime50.jsxs(DropdownMenuTrigger, {
         "data-slot": "image-linked-from",
         "aria-label": `${label}: open one`,
         className: "flex h-5 shrink-0 items-center gap-1 rounded-sm px-1.5 text-ink-dim outline-none hover:bg-surface-raised hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60",
         children: [
           label,
-          /* @__PURE__ */ jsx_runtime49.jsx(ChevronDown, {
+          /* @__PURE__ */ jsx_runtime50.jsx(ChevronDown, {
             "aria-hidden": true,
             className: "size-3 shrink-0 text-ink-faint"
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime49.jsxs(DropdownMenuContent, {
+      /* @__PURE__ */ jsx_runtime50.jsxs(DropdownMenuContent, {
         align: "start",
         side: "top",
         className: "w-80",
         children: [
-          /* @__PURE__ */ jsx_runtime49.jsx("div", {
+          /* @__PURE__ */ jsx_runtime50.jsx("div", {
             className: "max-h-72 overflow-y-auto py-0.5",
-            children: data.backlinks.map((b) => /* @__PURE__ */ jsx_runtime49.jsxs(DropdownMenuItem, {
+            children: data.backlinks.map((b) => /* @__PURE__ */ jsx_runtime50.jsxs(DropdownMenuItem, {
               "data-slot": "image-backlink",
               "data-source": b.source,
               onClick: () => {
@@ -75258,18 +75323,18 @@ function ImageLinkedFrom({
               },
               className: "flex-col items-start gap-0 py-1",
               children: [
-                /* @__PURE__ */ jsx_runtime49.jsxs("span", {
+                /* @__PURE__ */ jsx_runtime50.jsxs("span", {
                   className: "flex w-full items-baseline gap-2 text-xs",
                   children: [
-                    /* @__PURE__ */ jsx_runtime49.jsx("span", {
+                    /* @__PURE__ */ jsx_runtime50.jsx("span", {
                       className: "truncate font-medium text-ink",
                       children: b.name.replace(/\.(md|markdown|txt)$/i, "")
                     }),
-                    /* @__PURE__ */ jsx_runtime49.jsx("span", {
+                    /* @__PURE__ */ jsx_runtime50.jsx("span", {
                       className: "truncate text-[11px] text-ink-faint",
                       children: folderOf3(b.shown)
                     }),
-                    /* @__PURE__ */ jsx_runtime49.jsxs("span", {
+                    /* @__PURE__ */ jsx_runtime50.jsxs("span", {
                       className: "ml-auto shrink-0 text-[11px] text-ink-faint",
                       children: [
                         b.embed ? "shown" : "linked",
@@ -75279,14 +75344,14 @@ function ImageLinkedFrom({
                     })
                   ]
                 }),
-                /* @__PURE__ */ jsx_runtime49.jsx("span", {
+                /* @__PURE__ */ jsx_runtime50.jsx("span", {
                   className: "w-full truncate text-[11px] text-ink-faint",
                   children: b.context
                 })
               ]
             }, `${b.source}:${b.from}`))
           }),
-          data.truncated && /* @__PURE__ */ jsx_runtime49.jsxs("p", {
+          data.truncated && /* @__PURE__ */ jsx_runtime50.jsxs("p", {
             className: "px-2 py-1 text-[11px] text-ink-faint",
             children: [
               "Showing the first ",
@@ -75303,7 +75368,7 @@ function ImageLinkedFrom({
 }
 
 // src/kit/shell/ImageViewer.tsx
-var import_react54 = __toESM(require_react(), 1);
+var import_react55 = __toESM(require_react(), 1);
 
 // src/kit/lib/viewport.ts
 var ZOOM_MIN = 0.2;
@@ -75365,10 +75430,10 @@ function wheelView(view, e, cx, cy, limits = MAP_ZOOM) {
 }
 
 // src/kit/shell/usePaneSize.ts
-var import_react53 = __toESM(require_react(), 1);
+var import_react54 = __toESM(require_react(), 1);
 function usePaneSize(ref) {
-  const [size, setSize] = import_react53.useState(FALLBACK_SIZE);
-  import_react53.useLayoutEffect(() => {
+  const [size, setSize] = import_react54.useState(FALLBACK_SIZE);
+  import_react54.useLayoutEffect(() => {
     const el = ref.current;
     if (!el)
       return;
@@ -75390,7 +75455,7 @@ function usePaneSize(ref) {
 }
 
 // src/kit/shell/ImageViewer.tsx
-var jsx_runtime50 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime51 = __toESM(require_jsx_runtime(), 1);
 var IMAGE_ZOOM = { min: 0.02, max: 16 };
 var PIXELATED_FROM = 2;
 function formatBytes(n) {
@@ -75411,22 +75476,22 @@ function ImageViewer({
   aside,
   className
 }) {
-  const pane = import_react54.useRef(null);
+  const pane = import_react55.useRef(null);
   const paneSize = usePaneSize(pane);
-  const [natural, setNatural] = import_react54.useState(null);
-  const [failed, setFailed] = import_react54.useState(false);
-  import_react54.useEffect(() => {
+  const [natural, setNatural] = import_react55.useState(null);
+  const [failed, setFailed] = import_react55.useState(false);
+  import_react55.useEffect(() => {
     setNatural(null);
     setFailed(false);
   }, [src]);
   const fit = () => natural ? fitView(paneSize, natural, { ceil: 1, floor: IMAGE_ZOOM.min, limits: IMAGE_ZOOM }) : { k: 1, x: 0, y: 0 };
-  const [view, setView] = import_react54.useState({ k: 1, x: 0, y: 0 });
-  const viewRef = import_react54.useRef(view);
+  const [view, setView] = import_react55.useState({ k: 1, x: 0, y: 0 });
+  const viewRef = import_react55.useRef(view);
   viewRef.current = view;
-  import_react54.useLayoutEffect(() => {
+  import_react55.useLayoutEffect(() => {
     setView(fit());
   }, [paneSize.w, paneSize.h, natural?.w, natural?.h]);
-  import_react54.useEffect(() => {
+  import_react55.useEffect(() => {
     const el = pane.current;
     if (!el)
       return;
@@ -75440,8 +75505,8 @@ function ImageViewer({
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
-  const pan = import_react54.useRef(null);
-  const [panning, setPanning] = import_react54.useState(false);
+  const pan = import_react55.useRef(null);
+  const [panning, setPanning] = import_react55.useState(false);
   const zoomBy = (factor) => setView((v) => zoomAt(v, factor, paneSize.w / 2, paneSize.h / 2, IMAGE_ZOOM));
   const actualAt = (cx, cy) => setView((v) => zoomAt(v, 1 / v.k, cx, cy, IMAGE_ZOOM));
   const onKeyDown = (e) => {
@@ -75477,16 +75542,16 @@ function ImageViewer({
   const button = cn(control, "size-6");
   const wordButton = cn(control, "h-6 px-1.5");
   const kind = type ? imageTypeLabel(type) : "not an image";
-  return /* @__PURE__ */ jsx_runtime50.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime51.jsxs("div", {
     "data-slot": "image-viewer",
     className: cn("flex min-h-0 flex-1 flex-col", className),
     children: [
-      /* @__PURE__ */ jsx_runtime50.jsx("div", {
+      /* @__PURE__ */ jsx_runtime51.jsx("div", {
         className: "@container flex min-h-0 flex-1 flex-col",
-        children: /* @__PURE__ */ jsx_runtime50.jsxs("div", {
+        children: /* @__PURE__ */ jsx_runtime51.jsxs("div", {
           className: "flex min-h-0 flex-1 flex-col @2xl:flex-row",
           children: [
-            /* @__PURE__ */ jsx_runtime50.jsxs("div", {
+            /* @__PURE__ */ jsx_runtime51.jsxs("div", {
               ref: pane,
               role: "application",
               "aria-roledescription": "image viewer",
@@ -75515,11 +75580,11 @@ function ImageViewer({
                 backgroundSize: "16px 16px"
               },
               children: [
-                failed || type === null ? /* @__PURE__ */ jsx_runtime50.jsx("p", {
+                failed || type === null ? /* @__PURE__ */ jsx_runtime51.jsx("p", {
                   "data-slot": "image-failed",
                   className: "absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-ink-dim",
                   children: type === null ? `${name} is not a PNG, JPEG, WebP, GIF or AVIF image inside, so it is not shown.` : `${name} could not be shown: this browser cannot read it, or the file is damaged.`
-                }) : /* @__PURE__ */ jsx_runtime50.jsx("img", {
+                }) : /* @__PURE__ */ jsx_runtime51.jsx("img", {
                   src,
                   alt: name,
                   draggable: false,
@@ -75538,14 +75603,14 @@ function ImageViewer({
                     ...natural ? { width: natural.w, height: natural.h } : {}
                   }
                 }),
-                /* @__PURE__ */ jsx_runtime50.jsxs("div", {
+                /* @__PURE__ */ jsx_runtime51.jsxs("div", {
                   role: "toolbar",
                   "aria-label": "Zoom",
                   className: "absolute right-2 bottom-2 flex items-center gap-0.5 rounded-md border border-edge bg-surface p-0.5 shadow-sm",
                   onPointerDown: (e) => e.stopPropagation(),
                   onDoubleClick: (e) => e.stopPropagation(),
                   children: [
-                    /* @__PURE__ */ jsx_runtime50.jsx("button", {
+                    /* @__PURE__ */ jsx_runtime51.jsx("button", {
                       type: "button",
                       className: button,
                       "aria-label": "Zoom out (−)",
@@ -75553,7 +75618,7 @@ function ImageViewer({
                       onClick: () => zoomBy(1 / ZOOM_STEP),
                       children: "−"
                     }),
-                    /* @__PURE__ */ jsx_runtime50.jsx("button", {
+                    /* @__PURE__ */ jsx_runtime51.jsx("button", {
                       type: "button",
                       className: button,
                       "aria-label": "Zoom in (+)",
@@ -75561,7 +75626,7 @@ function ImageViewer({
                       onClick: () => zoomBy(ZOOM_STEP),
                       children: "+"
                     }),
-                    /* @__PURE__ */ jsx_runtime50.jsx("button", {
+                    /* @__PURE__ */ jsx_runtime51.jsx("button", {
                       type: "button",
                       className: wordButton,
                       "aria-label": "Fit the image to the pane (0)",
@@ -75569,7 +75634,7 @@ function ImageViewer({
                       onClick: () => setView(fit()),
                       children: "fit"
                     }),
-                    /* @__PURE__ */ jsx_runtime50.jsx("button", {
+                    /* @__PURE__ */ jsx_runtime51.jsx("button", {
                       type: "button",
                       className: wordButton,
                       "aria-label": "Actual size (1)",
@@ -75581,7 +75646,7 @@ function ImageViewer({
                 })
               ]
             }),
-            aside && /* @__PURE__ */ jsx_runtime50.jsx("div", {
+            aside && /* @__PURE__ */ jsx_runtime51.jsx("div", {
               "data-slot": "image-aside",
               className: "flex max-h-[40%] min-h-0 shrink-0 flex-col border-t border-edge bg-surface @2xl:max-h-none @2xl:w-72 @2xl:border-t-0 @2xl:border-l",
               children: aside
@@ -75589,31 +75654,31 @@ function ImageViewer({
           ]
         })
       }),
-      /* @__PURE__ */ jsx_runtime50.jsxs("footer", {
+      /* @__PURE__ */ jsx_runtime51.jsxs("footer", {
         "data-slot": "image-footer",
         className: "flex h-7 shrink-0 items-center gap-3 border-t border-edge bg-surface px-3 text-xs text-ink-dim",
         children: [
-          /* @__PURE__ */ jsx_runtime50.jsx("span", {
+          /* @__PURE__ */ jsx_runtime51.jsx("span", {
             className: "min-w-0 truncate font-medium text-ink",
             children: name
           }),
-          /* @__PURE__ */ jsx_runtime50.jsx("span", {
+          /* @__PURE__ */ jsx_runtime51.jsx("span", {
             "data-slot": "image-dimensions",
             className: "shrink-0 tabular-nums",
             children: natural ? `${natural.w} × ${natural.h} px` : "…"
           }),
-          /* @__PURE__ */ jsx_runtime50.jsx("span", {
+          /* @__PURE__ */ jsx_runtime51.jsx("span", {
             "data-slot": "image-size",
             className: "shrink-0 tabular-nums",
             children: formatBytes(size)
           }),
-          /* @__PURE__ */ jsx_runtime50.jsx("span", {
+          /* @__PURE__ */ jsx_runtime51.jsx("span", {
             "data-slot": "image-type",
             className: "shrink-0",
             children: kind
           }),
           footer,
-          /* @__PURE__ */ jsx_runtime50.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime51.jsxs("span", {
             "data-slot": "image-zoom",
             className: "ml-auto shrink-0 tabular-nums",
             children: [
@@ -75621,13 +75686,13 @@ function ImageViewer({
               "%"
             ]
           }),
-          onClose && /* @__PURE__ */ jsx_runtime50.jsx("button", {
+          onClose && /* @__PURE__ */ jsx_runtime51.jsx("button", {
             type: "button",
             onClick: onClose,
             "aria-label": `Close ${name}`,
             title: "Close the image",
             className: "-mr-1.5 flex size-6 items-center justify-center rounded-sm text-ink-faint outline-none hover:bg-surface-raised hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60",
-            children: /* @__PURE__ */ jsx_runtime50.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime51.jsx(X, {
               "aria-hidden": true,
               className: "size-3.5"
             })
@@ -75639,8 +75704,8 @@ function ImageViewer({
 }
 
 // src/kit/shell/SessionEnd.tsx
-var import_react55 = __toESM(require_react(), 1);
-var jsx_runtime51 = __toESM(require_jsx_runtime(), 1);
+var import_react56 = __toESM(require_react(), 1);
+var jsx_runtime52 = __toESM(require_jsx_runtime(), 1);
 var FIT = "grid-cols-[minmax(0,1fr)]";
 var WRAP = "wrap-anywhere";
 var TALL = "max-h-[calc(100dvh-2rem)] overflow-y-auto";
@@ -75653,16 +75718,16 @@ function EndedMessage({
   by,
   codeRef
 }) {
-  return /* @__PURE__ */ jsx_runtime51.jsxs(jsx_runtime51.Fragment, {
+  return /* @__PURE__ */ jsx_runtime52.jsxs(jsx_runtime52.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime51.jsxs("p", {
+      /* @__PURE__ */ jsx_runtime52.jsxs("p", {
         className: cn("text-sm leading-relaxed text-ink-dim", WRAP),
         children: [
           endedSentence(by),
           " What is on screen stays here to look at. To keep working, run"
         ]
       }),
-      /* @__PURE__ */ jsx_runtime51.jsx("code", {
+      /* @__PURE__ */ jsx_runtime52.jsx("code", {
         ref: codeRef,
         "data-slot": "restore-command",
         className: "block rounded-md border border-edge bg-bg px-2.5 py-2 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap text-ink",
@@ -75675,7 +75740,7 @@ function CopyCommand({
   command,
   codeRef
 }) {
-  const [state, setState] = import_react55.useState("idle");
+  const [state, setState] = import_react56.useState("idle");
   const selectIt = () => {
     const code = codeRef.current;
     const sel = typeof window !== "undefined" ? window.getSelection() : null;
@@ -75685,9 +75750,9 @@ function CopyCommand({
     }
     setState("select");
   };
-  return /* @__PURE__ */ jsx_runtime51.jsx("div", {
+  return /* @__PURE__ */ jsx_runtime52.jsx("div", {
     className: "flex justify-end",
-    children: /* @__PURE__ */ jsx_runtime51.jsxs("button", {
+    children: /* @__PURE__ */ jsx_runtime52.jsxs("button", {
       type: "button",
       "data-slot": "copy-command",
       onClick: () => {
@@ -75698,10 +75763,10 @@ function CopyCommand({
       },
       className: cn(BUTTON2, "border border-edge bg-surface text-ink hover:bg-bg"),
       children: [
-        state === "copied" ? /* @__PURE__ */ jsx_runtime51.jsx(Check, {
+        state === "copied" ? /* @__PURE__ */ jsx_runtime52.jsx(Check, {
           "aria-hidden": true,
           className: "size-3.5"
-        }) : /* @__PURE__ */ jsx_runtime51.jsx(Copy, {
+        }) : /* @__PURE__ */ jsx_runtime52.jsx(Copy, {
           "aria-hidden": true,
           className: "size-3.5"
         }),
@@ -75711,17 +75776,17 @@ function CopyCommand({
   });
 }
 function EndedDetails({ command, by }) {
-  const codeRef = import_react55.useRef(null);
-  return /* @__PURE__ */ jsx_runtime51.jsxs("div", {
+  const codeRef = import_react56.useRef(null);
+  return /* @__PURE__ */ jsx_runtime52.jsxs("div", {
     "data-slot": "session-ended-details",
     className: cn("grid gap-3", FIT),
     children: [
-      /* @__PURE__ */ jsx_runtime51.jsx(EndedMessage, {
+      /* @__PURE__ */ jsx_runtime52.jsx(EndedMessage, {
         command,
         by,
         codeRef
       }),
-      /* @__PURE__ */ jsx_runtime51.jsx(CopyCommand, {
+      /* @__PURE__ */ jsx_runtime52.jsx(CopyCommand, {
         command,
         codeRef
       })
@@ -75740,38 +75805,38 @@ function SessionEndDialog({
   warning,
   finalFocus
 }) {
-  const codeRef = import_react55.useRef(null);
-  return /* @__PURE__ */ jsx_runtime51.jsx(Dialog, {
+  const codeRef = import_react56.useRef(null);
+  return /* @__PURE__ */ jsx_runtime52.jsx(Dialog, {
     open: phase !== null,
     onOpenChange,
-    children: /* @__PURE__ */ jsx_runtime51.jsx(DialogContent, {
+    children: /* @__PURE__ */ jsx_runtime52.jsx(DialogContent, {
       "data-slot": "session-end-dialog",
       "data-phase": phase ?? undefined,
       finalFocus,
       className: cn("border border-edge bg-surface text-ink sm:max-w-md", FIT, TALL),
-      children: phase === "ended" ? /* @__PURE__ */ jsx_runtime51.jsxs(jsx_runtime51.Fragment, {
+      children: phase === "ended" ? /* @__PURE__ */ jsx_runtime52.jsxs(jsx_runtime52.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime51.jsx(DialogTitle2, {
+          /* @__PURE__ */ jsx_runtime52.jsx(DialogTitle2, {
             className: cn("text-sm font-semibold text-ink", WRAP),
             children: "Session ended"
           }),
-          /* @__PURE__ */ jsx_runtime51.jsx(DialogDescription2, {
-            render: /* @__PURE__ */ jsx_runtime51.jsx("div", {}),
+          /* @__PURE__ */ jsx_runtime52.jsx(DialogDescription2, {
+            render: /* @__PURE__ */ jsx_runtime52.jsx("div", {}),
             className: cn("grid gap-3 text-ink-dim", FIT),
-            children: /* @__PURE__ */ jsx_runtime51.jsx(EndedMessage, {
+            children: /* @__PURE__ */ jsx_runtime52.jsx(EndedMessage, {
               command,
               by,
               codeRef
             })
           }),
-          /* @__PURE__ */ jsx_runtime51.jsx(CopyCommand, {
+          /* @__PURE__ */ jsx_runtime52.jsx(CopyCommand, {
             command,
             codeRef
           })
         ]
-      }) : /* @__PURE__ */ jsx_runtime51.jsxs(jsx_runtime51.Fragment, {
+      }) : /* @__PURE__ */ jsx_runtime52.jsxs(jsx_runtime52.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime51.jsxs(DialogTitle2, {
+          /* @__PURE__ */ jsx_runtime52.jsxs(DialogTitle2, {
             className: cn("pr-6 text-sm font-semibold text-ink", WRAP),
             children: [
               "End session ",
@@ -75779,7 +75844,7 @@ function SessionEndDialog({
               "?"
             ]
           }),
-          /* @__PURE__ */ jsx_runtime51.jsxs(DialogDescription2, {
+          /* @__PURE__ */ jsx_runtime52.jsxs(DialogDescription2, {
             className: cn("text-sm leading-relaxed text-ink-dim", WRAP),
             children: [
               "The daemon stops and the agent is told you ended it. The session stays on disk, so it can be reopened with ",
@@ -75787,27 +75852,27 @@ function SessionEndDialog({
               "."
             ]
           }),
-          warning && /* @__PURE__ */ jsx_runtime51.jsx("p", {
+          warning && /* @__PURE__ */ jsx_runtime52.jsx("p", {
             "data-slot": "end-warning",
             className: cn("rounded-md border border-attention/40 bg-attention/10 px-2.5 py-2 text-xs leading-relaxed text-ink", WRAP),
             children: warning
           }),
-          notice && /* @__PURE__ */ jsx_runtime51.jsx("p", {
+          notice && /* @__PURE__ */ jsx_runtime52.jsx("p", {
             role: "alert",
             "data-slot": "end-notice",
             className: cn("rounded-md border border-attention/40 bg-attention/10 px-2.5 py-2 text-xs leading-relaxed text-ink", WRAP),
             children: notice
           }),
-          /* @__PURE__ */ jsx_runtime51.jsxs("div", {
+          /* @__PURE__ */ jsx_runtime52.jsxs("div", {
             className: "flex flex-wrap justify-end gap-2",
             children: [
-              /* @__PURE__ */ jsx_runtime51.jsx("button", {
+              /* @__PURE__ */ jsx_runtime52.jsx("button", {
                 type: "button",
                 onClick: () => onOpenChange(false),
                 className: cn(BUTTON2, "border border-edge bg-surface text-ink hover:bg-bg"),
                 children: "Cancel"
               }),
-              /* @__PURE__ */ jsx_runtime51.jsx("button", {
+              /* @__PURE__ */ jsx_runtime52.jsx("button", {
                 type: "button",
                 onClick: onConfirm,
                 disabled: phase === "ending" || !connected,
@@ -75826,31 +75891,31 @@ function EndedChip({
   by,
   chipRef
 }) {
-  return /* @__PURE__ */ jsx_runtime51.jsxs(Popover, {
+  return /* @__PURE__ */ jsx_runtime52.jsxs(Popover, {
     children: [
-      /* @__PURE__ */ jsx_runtime51.jsxs(PopoverTrigger2, {
+      /* @__PURE__ */ jsx_runtime52.jsxs(PopoverTrigger2, {
         ref: chipRef,
         "data-slot": "ended-chip",
         "aria-label": "Session ended: how to keep working",
         title: "Session ended: how to keep working",
         className: "flex h-6 shrink-0 items-center gap-1 rounded-full border border-edge bg-bg px-2 text-xs text-ink outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-ring/60",
         children: [
-          /* @__PURE__ */ jsx_runtime51.jsx(Info, {
+          /* @__PURE__ */ jsx_runtime52.jsx(Info, {
             "aria-hidden": true,
             className: "size-3.5 text-ink-dim"
           }),
           "Ended"
         ]
       }),
-      /* @__PURE__ */ jsx_runtime51.jsxs(PopoverContent, {
+      /* @__PURE__ */ jsx_runtime52.jsxs(PopoverContent, {
         "data-slot": "ended-popover",
         className: cn("grid gap-2", FIT),
         children: [
-          /* @__PURE__ */ jsx_runtime51.jsx(PopoverTitle2, {
+          /* @__PURE__ */ jsx_runtime52.jsx(PopoverTitle2, {
             className: WRAP,
             children: "Session ended"
           }),
-          /* @__PURE__ */ jsx_runtime51.jsx(EndedDetails, {
+          /* @__PURE__ */ jsx_runtime52.jsx(EndedDetails, {
             command,
             by
           })
@@ -75861,7 +75926,7 @@ function EndedChip({
 }
 
 // src/kit/shell/SettingsDialog.tsx
-var import_react56 = __toESM(require_react(), 1);
+var import_react57 = __toESM(require_react(), 1);
 
 // src/kit/lib/imageImport.ts
 var IMAGE_PREF_KEYS = {
@@ -75918,7 +75983,7 @@ function imageImportPrefs(s) {
 }
 
 // src/kit/shell/SettingsDialog.tsx
-var jsx_runtime52 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime53 = __toESM(require_jsx_runtime(), 1);
 var BUTTON3 = "inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50";
 var FIELD = "h-7 w-20 rounded-md border border-edge bg-bg px-2 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50 aria-invalid:border-attention";
 var draftOf = (prefs) => {
@@ -75937,19 +76002,19 @@ function SettingsDialog({
   send,
   connected
 }) {
-  const [draft, setDraft] = import_react56.useState(() => draftOf(prefs));
-  const [touched, setTouched] = import_react56.useState(() => new Set);
+  const [draft, setDraft] = import_react57.useState(() => draftOf(prefs));
+  const [touched, setTouched] = import_react57.useState(() => new Set);
   const edit = (field, change) => {
     setTouched((t) => t.has(field) ? t : new Set([...t, field]));
     setDraft((d) => ({ ...d, ...change }));
   };
-  import_react56.useEffect(() => {
+  import_react57.useEffect(() => {
     if (!open)
       return;
     setDraft(draftOf(prefs));
     setTouched(new Set);
   }, [open]);
-  import_react56.useEffect(() => {
+  import_react57.useEffect(() => {
     if (!open)
       return;
     const now = draftOf(prefs);
@@ -75960,7 +76025,7 @@ function SettingsDialog({
       maxSide: touched.has("maxSide") ? d.maxSide : now.maxSide
     }));
   }, [prefs]);
-  const ids = { quality: import_react56.useId(), capped: import_react56.useId(), maxSide: import_react56.useId() };
+  const ids = { quality: import_react57.useId(), capped: import_react57.useId(), maxSide: import_react57.useId() };
   const qualityWhy = imagePrefRefusal(IMAGE_PREF_KEYS.quality, draft.quality.trim());
   const maxSideWhy = draft.capped ? imagePrefRefusal(IMAGE_PREF_KEYS.maxSide, draft.maxSide.trim() || "x") : null;
   const valid = qualityWhy === null && maxSideWhy === null;
@@ -75980,47 +76045,47 @@ function SettingsDialog({
     }
     onOpenChange(false);
   };
-  return /* @__PURE__ */ jsx_runtime52.jsx(Dialog, {
+  return /* @__PURE__ */ jsx_runtime53.jsx(Dialog, {
     open,
     onOpenChange,
-    children: /* @__PURE__ */ jsx_runtime52.jsxs(DialogContent, {
+    children: /* @__PURE__ */ jsx_runtime53.jsxs(DialogContent, {
       "data-slot": "settings-dialog",
       className: "border border-edge bg-surface text-ink sm:max-w-md",
       children: [
-        /* @__PURE__ */ jsx_runtime52.jsx(DialogTitle2, {
+        /* @__PURE__ */ jsx_runtime53.jsx(DialogTitle2, {
           className: "text-sm font-semibold text-ink",
           children: "Settings"
         }),
-        /* @__PURE__ */ jsx_runtime52.jsx(DialogDescription2, {
+        /* @__PURE__ */ jsx_runtime53.jsx(DialogDescription2, {
           className: "text-sm leading-relaxed text-ink-dim",
           children: "For this app, the same in every session."
         }),
-        /* @__PURE__ */ jsx_runtime52.jsxs("form", {
+        /* @__PURE__ */ jsx_runtime53.jsxs("form", {
           className: "grid gap-3",
           onSubmit: (e) => {
             e.preventDefault();
             save();
           },
           children: [
-            /* @__PURE__ */ jsx_runtime52.jsxs("fieldset", {
+            /* @__PURE__ */ jsx_runtime53.jsxs("fieldset", {
               "data-slot": "image-import-settings",
               className: "grid gap-2.5",
               children: [
-                /* @__PURE__ */ jsx_runtime52.jsx("legend", {
+                /* @__PURE__ */ jsx_runtime53.jsx("legend", {
                   className: "mb-1 text-xs font-semibold tracking-wide text-ink-faint uppercase",
                   children: "Images you drop or paste in"
                 }),
-                /* @__PURE__ */ jsx_runtime52.jsx("div", {
+                /* @__PURE__ */ jsx_runtime53.jsx("div", {
                   role: "radiogroup",
                   "aria-label": "Format",
                   className: "grid gap-1.5",
                   children: [
                     ["keep", "Keep the format they come in"],
                     ["webp", "Convert to WebP"]
-                  ].map(([value, label]) => /* @__PURE__ */ jsx_runtime52.jsxs("label", {
+                  ].map(([value, label]) => /* @__PURE__ */ jsx_runtime53.jsxs("label", {
                     className: "flex items-center gap-2 text-sm text-ink",
                     children: [
-                      /* @__PURE__ */ jsx_runtime52.jsx("input", {
+                      /* @__PURE__ */ jsx_runtime53.jsx("input", {
                         type: "radio",
                         name: "image-format",
                         value,
@@ -76031,15 +76096,15 @@ function SettingsDialog({
                     ]
                   }, value))
                 }),
-                /* @__PURE__ */ jsx_runtime52.jsxs("div", {
+                /* @__PURE__ */ jsx_runtime53.jsxs("div", {
                   className: "flex items-center gap-2 text-sm text-ink",
                   children: [
-                    /* @__PURE__ */ jsx_runtime52.jsx("label", {
+                    /* @__PURE__ */ jsx_runtime53.jsx("label", {
                       htmlFor: ids.quality,
                       className: "w-28 shrink-0",
                       children: "Quality"
                     }),
-                    /* @__PURE__ */ jsx_runtime52.jsx("input", {
+                    /* @__PURE__ */ jsx_runtime53.jsx("input", {
                       id: ids.quality,
                       "data-field": "quality",
                       inputMode: "numeric",
@@ -76048,7 +76113,7 @@ function SettingsDialog({
                       "aria-invalid": qualityWhy !== null,
                       onChange: (e) => edit("quality", { quality: e.target.value })
                     }),
-                    /* @__PURE__ */ jsx_runtime52.jsxs("span", {
+                    /* @__PURE__ */ jsx_runtime53.jsxs("span", {
                       className: "text-xs text-ink-faint",
                       children: [
                         IMAGE_QUALITY_MIN,
@@ -76059,27 +76124,27 @@ function SettingsDialog({
                     })
                   ]
                 }),
-                /* @__PURE__ */ jsx_runtime52.jsxs("div", {
+                /* @__PURE__ */ jsx_runtime53.jsxs("div", {
                   className: "flex items-center gap-2 text-sm text-ink",
                   children: [
-                    /* @__PURE__ */ jsx_runtime52.jsx("input", {
+                    /* @__PURE__ */ jsx_runtime53.jsx("input", {
                       id: ids.capped,
                       type: "checkbox",
                       "data-field": "capped",
                       checked: draft.capped,
                       onChange: (e) => edit("maxSide", { capped: e.target.checked })
                     }),
-                    /* @__PURE__ */ jsx_runtime52.jsx("label", {
+                    /* @__PURE__ */ jsx_runtime53.jsx("label", {
                       htmlFor: ids.capped,
                       className: "w-[5.6rem] shrink-0",
                       children: "Limit size"
                     }),
-                    /* @__PURE__ */ jsx_runtime52.jsx("label", {
+                    /* @__PURE__ */ jsx_runtime53.jsx("label", {
                       htmlFor: ids.maxSide,
                       className: "sr-only",
                       children: "Longest side, in pixels"
                     }),
-                    /* @__PURE__ */ jsx_runtime52.jsx("input", {
+                    /* @__PURE__ */ jsx_runtime53.jsx("input", {
                       id: ids.maxSide,
                       "data-field": "max-side",
                       inputMode: "numeric",
@@ -76089,13 +76154,13 @@ function SettingsDialog({
                       "aria-invalid": maxSideWhy !== null,
                       onChange: (e) => edit("maxSide", { maxSide: e.target.value })
                     }),
-                    /* @__PURE__ */ jsx_runtime52.jsx("span", {
+                    /* @__PURE__ */ jsx_runtime53.jsx("span", {
                       className: "text-xs text-ink-faint",
                       children: "px on the longest side, never enlarged"
                     })
                   ]
                 }),
-                (qualityWhy ?? maxSideWhy) && /* @__PURE__ */ jsx_runtime52.jsxs("p", {
+                (qualityWhy ?? maxSideWhy) && /* @__PURE__ */ jsx_runtime53.jsxs("p", {
                   role: "alert",
                   className: "text-xs text-ink",
                   children: [
@@ -76103,22 +76168,22 @@ function SettingsDialog({
                     "."
                   ]
                 }),
-                /* @__PURE__ */ jsx_runtime52.jsx("p", {
+                /* @__PURE__ */ jsx_runtime53.jsx("p", {
                   className: "text-xs leading-relaxed text-ink-faint",
                   children: "Every image brought in loses its camera details and location, converted or not; an image kept as it came keeps its pixels exactly and still shows upright. A converted image is turned upright first. Animated images, AVIF, and images that would be no smaller are not converted, and an AVIF keeps its metadata. The file you dropped is never changed."
                 })
               ]
             }),
-            /* @__PURE__ */ jsx_runtime52.jsxs("div", {
+            /* @__PURE__ */ jsx_runtime53.jsxs("div", {
               className: "flex justify-end gap-2",
               children: [
-                /* @__PURE__ */ jsx_runtime52.jsx("button", {
+                /* @__PURE__ */ jsx_runtime53.jsx("button", {
                   type: "button",
                   onClick: () => onOpenChange(false),
                   className: cn(BUTTON3, "border border-edge bg-surface text-ink hover:bg-bg"),
                   children: "Cancel"
                 }),
-                /* @__PURE__ */ jsx_runtime52.jsx("button", {
+                /* @__PURE__ */ jsx_runtime53.jsx("button", {
                   type: "submit",
                   disabled: !valid || !connected,
                   className: cn(BUTTON3, "border border-brand bg-brand text-on-brand hover:opacity-90"),
@@ -76138,8 +76203,8 @@ function isDefault(key, value) {
 }
 
 // src/kit/shell/LinkCheck.tsx
-var import_react57 = __toESM(require_react(), 1);
-var jsx_runtime53 = __toESM(require_jsx_runtime(), 1);
+var import_react58 = __toESM(require_react(), 1);
+var jsx_runtime54 = __toESM(require_jsx_runtime(), 1);
 var LINK_CHECK_PAUSE_MS = 1200;
 var LINK_CHECK_FALLBACK_MS = 300000;
 var linkCheckTotal = (d) => d.count + d.unusedImages.count + d.symmetry.count + d.ambiguousHeadings.count;
@@ -76195,8 +76260,8 @@ function LinkEntry({
   note,
   onOpen
 }) {
-  return /* @__PURE__ */ jsx_runtime53.jsx("li", {
-    children: /* @__PURE__ */ jsx_runtime53.jsxs("button", {
+  return /* @__PURE__ */ jsx_runtime54.jsx("li", {
+    children: /* @__PURE__ */ jsx_runtime54.jsxs("button", {
       type: "button",
       "data-slot": "link-check-entry",
       "data-source": link.source,
@@ -76205,14 +76270,14 @@ function LinkEntry({
       title: `Open ${link.shown} at line ${link.line}`,
       className: ENTRY,
       children: [
-        /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+        /* @__PURE__ */ jsx_runtime54.jsxs("span", {
           className: "flex items-baseline gap-1.5 text-[12px]",
           children: [
-            /* @__PURE__ */ jsx_runtime53.jsx("span", {
+            /* @__PURE__ */ jsx_runtime54.jsx("span", {
               className: "truncate text-ink group-hover/entry:text-brand",
               children: link.shown
             }),
-            /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+            /* @__PURE__ */ jsx_runtime54.jsxs("span", {
               className: "ml-auto shrink-0 font-mono text-[10px] text-ink-faint",
               children: [
                 "line ",
@@ -76221,12 +76286,12 @@ function LinkEntry({
             })
           ]
         }),
-        /* @__PURE__ */ jsx_runtime53.jsx("span", {
+        /* @__PURE__ */ jsx_runtime54.jsx("span", {
           className: "block truncate font-mono text-[11px] text-ink-dim",
           "data-slot": "raw",
           children: link.raw
         }),
-        note && /* @__PURE__ */ jsx_runtime53.jsx("span", {
+        note && /* @__PURE__ */ jsx_runtime54.jsx("span", {
           className: "block truncate text-[10px] text-ink-faint",
           children: note
         })
@@ -76240,8 +76305,8 @@ function EdgeEntry2({
   onOpen
 }) {
   const at = edge.from !== undefined && edge.to !== undefined ? { from: edge.from, to: edge.to } : undefined;
-  return /* @__PURE__ */ jsx_runtime53.jsx("li", {
-    children: /* @__PURE__ */ jsx_runtime53.jsxs("button", {
+  return /* @__PURE__ */ jsx_runtime54.jsx("li", {
+    children: /* @__PURE__ */ jsx_runtime54.jsxs("button", {
       type: "button",
       "data-slot": "link-check-entry",
       "data-edge": edge.edge,
@@ -76252,14 +76317,14 @@ function EdgeEntry2({
       title: edge.line ? `Open ${edge.shown} at line ${edge.line}` : `Open ${edge.shown}`,
       className: ENTRY,
       children: [
-        /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+        /* @__PURE__ */ jsx_runtime54.jsxs("span", {
           className: "flex items-baseline gap-1.5 text-[12px]",
           children: [
-            /* @__PURE__ */ jsx_runtime53.jsx("span", {
+            /* @__PURE__ */ jsx_runtime54.jsx("span", {
               className: "truncate text-ink group-hover/entry:text-brand",
               children: edge.shown
             }),
-            edge.line !== undefined && /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+            edge.line !== undefined && /* @__PURE__ */ jsx_runtime54.jsxs("span", {
               className: "ml-auto shrink-0 font-mono text-[10px] text-ink-faint",
               children: [
                 "line ",
@@ -76268,7 +76333,7 @@ function EdgeEntry2({
             })
           ]
         }),
-        /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+        /* @__PURE__ */ jsx_runtime54.jsxs("span", {
           className: "block truncate font-mono text-[11px] text-ink-dim",
           "data-slot": "raw",
           children: [
@@ -76276,7 +76341,7 @@ function EdgeEntry2({
             edge.raw
           ]
         }),
-        !unresolved && edge.tried.length > 0 && /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+        !unresolved && edge.tried.length > 0 && /* @__PURE__ */ jsx_runtime54.jsxs("span", {
           className: "block truncate text-[10px] text-ink-faint",
           children: [
             "nothing at ",
@@ -76293,8 +76358,8 @@ function LeavingEntry({
   onOpen
 }) {
   const at = link.from !== undefined && link.to !== undefined ? { from: link.from, to: link.to } : undefined;
-  return /* @__PURE__ */ jsx_runtime53.jsx("li", {
-    children: /* @__PURE__ */ jsx_runtime53.jsxs("button", {
+  return /* @__PURE__ */ jsx_runtime54.jsx("li", {
+    children: /* @__PURE__ */ jsx_runtime54.jsxs("button", {
       type: "button",
       "data-slot": "link-check-entry",
       "data-leaving": "",
@@ -76304,14 +76369,14 @@ function LeavingEntry({
       title: link.line ? `Open ${link.shown} at line ${link.line}` : `Open ${link.shown}`,
       className: ENTRY,
       children: [
-        /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+        /* @__PURE__ */ jsx_runtime54.jsxs("span", {
           className: "flex items-baseline gap-1.5 text-[12px]",
           children: [
-            /* @__PURE__ */ jsx_runtime53.jsx("span", {
+            /* @__PURE__ */ jsx_runtime54.jsx("span", {
               className: "truncate text-ink group-hover/entry:text-brand",
               children: link.shown
             }),
-            link.line !== undefined && /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+            link.line !== undefined && /* @__PURE__ */ jsx_runtime54.jsxs("span", {
               className: "ml-auto shrink-0 font-mono text-[10px] text-ink-faint",
               children: [
                 "line ",
@@ -76320,7 +76385,7 @@ function LeavingEntry({
             })
           ]
         }),
-        /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+        /* @__PURE__ */ jsx_runtime54.jsxs("span", {
           className: "block truncate font-mono text-[11px] text-ink-dim",
           "data-slot": "raw",
           children: [
@@ -76328,7 +76393,7 @@ function LeavingEntry({
             link.raw
           ]
         }),
-        /* @__PURE__ */ jsx_runtime53.jsx("span", {
+        /* @__PURE__ */ jsx_runtime54.jsx("span", {
           className: "block truncate text-[10px] text-ink-faint",
           "data-slot": "lands",
           children: link.targetSet ? `lands in ${link.targetSet}: ${link.targetShown}` : `lands outside every ${noun}: ${link.targetShown}`
@@ -76347,37 +76412,37 @@ function Section({
 }) {
   if (total === 0)
     return null;
-  return /* @__PURE__ */ jsx_runtime53.jsxs("section", {
+  return /* @__PURE__ */ jsx_runtime54.jsxs("section", {
     "aria-label": title,
     "data-slot": "link-check-section",
     "data-quiet": quiet ? "" : undefined,
     className: "flex flex-col",
     children: [
-      /* @__PURE__ */ jsx_runtime53.jsxs("h3", {
+      /* @__PURE__ */ jsx_runtime54.jsxs("h3", {
         className: "sticky top-0 z-10 bg-surface px-2 pt-2 pb-0.5",
         children: [
-          /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime54.jsxs("span", {
             className: cn("flex items-baseline gap-1.5 text-[11px] tracking-wide uppercase", quiet ? "font-normal text-ink-faint" : "font-medium text-ink-dim"),
             children: [
               title,
-              /* @__PURE__ */ jsx_runtime53.jsx("span", {
+              /* @__PURE__ */ jsx_runtime54.jsx("span", {
                 className: "font-normal text-ink-faint normal-case tracking-normal",
                 children: total
               })
             ]
           }),
-          note && /* @__PURE__ */ jsx_runtime53.jsx("span", {
+          note && /* @__PURE__ */ jsx_runtime54.jsx("span", {
             "data-slot": "section-note",
             className: "block text-[10px] font-normal text-ink-faint",
             children: note
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime53.jsx("ul", {
+      /* @__PURE__ */ jsx_runtime54.jsx("ul", {
         className: "flex flex-col",
         children
       }),
-      shown < total && /* @__PURE__ */ jsx_runtime53.jsxs("p", {
+      shown < total && /* @__PURE__ */ jsx_runtime54.jsxs("p", {
         className: "px-2 text-[10px] text-ink-faint",
         children: [
           "Showing the first ",
@@ -76461,27 +76526,27 @@ function KindSections({
   onOpen
 }) {
   if (part === "quiet")
-    return /* @__PURE__ */ jsx_runtime53.jsxs(jsx_runtime53.Fragment, {
+    return /* @__PURE__ */ jsx_runtime54.jsxs(jsx_runtime54.Fragment, {
       children: [
-        data.unresolved && /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+        data.unresolved && /* @__PURE__ */ jsx_runtime54.jsx(Section, {
           title: "Unresolved references",
           note: "Not counted as broken: written as a name, not a path, and nothing here answers it. Another tool may know what it names.",
           total: data.unresolved.count,
           shown: data.unresolved.links.length,
           quiet: true,
-          children: data.unresolved.links.map((e) => /* @__PURE__ */ jsx_runtime53.jsx(EdgeEntry2, {
+          children: data.unresolved.links.map((e) => /* @__PURE__ */ jsx_runtime54.jsx(EdgeEntry2, {
             edge: e,
             unresolved: true,
             onOpen
           }, `${e.source}:${e.key ?? ""}:${e.raw}:${e.from ?? ""}`))
         }),
-        data.leaving && /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+        data.leaving && /* @__PURE__ */ jsx_runtime54.jsx(Section, {
           title: `Leaving the ${nounOf(data)}`,
           note: `Not broken, and not counted: these land on a file this session does not hold. The ${nounOf(data)} is not self-contained.`,
           total: data.leaving.count,
           shown: data.leaving.links.length,
           quiet: true,
-          children: data.leaving.links.map((l) => /* @__PURE__ */ jsx_runtime53.jsx(LeavingEntry, {
+          children: data.leaving.links.map((l) => /* @__PURE__ */ jsx_runtime54.jsx(LeavingEntry, {
             link: l,
             noun: nounOf(data),
             onOpen
@@ -76491,45 +76556,45 @@ function KindSections({
     });
   const openLink = (l) => onOpen(l.source, { from: l.from, to: l.to });
   const schemes = data.unsupported.schemes.map((s) => `${s}:`).join(", ");
-  return /* @__PURE__ */ jsx_runtime53.jsxs(jsx_runtime53.Fragment, {
+  return /* @__PURE__ */ jsx_runtime54.jsxs(jsx_runtime54.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Broken links",
         total: data.dangling.count,
         shown: data.dangling.links.length,
-        children: data.dangling.links.map((l) => /* @__PURE__ */ jsx_runtime53.jsx(LinkEntry, {
+        children: data.dangling.links.map((l) => /* @__PURE__ */ jsx_runtime54.jsx(LinkEntry, {
           link: l,
           note: l.tried.length > 0 ? `nothing at ${l.tried.join(", ")}` : undefined,
           onOpen: openLink
         }, `${l.source}:${l.from}`))
       }),
-      data.proposed && /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      data.proposed && /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Broken in a proposed version",
         note: "A version the agent proposed, never made active, links to nothing here, often because a move updated only the active version. Activated as it is, the link is broken.",
         total: data.proposed.count,
         shown: data.proposed.links.length,
-        children: data.proposed.links.map((l) => /* @__PURE__ */ jsx_runtime53.jsx(LinkEntry, {
+        children: data.proposed.links.map((l) => /* @__PURE__ */ jsx_runtime54.jsx(LinkEntry, {
           link: l,
           note: `in v${l.version}${l.suggest ? `; its target moved to ${l.suggest}` : ""}`,
           onOpen: (x) => onOpen(x.source)
         }, `${l.source}:${l.version}:${l.from}`))
       }),
-      data.edges && /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      data.edges && /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: `Broken ${edgeNoun(data.edges.kinds)}s`,
         note: "References the app reads beside the links, and nothing answers them.",
         total: data.edges.count,
         shown: data.edges.links.length,
-        children: data.edges.links.map((e) => /* @__PURE__ */ jsx_runtime53.jsx(EdgeEntry2, {
+        children: data.edges.links.map((e) => /* @__PURE__ */ jsx_runtime54.jsx(EdgeEntry2, {
           edge: e,
           onOpen
         }, `${e.source}:${e.key ?? ""}:${e.raw}:${e.from ?? ""}`))
       }),
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Broken references",
         total: data.references.count,
         shown: data.references.links.length,
-        children: data.references.links.map((r) => /* @__PURE__ */ jsx_runtime53.jsx("li", {
-          children: /* @__PURE__ */ jsx_runtime53.jsxs("button", {
+        children: data.references.links.map((r) => /* @__PURE__ */ jsx_runtime54.jsx("li", {
+          children: /* @__PURE__ */ jsx_runtime54.jsxs("button", {
             type: "button",
             "data-slot": "link-check-reference",
             "data-source": r.source,
@@ -76538,14 +76603,14 @@ function KindSections({
             title: `Open the ${r.noun} ${r.name}`,
             className: ENTRY,
             children: [
-              /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+              /* @__PURE__ */ jsx_runtime54.jsxs("span", {
                 className: "flex items-baseline gap-1.5 text-[12px]",
                 children: [
-                  /* @__PURE__ */ jsx_runtime53.jsx("span", {
+                  /* @__PURE__ */ jsx_runtime54.jsx("span", {
                     className: "truncate text-ink group-hover/entry:text-brand",
                     children: r.shown
                   }),
-                  /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+                  /* @__PURE__ */ jsx_runtime54.jsxs("span", {
                     className: "ml-auto shrink-0 font-mono text-[10px] text-ink-faint",
                     children: [
                       "line ",
@@ -76554,7 +76619,7 @@ function KindSections({
                   })
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime53.jsx("span", {
+              /* @__PURE__ */ jsx_runtime54.jsx("span", {
                 className: "block truncate text-[11px] text-ink-dim",
                 "data-slot": "text",
                 children: r.text
@@ -76563,64 +76628,64 @@ function KindSections({
           })
         }, `${r.source}:${r.id}:${r.from}`))
       }),
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Unsupported links",
         note: `${schemes} links do not open here.`,
         total: data.unsupported.count,
         shown: data.unsupported.links.length,
-        children: data.unsupported.links.map((l) => /* @__PURE__ */ jsx_runtime53.jsx(LinkEntry, {
+        children: data.unsupported.links.map((l) => /* @__PURE__ */ jsx_runtime54.jsx(LinkEntry, {
           link: l,
           onOpen: openLink
         }, `${l.source}:${l.from}`))
       }),
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Links to a heading that is not there",
         note: "The document opens, but no heading has this name: often a heading reworded since.",
         total: data.headings.count,
         shown: data.headings.links.length,
-        children: data.headings.links.map((l) => /* @__PURE__ */ jsx_runtime53.jsx(LinkEntry, {
+        children: data.headings.links.map((l) => /* @__PURE__ */ jsx_runtime54.jsx(LinkEntry, {
           link: l,
           note: `no “${l.heading}” in ${l.targetShown}${l.nearest ? `; nearest: “${l.nearest}”` : ""}`,
           onOpen: openLink
         }, `${l.source}:${l.from}`))
       }),
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Images nothing links to or embeds",
         note: "In an images folder beside a document, and no link or embed reaches them (an undone paste leaves its file). Open one to look, then embed it or move it to the Trash.",
         total: data.unusedImages.count,
         shown: data.unusedImages.images.length,
-        children: data.unusedImages.images.map((i) => /* @__PURE__ */ jsx_runtime53.jsx("li", {
-          children: /* @__PURE__ */ jsx_runtime53.jsx("button", {
+        children: data.unusedImages.images.map((i) => /* @__PURE__ */ jsx_runtime54.jsx("li", {
+          children: /* @__PURE__ */ jsx_runtime54.jsx("button", {
             type: "button",
             "data-slot": "link-check-entry",
             "data-source": i.path,
             onClick: () => onOpen(i.path),
             title: `Open ${i.shown}`,
             className: ENTRY,
-            children: /* @__PURE__ */ jsx_runtime53.jsx("span", {
+            children: /* @__PURE__ */ jsx_runtime54.jsx("span", {
               className: "block truncate text-[12px] text-ink group-hover/entry:text-brand",
               children: i.shown
             })
           })
         }, i.path))
       }),
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Symmetric links written one way",
         note: "A hint, not a problem: these relations read the same both ways, and the document linked to does not link back. Add the link back if you want it.",
         total: data.symmetry.count,
         shown: data.symmetry.hints.length,
-        children: data.symmetry.hints.map((h) => /* @__PURE__ */ jsx_runtime53.jsx(LinkEntry, {
+        children: data.symmetry.hints.map((h) => /* @__PURE__ */ jsx_runtime54.jsx(LinkEntry, {
           link: h,
           note: h.hint,
           onOpen: openLink
         }, `${h.source}:${h.from}:${h.rel}`))
       }),
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Links to a repeated heading",
         note: "A hint, not a problem: more than one heading has this name, and the link opens at the first. Its path of headings (Parent#Child) names one alone.",
         total: data.ambiguousHeadings.count,
         shown: data.ambiguousHeadings.hints.length,
-        children: data.ambiguousHeadings.hints.map((l) => /* @__PURE__ */ jsx_runtime53.jsx(LinkEntry, {
+        children: data.ambiguousHeadings.hints.map((l) => /* @__PURE__ */ jsx_runtime54.jsx(LinkEntry, {
           link: l,
           note: `“${l.heading}” is repeated in ${l.targetShown}`,
           onOpen: openLink
@@ -76634,34 +76699,34 @@ function LinkCheckList({
   onOpen
 }) {
   if (linkCheckListed(data) === 0)
-    return /* @__PURE__ */ jsx_runtime53.jsx("p", {
+    return /* @__PURE__ */ jsx_runtime54.jsx("p", {
       "data-slot": "link-check-list",
       className: "pt-2 text-[12px] text-ink-dim",
       children: "Nothing to report now: every link answers, and no two documents share a name."
     });
   const groups = data.sets ? linkCheckGroups(data) : null;
   const elsewhere = data.noun ? `In no ${data.noun}` : "Elsewhere";
-  return /* @__PURE__ */ jsx_runtime53.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime54.jsxs("div", {
     "data-slot": "link-check-list",
     className: "-mx-2 flex max-h-[60vh] flex-col overflow-y-auto",
     children: [
-      /* @__PURE__ */ jsx_runtime53.jsx(Section, {
+      /* @__PURE__ */ jsx_runtime54.jsx(Section, {
         title: "Shared file names",
         note: "A link to the name may open the other file. Each could be renamed as shown.",
         total: data.duplicates.count,
         shown: data.duplicates.names.length,
-        children: data.duplicates.names.map((d) => /* @__PURE__ */ jsx_runtime53.jsxs("li", {
+        children: data.duplicates.names.map((d) => /* @__PURE__ */ jsx_runtime54.jsxs("li", {
           "data-slot": "link-check-name",
           className: "flex flex-col",
           children: [
-            /* @__PURE__ */ jsx_runtime53.jsx("span", {
+            /* @__PURE__ */ jsx_runtime54.jsx("span", {
               className: "px-2 pt-1 font-mono text-[11px] text-ink-dim",
               children: d.name
             }),
-            /* @__PURE__ */ jsx_runtime53.jsx("ul", {
+            /* @__PURE__ */ jsx_runtime54.jsx("ul", {
               className: "flex flex-col",
-              children: d.files.map((f) => /* @__PURE__ */ jsx_runtime53.jsx("li", {
-                children: /* @__PURE__ */ jsx_runtime53.jsxs("button", {
+              children: d.files.map((f) => /* @__PURE__ */ jsx_runtime54.jsx("li", {
+                children: /* @__PURE__ */ jsx_runtime54.jsxs("button", {
                   type: "button",
                   "data-slot": "link-check-entry",
                   "data-source": f.path,
@@ -76669,11 +76734,11 @@ function LinkCheckList({
                   title: `Open ${f.shown}`,
                   className: ENTRY,
                   children: [
-                    /* @__PURE__ */ jsx_runtime53.jsx("span", {
+                    /* @__PURE__ */ jsx_runtime54.jsx("span", {
                       className: "block truncate text-[12px] text-ink group-hover/entry:text-brand",
                       children: f.shown
                     }),
-                    /* @__PURE__ */ jsx_runtime53.jsxs("span", {
+                    /* @__PURE__ */ jsx_runtime54.jsxs("span", {
                       className: "block truncate text-[10px] text-ink-faint",
                       "data-slot": "suggest",
                       children: [
@@ -76688,64 +76753,64 @@ function LinkCheckList({
           ]
         }, d.name))
       }),
-      groups === null ? /* @__PURE__ */ jsx_runtime53.jsxs(jsx_runtime53.Fragment, {
+      groups === null ? /* @__PURE__ */ jsx_runtime54.jsxs(jsx_runtime54.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime53.jsx(KindSections, {
+          /* @__PURE__ */ jsx_runtime54.jsx(KindSections, {
             data,
             part: "counted",
             onOpen
           }),
-          /* @__PURE__ */ jsx_runtime53.jsx(KindSections, {
+          /* @__PURE__ */ jsx_runtime54.jsx(KindSections, {
             data,
             part: "quiet",
             onOpen
           })
         ]
-      }) : /* @__PURE__ */ jsx_runtime53.jsxs(jsx_runtime53.Fragment, {
+      }) : /* @__PURE__ */ jsx_runtime54.jsxs(jsx_runtime54.Fragment, {
         children: [
-          groups.filter((g) => linkCheckTotal(g.data) > 0).map((g) => /* @__PURE__ */ jsx_runtime53.jsxs("section", {
+          groups.filter((g) => linkCheckTotal(g.data) > 0).map((g) => /* @__PURE__ */ jsx_runtime54.jsxs("section", {
             "data-slot": "link-check-set",
             "data-part": "counted",
             "data-set": g.id ?? undefined,
             "aria-label": g.label ? `In ${g.label}` : elsewhere,
             className: "flex flex-col",
             children: [
-              /* @__PURE__ */ jsx_runtime53.jsxs("h3", {
+              /* @__PURE__ */ jsx_runtime54.jsxs("h3", {
                 className: "mx-2 mt-3 flex items-baseline gap-1.5 border-b border-edge pb-0.5 text-[12px] font-medium text-ink",
                 children: [
-                  /* @__PURE__ */ jsx_runtime53.jsx("span", {
+                  /* @__PURE__ */ jsx_runtime54.jsx("span", {
                     className: "truncate",
                     children: g.label ?? elsewhere
                   }),
-                  /* @__PURE__ */ jsx_runtime53.jsx("span", {
+                  /* @__PURE__ */ jsx_runtime54.jsx("span", {
                     className: "font-normal text-ink-faint",
                     "data-slot": "set-total",
                     children: g.total !== undefined && g.total > linkCheckTotal(g.data) ? `${linkCheckTotal(g.data)} of ${g.total}` : linkCheckTotal(g.data)
                   })
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime53.jsx(KindSections, {
+              /* @__PURE__ */ jsx_runtime54.jsx(KindSections, {
                 data: g.data,
                 part: "counted",
                 onOpen
               })
             ]
           }, g.id ?? "")),
-          groups.filter((g) => quietCount(g.data) > 0).map((g) => /* @__PURE__ */ jsx_runtime53.jsxs("section", {
+          groups.filter((g) => quietCount(g.data) > 0).map((g) => /* @__PURE__ */ jsx_runtime54.jsxs("section", {
             "data-slot": "link-check-set",
             "data-part": "quiet",
             "data-set": g.id ?? undefined,
             "aria-label": `${g.label ? `In ${g.label}` : elsewhere}, listed, not counted`,
             className: "flex flex-col",
             children: [
-              /* @__PURE__ */ jsx_runtime53.jsx("h3", {
+              /* @__PURE__ */ jsx_runtime54.jsx("h3", {
                 className: "mx-2 mt-3 flex items-baseline gap-1.5 border-b border-edge pb-0.5 text-[12px] font-normal text-ink-dim",
-                children: /* @__PURE__ */ jsx_runtime53.jsx("span", {
+                children: /* @__PURE__ */ jsx_runtime54.jsx("span", {
                   className: "truncate",
                   children: g.label ?? elsewhere
                 })
               }),
-              /* @__PURE__ */ jsx_runtime53.jsx(KindSections, {
+              /* @__PURE__ */ jsx_runtime54.jsx(KindSections, {
                 data: g.data,
                 part: "quiet",
                 onOpen
@@ -76754,7 +76819,7 @@ function LinkCheckList({
           }, `quiet:${g.id ?? ""}`))
         ]
       }),
-      groups !== null && data.truncated && /* @__PURE__ */ jsx_runtime53.jsx("p", {
+      groups !== null && data.truncated && /* @__PURE__ */ jsx_runtime54.jsx("p", {
         className: "px-2 pt-2 text-[10px] text-ink-faint",
         children: "Each list was cut at its first entries, and a group shows only what was kept of it (“N of M”); the status bar's counts are the whole."
       })
@@ -76770,22 +76835,22 @@ function LinkCheck({
   onOpen,
   className
 }) {
-  const [data, setData] = import_react57.useState(null);
-  const [open, setOpen] = import_react57.useState(false);
-  const last = import_react57.useRef("");
-  const [pushed, setPushed] = import_react57.useState(0);
-  import_react57.useEffect(() => onFrame((f) => {
+  const [data, setData] = import_react58.useState(null);
+  const [open, setOpen] = import_react58.useState(false);
+  const last = import_react58.useRef("");
+  const [pushed, setPushed] = import_react58.useState(0);
+  import_react58.useEffect(() => onFrame((f) => {
     if (f.op === "context.changed")
       setPushed((n) => n + 1);
   }), [onFrame]);
-  const [tick, setTick] = import_react57.useState(0);
-  import_react57.useEffect(() => {
+  const [tick, setTick] = import_react58.useState(0);
+  import_react58.useEffect(() => {
     if (!connected)
       return;
     const i = setInterval(() => setTick((n) => n + 1), LINK_CHECK_FALLBACK_MS);
     return () => clearInterval(i);
   }, [connected]);
-  import_react57.useEffect(() => {
+  import_react58.useEffect(() => {
     if (!connected)
       return;
     let current = true;
@@ -76815,45 +76880,45 @@ function LinkCheck({
   const quiet = linkCheckTotal(data) === 0;
   const label = quiet ? linkCheckQuietLabel(data) : linkCheckLabel(data);
   const Icon = quiet ? Link2 : Link2Off;
-  return /* @__PURE__ */ jsx_runtime53.jsxs(Popover, {
+  return /* @__PURE__ */ jsx_runtime54.jsxs(Popover, {
     open,
     onOpenChange: setOpen,
     children: [
-      /* @__PURE__ */ jsx_runtime53.jsxs(PopoverTrigger2, {
+      /* @__PURE__ */ jsx_runtime54.jsxs(PopoverTrigger2, {
         "data-slot": "link-check",
         "data-quiet": quiet ? "" : undefined,
         "aria-label": `Link check: ${label}`,
         title: label,
         className: cn("flex min-w-0 shrink items-center gap-1 rounded px-1 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60", quiet ? "text-ink-faint" : "text-ink-dim", className),
         children: [
-          /* @__PURE__ */ jsx_runtime53.jsx(Icon, {
+          /* @__PURE__ */ jsx_runtime54.jsx(Icon, {
             "aria-hidden": true,
             className: "size-3.5 shrink-0"
           }),
-          quiet ? /* @__PURE__ */ jsx_runtime53.jsxs(jsx_runtime53.Fragment, {
+          quiet ? /* @__PURE__ */ jsx_runtime54.jsxs(jsx_runtime54.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime53.jsx("span", {
+              /* @__PURE__ */ jsx_runtime54.jsx("span", {
                 "data-slot": "link-check-quiet-total",
                 "aria-hidden": true,
                 className: "text-[11px] sm:hidden",
                 children: quietCount(data)
               }),
-              /* @__PURE__ */ jsx_runtime53.jsx("span", {
+              /* @__PURE__ */ jsx_runtime54.jsx("span", {
                 "data-slot": "link-check-quiet-word",
                 "aria-hidden": true,
                 className: "hidden truncate text-[11px] sm:inline",
                 children: linkCheckQuietWord(data)
               })
             ]
-          }) : /* @__PURE__ */ jsx_runtime53.jsxs(jsx_runtime53.Fragment, {
+          }) : /* @__PURE__ */ jsx_runtime54.jsxs(jsx_runtime54.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_runtime53.jsx("span", {
+              /* @__PURE__ */ jsx_runtime54.jsx("span", {
                 "data-slot": "link-check-total",
                 "aria-hidden": true,
                 className: "sm:hidden",
                 children: linkCheckTotal(data)
               }),
-              /* @__PURE__ */ jsx_runtime53.jsx("span", {
+              /* @__PURE__ */ jsx_runtime54.jsx("span", {
                 "data-slot": "link-check-label",
                 "aria-hidden": true,
                 className: "hidden truncate sm:inline",
@@ -76863,19 +76928,19 @@ function LinkCheck({
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime53.jsxs(PopoverContent, {
+      /* @__PURE__ */ jsx_runtime54.jsxs(PopoverContent, {
         side: "top",
         align: "end",
         className: "w-[min(30rem,calc(100vw-1rem))]",
         children: [
-          /* @__PURE__ */ jsx_runtime53.jsx(PopoverTitle2, {
+          /* @__PURE__ */ jsx_runtime54.jsx(PopoverTitle2, {
             children: "Link check"
           }),
-          /* @__PURE__ */ jsx_runtime53.jsx(PopoverDescription2, {
+          /* @__PURE__ */ jsx_runtime54.jsx(PopoverDescription2, {
             className: "text-[12px]",
             children: "Reported, not errors. Choose one to open it."
           }),
-          /* @__PURE__ */ jsx_runtime53.jsx(LinkCheckList, {
+          /* @__PURE__ */ jsx_runtime54.jsx(LinkCheckList, {
             data,
             onOpen: (path, at) => {
               setOpen(false);
@@ -76889,7 +76954,7 @@ function LinkCheck({
 }
 
 // src/kit/shell/StatusBar.tsx
-var jsx_runtime54 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime55 = __toESM(require_jsx_runtime(), 1);
 var CONNECTION_LABEL = {
   connecting: "connecting…",
   open: "connected",
@@ -76921,39 +76986,39 @@ function StatusBar({
   status,
   openAt
 }) {
-  return /* @__PURE__ */ jsx_runtime54.jsxs("footer", {
+  return /* @__PURE__ */ jsx_runtime55.jsxs("footer", {
     "data-slot": "shell-status",
     className: cn("flex h-7 shrink-0 items-center gap-3 border-t border-edge bg-surface px-3 text-xs text-ink-dim", quiet && QUIET_GROUP),
     children: [
-      /* @__PURE__ */ jsx_runtime54.jsxs("span", {
+      /* @__PURE__ */ jsx_runtime55.jsxs("span", {
         className: cn("flex shrink-0 items-center gap-1.5", daemon.connection === "open" && fade),
         title: `${CONNECTION_TITLE[daemon.connection]}
 ${state.dir}`,
         children: [
-          /* @__PURE__ */ jsx_runtime54.jsx(Dot, {
+          /* @__PURE__ */ jsx_runtime55.jsx(Dot, {
             tone: daemon.connection === "open" ? "bg-added" : daemon.connection === "closed" ? "bg-danger" : "bg-attention",
             pulse: daemon.connection === "connecting"
           }),
           CONNECTION_LABEL[daemon.connection]
         ]
       }),
-      daemon.connection === "open" && /* @__PURE__ */ jsx_runtime54.jsxs("span", {
+      daemon.connection === "open" && /* @__PURE__ */ jsx_runtime55.jsxs("span", {
         "data-slot": "agent-presence",
         "data-listening": agentListening,
         className: cn("flex shrink-0 items-center gap-1.5", agentListening && fade),
         title: PRESENCE[agentListening ? "listening" : "absent"].title,
         children: [
-          /* @__PURE__ */ jsx_runtime54.jsx(Dot, {
+          /* @__PURE__ */ jsx_runtime55.jsx(Dot, {
             tone: agentListening ? "bg-brand" : "bg-ink-faint"
           }),
           PRESENCE[agentListening ? "listening" : "absent"].label
         ]
       }),
-      /* @__PURE__ */ jsx_runtime54.jsx("div", {
+      /* @__PURE__ */ jsx_runtime55.jsx("div", {
         className: cn("flex min-w-0 flex-1 items-center", fade),
         children: status
       }),
-      /* @__PURE__ */ jsx_runtime54.jsx(LinkCheck, {
+      /* @__PURE__ */ jsx_runtime55.jsx(LinkCheck, {
         request: daemon.request,
         onFrame: daemon.onFrame,
         connected: daemon.connection === "open",
@@ -76979,8 +77044,8 @@ function keptTheme(raw) {
 }
 
 // src/kit/shell/SearchBox.tsx
-var import_react58 = __toESM(require_react(), 1);
-var jsx_runtime55 = __toESM(require_jsx_runtime(), 1);
+var import_react59 = __toESM(require_react(), 1);
+var jsx_runtime56 = __toESM(require_jsx_runtime(), 1);
 var SEARCH_DEBOUNCE_MS = 140;
 var ASK_LIMIT = 30;
 function isSearchShortcut(e, mac = onMac()) {
@@ -77014,18 +77079,18 @@ function SearchBox({
   onOpen,
   className
 }) {
-  const [query, setQuery] = import_react58.useState("");
-  const [open, setOpen] = import_react58.useState(false);
-  const [report, setReport] = import_react58.useState(null);
-  const [failure, setFailure] = import_react58.useState(null);
-  const [active, setActive] = import_react58.useState(0);
-  const [focusSeq, setFocusSeq] = import_react58.useState(0);
-  const box = import_react58.useRef(null);
-  const field = import_react58.useRef(null);
-  const listId = import_react58.useId();
+  const [query, setQuery] = import_react59.useState("");
+  const [open, setOpen] = import_react59.useState(false);
+  const [report, setReport] = import_react59.useState(null);
+  const [failure, setFailure] = import_react59.useState(null);
+  const [active, setActive] = import_react59.useState(0);
+  const [focusSeq, setFocusSeq] = import_react59.useState(0);
+  const box = import_react59.useRef(null);
+  const field = import_react59.useRef(null);
+  const listId = import_react59.useId();
   const mac = onMac();
   const q = query.trim();
-  import_react58.useEffect(() => {
+  import_react59.useEffect(() => {
     const onKey = (e) => {
       if (!isSearchShortcut(e))
         return;
@@ -77037,13 +77102,13 @@ function SearchBox({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
-  import_react58.useEffect(() => {
+  import_react59.useEffect(() => {
     if (focusSeq === 0)
       return;
     field.current?.focus();
     field.current?.select();
   }, [focusSeq]);
-  import_react58.useEffect(() => {
+  import_react59.useEffect(() => {
     const onDown = (e) => {
       if (box.current && !box.current.contains(e.target))
         setOpen(false);
@@ -77051,7 +77116,7 @@ function SearchBox({
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
   }, []);
-  import_react58.useEffect(() => {
+  import_react59.useEffect(() => {
     if (q === "") {
       setReport(null);
       setFailure(null);
@@ -77081,7 +77146,7 @@ function SearchBox({
   const grouped = groupResults(fresh?.results ?? []);
   const results = grouped.ordered;
   const showing = open && q !== "";
-  const choose = import_react58.useCallback((r) => {
+  const choose = import_react59.useCallback((r) => {
     setOpen(false);
     field.current?.blur();
     onOpen(r);
@@ -77107,17 +77172,17 @@ function SearchBox({
         choose(r);
     }
   };
-  import_react58.useEffect(() => {
+  import_react59.useEffect(() => {
     if (!showing)
       return;
     document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [showing, active, listId]);
-  return /* @__PURE__ */ jsx_runtime55.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime56.jsxs("div", {
     ref: box,
     "data-slot": "search-box",
     className: cn("@container relative flex h-6 min-w-6 flex-1 justify-center", className),
     children: [
-      /* @__PURE__ */ jsx_runtime55.jsx("button", {
+      /* @__PURE__ */ jsx_runtime56.jsx("button", {
         type: "button",
         "aria-label": "Search documents",
         title: `Search (${mac ? "⌘K" : "Ctrl K"})`,
@@ -77126,18 +77191,18 @@ function SearchBox({
           setFocusSeq((n) => n + 1);
         },
         className: cn("flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-faint outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/60 @min-[9rem]:hidden [&_svg]:size-3.5", open && "hidden"),
-        children: /* @__PURE__ */ jsx_runtime55.jsx(Search, {
+        children: /* @__PURE__ */ jsx_runtime56.jsx(Search, {
           "aria-hidden": true
         })
       }),
-      /* @__PURE__ */ jsx_runtime55.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime56.jsxs("div", {
         className: cn("h-6 w-full max-w-md items-center gap-1.5 rounded-md border border-edge bg-bg px-2 focus-within:ring-2 focus-within:ring-ring/60 @max-[9rem]:absolute @max-[9rem]:top-0 @max-[9rem]:left-1/2 @max-[9rem]:z-50 @max-[9rem]:-translate-x-1/2 @max-[9rem]:w-56", open ? "flex" : "hidden @min-[9rem]:flex"),
         children: [
-          /* @__PURE__ */ jsx_runtime55.jsx(Search, {
+          /* @__PURE__ */ jsx_runtime56.jsx(Search, {
             "aria-hidden": true,
             className: "size-3.5 shrink-0 text-ink-faint"
           }),
-          /* @__PURE__ */ jsx_runtime55.jsx("input", {
+          /* @__PURE__ */ jsx_runtime56.jsx("input", {
             ref: field,
             value: query,
             onChange: (e) => {
@@ -77157,7 +77222,7 @@ function SearchBox({
             autoComplete: "off",
             className: "min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-faint"
           }),
-          q !== "" && /* @__PURE__ */ jsx_runtime55.jsx("button", {
+          q !== "" && /* @__PURE__ */ jsx_runtime56.jsx("button", {
             type: "button",
             "aria-label": "Clear the search",
             onClick: () => {
@@ -77166,50 +77231,50 @@ function SearchBox({
               field.current?.focus();
             },
             className: "shrink-0 rounded-sm p-0.5 text-ink-faint hover:text-ink",
-            children: /* @__PURE__ */ jsx_runtime55.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime56.jsx(X, {
               "aria-hidden": true,
               className: "size-3"
             })
           })
         ]
       }),
-      showing && /* @__PURE__ */ jsx_runtime55.jsx("div", {
+      showing && /* @__PURE__ */ jsx_runtime56.jsx("div", {
         "data-slot": "search-results",
         className: "absolute top-full left-1/2 z-50 mt-1 -translate-x-1/2 max-h-[60vh] w-[min(30rem,90vw)] overflow-auto rounded-md border border-edge bg-surface-raised shadow-lg",
-        children: failure ? /* @__PURE__ */ jsx_runtime55.jsxs("p", {
+        children: failure ? /* @__PURE__ */ jsx_runtime56.jsxs("p", {
           className: "px-3 py-2 text-xs text-ink-dim",
           children: [
             "The search failed: ",
             failure
           ]
-        }) : !connected ? /* @__PURE__ */ jsx_runtime55.jsx("p", {
+        }) : !connected ? /* @__PURE__ */ jsx_runtime56.jsx("p", {
           className: "px-3 py-2 text-xs text-ink-dim",
           children: "The workspace daemon is not answering."
-        }) : fresh === null ? /* @__PURE__ */ jsx_runtime55.jsx("p", {
+        }) : fresh === null ? /* @__PURE__ */ jsx_runtime56.jsx("p", {
           className: "px-3 py-2 text-xs text-ink-faint",
           children: "Searching…"
-        }) : results.length === 0 ? /* @__PURE__ */ jsx_runtime55.jsxs("p", {
+        }) : results.length === 0 ? /* @__PURE__ */ jsx_runtime56.jsxs("p", {
           className: "px-3 py-2 text-xs text-ink-dim",
           children: [
             "Nothing matches ",
-            /* @__PURE__ */ jsx_runtime55.jsx("span", {
+            /* @__PURE__ */ jsx_runtime56.jsx("span", {
               className: "font-mono text-ink",
               children: q
             }),
             "."
           ]
-        }) : /* @__PURE__ */ jsx_runtime55.jsxs("div", {
+        }) : /* @__PURE__ */ jsx_runtime56.jsxs("div", {
           role: "listbox",
           id: listId,
           "aria-label": "Search results",
           children: [
-            grouped.names.length > 0 && /* @__PURE__ */ jsx_runtime55.jsxs("div", {
+            grouped.names.length > 0 && /* @__PURE__ */ jsx_runtime56.jsxs("div", {
               children: [
-                /* @__PURE__ */ jsx_runtime55.jsx("h2", {
+                /* @__PURE__ */ jsx_runtime56.jsx("h2", {
                   className: "px-3 pt-2 pb-1 text-[10px] font-medium tracking-wide text-ink-faint uppercase",
                   children: "Documents"
                 }),
-                grouped.names.map((r, i) => /* @__PURE__ */ jsx_runtime55.jsx(Row3, {
+                grouped.names.map((r, i) => /* @__PURE__ */ jsx_runtime56.jsx(Row3, {
                   id: `${listId}-${i}`,
                   result: r,
                   active: i === active,
@@ -77218,7 +77283,7 @@ function SearchBox({
                 }, `name:${r.path}`))
               ]
             }),
-            grouped.files.length > 0 && /* @__PURE__ */ jsx_runtime55.jsxs("h2", {
+            grouped.files.length > 0 && /* @__PURE__ */ jsx_runtime56.jsxs("h2", {
               className: "px-3 pt-2 pb-1 text-[10px] font-medium tracking-wide text-ink-faint uppercase",
               children: [
                 "In text (",
@@ -77227,17 +77292,17 @@ function SearchBox({
                 ")"
               ]
             }),
-            grouped.files.map((f) => /* @__PURE__ */ jsx_runtime55.jsxs("div", {
+            grouped.files.map((f) => /* @__PURE__ */ jsx_runtime56.jsxs("div", {
               "data-slot": "search-file",
               children: [
-                /* @__PURE__ */ jsx_runtime55.jsxs("div", {
+                /* @__PURE__ */ jsx_runtime56.jsxs("div", {
                   className: "flex items-baseline gap-2 px-3 pt-1 text-[11px]",
                   children: [
-                    /* @__PURE__ */ jsx_runtime55.jsx("span", {
+                    /* @__PURE__ */ jsx_runtime56.jsx("span", {
                       className: "min-w-0 truncate text-ink",
                       children: f.label
                     }),
-                    /* @__PURE__ */ jsx_runtime55.jsx("span", {
+                    /* @__PURE__ */ jsx_runtime56.jsx("span", {
                       "data-slot": "search-file-count",
                       className: "shrink-0 text-ink-faint",
                       children: f.hits.length
@@ -77246,7 +77311,7 @@ function SearchBox({
                 }),
                 f.hits.map((r) => {
                   const i = results.indexOf(r);
-                  return /* @__PURE__ */ jsx_runtime55.jsx(Row3, {
+                  return /* @__PURE__ */ jsx_runtime56.jsx(Row3, {
                     id: `${listId}-${i}`,
                     result: r,
                     fileLabel: f.label,
@@ -77272,7 +77337,7 @@ function Row3({
   onChoose
 }) {
   const imageName = r.image ? r.image.slice(r.image.lastIndexOf("/") + 1) : null;
-  return /* @__PURE__ */ jsx_runtime55.jsx("div", {
+  return /* @__PURE__ */ jsx_runtime56.jsx("div", {
     id,
     role: "option",
     tabIndex: -1,
@@ -77283,26 +77348,26 @@ function Row3({
     onMouseDown: (e) => e.preventDefault(),
     onClick: onChoose,
     className: cn("flex cursor-pointer items-baseline gap-2 px-3 py-1.5 text-left text-xs", active && "bg-bg"),
-    children: r.kind === "name" ? /* @__PURE__ */ jsx_runtime55.jsxs(jsx_runtime55.Fragment, {
+    children: r.kind === "name" ? /* @__PURE__ */ jsx_runtime56.jsxs(jsx_runtime56.Fragment, {
       children: [
-        imageName ? /* @__PURE__ */ jsx_runtime55.jsx(Image, {
+        imageName ? /* @__PURE__ */ jsx_runtime56.jsx(Image, {
           "aria-hidden": true,
           className: "size-3.5 shrink-0 translate-y-0.5 text-ink-faint"
-        }) : /* @__PURE__ */ jsx_runtime55.jsx(FileText, {
+        }) : /* @__PURE__ */ jsx_runtime56.jsx(FileText, {
           "aria-hidden": true,
           className: "size-3.5 shrink-0 translate-y-0.5 text-ink-faint"
         }),
-        /* @__PURE__ */ jsx_runtime55.jsx("span", {
+        /* @__PURE__ */ jsx_runtime56.jsx("span", {
           className: "truncate text-ink",
           children: imageName ?? r.name
         }),
-        imageName ? /* @__PURE__ */ jsx_runtime55.jsx("span", {
+        imageName ? /* @__PURE__ */ jsx_runtime56.jsx("span", {
           className: "shrink-0 text-ink-faint",
           children: "description"
-        }) : r.bundle ? /* @__PURE__ */ jsx_runtime55.jsx("span", {
+        }) : r.bundle ? /* @__PURE__ */ jsx_runtime56.jsx("span", {
           className: "shrink-0 text-ink-faint",
           children: r.bundle.label
-        }) : r.version !== null && /* @__PURE__ */ jsx_runtime55.jsxs("span", {
+        }) : r.version !== null && /* @__PURE__ */ jsx_runtime56.jsxs("span", {
           className: "shrink-0 text-ink-faint",
           children: [
             "v",
@@ -77310,21 +77375,21 @@ function Row3({
           ]
         })
       ]
-    }) : /* @__PURE__ */ jsx_runtime55.jsxs(jsx_runtime55.Fragment, {
+    }) : /* @__PURE__ */ jsx_runtime56.jsxs(jsx_runtime56.Fragment, {
       children: [
-        /* @__PURE__ */ jsx_runtime55.jsx("span", {
+        /* @__PURE__ */ jsx_runtime56.jsx("span", {
           className: "w-7 shrink-0 text-right font-mono text-[10px] text-ink-faint",
           children: r.line
         }),
-        /* @__PURE__ */ jsx_runtime55.jsxs("span", {
+        /* @__PURE__ */ jsx_runtime56.jsxs("span", {
           className: "min-w-0 flex-1 truncate font-mono text-[11px] text-ink-dim",
           children: [
-            /* @__PURE__ */ jsx_runtime55.jsx(Highlighted, {
+            /* @__PURE__ */ jsx_runtime56.jsx(Highlighted, {
               text: r.snippet ?? "",
               from: r.snippetFrom,
               to: r.snippetTo
             }),
-            fileLabel && /* @__PURE__ */ jsx_runtime55.jsxs("span", {
+            fileLabel && /* @__PURE__ */ jsx_runtime56.jsxs("span", {
               className: "sr-only",
               children: [
                 ", in ",
@@ -77339,13 +77404,13 @@ function Row3({
 }
 function Highlighted({ text, from, to }) {
   if (from === undefined || to === undefined || from >= to || to > text.length)
-    return /* @__PURE__ */ jsx_runtime55.jsx(jsx_runtime55.Fragment, {
+    return /* @__PURE__ */ jsx_runtime56.jsx(jsx_runtime56.Fragment, {
       children: text
     });
-  return /* @__PURE__ */ jsx_runtime55.jsxs(jsx_runtime55.Fragment, {
+  return /* @__PURE__ */ jsx_runtime56.jsxs(jsx_runtime56.Fragment, {
     children: [
       text.slice(0, from),
-      /* @__PURE__ */ jsx_runtime55.jsx("mark", {
+      /* @__PURE__ */ jsx_runtime56.jsx("mark", {
         "data-slot": "search-match",
         className: "rounded-sm bg-attention/30 text-ink",
         children: text.slice(from, to)
@@ -77356,7 +77421,7 @@ function Highlighted({ text, from, to }) {
 }
 
 // src/kit/shell/TopBar.tsx
-var jsx_runtime56 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime57 = __toESM(require_jsx_runtime(), 1);
 var NOT_CONNECTED_REASON = "Not connected to the workspace daemon: this waits until it answers again";
 function TopBar({
   daemon,
@@ -77373,72 +77438,72 @@ function TopBar({
   theme,
   setTheme
 }) {
-  return /* @__PURE__ */ jsx_runtime56.jsx(jsx_runtime56.Fragment, {
-    children: /* @__PURE__ */ jsx_runtime56.jsxs("header", {
+  return /* @__PURE__ */ jsx_runtime57.jsx(jsx_runtime57.Fragment, {
+    children: /* @__PURE__ */ jsx_runtime57.jsxs("header", {
       "data-slot": "shell-top-bar",
       className: cn("@container grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,2fr)_minmax(max-content,1fr)] items-center gap-3 border-b bg-surface px-3", quiet ? `${QUIET_GROUP} border-transparent` : "border-edge"),
       children: [
-        /* @__PURE__ */ jsx_runtime56.jsxs("div", {
+        /* @__PURE__ */ jsx_runtime57.jsxs("div", {
           className: "flex min-w-0 items-baseline gap-2",
           children: [
-            /* @__PURE__ */ jsx_runtime56.jsx("span", {
+            /* @__PURE__ */ jsx_runtime57.jsx("span", {
               "data-slot": "app-title",
               title: sessionLabel,
               className: cn("text-sm font-medium text-ink", fade),
               children: state.appTitle ?? state.app
             }),
-            /* @__PURE__ */ jsx_runtime56.jsx("span", {
+            /* @__PURE__ */ jsx_runtime57.jsx("span", {
               "data-slot": "session-id",
               className: cn("hidden font-mono text-xs @[34rem]:inline", daemon.connection === "ended" ? "text-ink-dim" : "text-ink-faint", daemon.connection !== "ended" && fade),
               children: sessionLabel
             })
           ]
         }),
-        /* @__PURE__ */ jsx_runtime56.jsx("div", {
+        /* @__PURE__ */ jsx_runtime57.jsx("div", {
           className: "flex min-w-0 justify-center",
-          children: /* @__PURE__ */ jsx_runtime56.jsx(SearchBox, {
+          children: /* @__PURE__ */ jsx_runtime57.jsx(SearchBox, {
             request: daemon.request,
             connected: daemon.connection === "open",
             onOpen: openResult,
             className: fade
           })
         }),
-        /* @__PURE__ */ jsx_runtime56.jsxs("div", {
+        /* @__PURE__ */ jsx_runtime57.jsxs("div", {
           className: "flex items-center justify-end gap-1",
           children: [
-            ended ? /* @__PURE__ */ jsx_runtime56.jsx(EndedChip, {
+            ended ? /* @__PURE__ */ jsx_runtime57.jsx(EndedChip, {
               command: restoreCommand,
               by: daemon.endedBy,
               chipRef
-            }) : /* @__PURE__ */ jsx_runtime56.jsx(ColumnButton, {
+            }) : /* @__PURE__ */ jsx_runtime57.jsx(ColumnButton, {
               label: "End session",
               control: "end-session",
               onClick: () => setEndPhase("confirm"),
               disabled: daemon.connection !== "open",
               disabledReason: NOT_CONNECTED_REASON,
               className: fade,
-              children: /* @__PURE__ */ jsx_runtime56.jsx(Power, {
+              children: /* @__PURE__ */ jsx_runtime57.jsx(Power, {
                 "aria-hidden": true
               })
             }),
-            /* @__PURE__ */ jsx_runtime56.jsx(ColumnButton, {
+            /* @__PURE__ */ jsx_runtime57.jsx(ColumnButton, {
               label: "Settings",
               control: "settings",
               onClick: () => setSettingsOpen(true),
               disabled: daemon.connection !== "open",
               disabledReason: NOT_CONNECTED_REASON,
               className: fade,
-              children: /* @__PURE__ */ jsx_runtime56.jsx(Settings, {
+              children: /* @__PURE__ */ jsx_runtime57.jsx(Settings, {
                 "aria-hidden": true
               })
             }),
-            /* @__PURE__ */ jsx_runtime56.jsx(ColumnButton, {
+            /* @__PURE__ */ jsx_runtime57.jsx(ColumnButton, {
               label: theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme",
               onClick: () => setTheme(theme === "dark" ? "light" : "dark"),
               className: fade,
-              children: theme === "dark" ? /* @__PURE__ */ jsx_runtime56.jsx(Sun, {
+              children: theme === "dark" ? /* @__PURE__ */ jsx_runtime57.jsx(Sun, {
                 "aria-hidden": true
-              }) : /* @__PURE__ */ jsx_runtime56.jsx(Moon, {
+              }) : /* @__PURE__ */ jsx_runtime57.jsx(Moon, {
                 "aria-hidden": true
               })
             })
@@ -77450,7 +77515,7 @@ function TopBar({
 }
 
 // src/kit/shell/useDaemonNotices.ts
-var import_react59 = __toESM(require_react(), 1);
+var import_react60 = __toESM(require_react(), 1);
 function useDaemonNotices({
   daemon,
   toasts,
@@ -77461,21 +77526,21 @@ function useDaemonNotices({
   collapsed
 }) {
   const { lastError, lastErrorTitle, lastErrorSeq, clearError, done } = daemon;
-  const endedToastAt = import_react59.useRef(0);
-  import_react59.useEffect(() => {
+  const endedToastAt = import_react60.useRef(0);
+  import_react60.useEffect(() => {
     if (lastError)
       setPendingShow(null);
   }, [lastError, setPendingShow]);
   const noticeOwned = notice !== undefined;
-  const ownedToast = import_react59.useRef(null);
+  const ownedToast = import_react60.useRef(null);
   const { dismiss: dismissToast } = toasts;
-  const letOwnedToastGo = import_react59.useCallback(() => {
+  const letOwnedToastGo = import_react60.useCallback(() => {
     if (ownedToast.current === null)
       return;
     dismissToast(ownedToast.current);
     ownedToast.current = null;
   }, [dismissToast]);
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     if (!lastError)
       return;
     if (noticeOwned && lastError !== SESSION_ENDED) {
@@ -77494,7 +77559,7 @@ function useDaemonNotices({
     clearError();
   }, [lastError, lastErrorSeq, lastErrorTitle, clearError, toasts, noticeOwned, letOwnedToastGo]);
   const linkRefused = lastError !== null && lastErrorTitle === LINK_REFUSED;
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     if (!linkRefused)
       return;
     const onKey = (e) => {
@@ -77504,13 +77569,13 @@ function useDaemonNotices({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [linkRefused, clearError]);
-  import_react59.useEffect(() => {
+  import_react60.useEffect(() => {
     if (!lastError || !collapsed.context)
       letOwnedToastGo();
   }, [lastError, collapsed.context, letOwnedToastGo]);
-  const moved = import_react59.useMemo(() => done?.of === "move" ? { path: done.path, seq: done.seq } : null, [done]);
-  const created = import_react59.useMemo(() => done && (done.of === "doc.create" || done.of === "folder.create" || done.of === "bundle.create") ? { path: done.path, seq: done.seq } : null, [done]);
-  import_react59.useEffect(() => {
+  const moved = import_react60.useMemo(() => done?.of === "move" ? { path: done.path, seq: done.seq } : null, [done]);
+  const created = import_react60.useMemo(() => done && (done.of === "doc.create" || done.of === "folder.create" || done.of === "bundle.create") ? { path: done.path, seq: done.seq } : null, [done]);
+  import_react60.useEffect(() => {
     if (done?.stay === "rename")
       return;
     if (done?.of === "doc.create" || done?.of === "bundle.create")
@@ -77520,29 +77585,29 @@ function useDaemonNotices({
 }
 
 // src/kit/shell/useHeldSelection.ts
-var import_react60 = __toESM(require_react(), 1);
+var import_react61 = __toESM(require_react(), 1);
 function useHeldSelection({
   daemon,
   state,
   send
 }) {
-  const openDoc = import_react60.useMemo(() => state.docs.find((d) => d.slug === state.openDoc) ?? null, [state.docs, state.openDoc]);
+  const openDoc = import_react61.useMemo(() => state.docs.find((d) => d.slug === state.openDoc) ?? null, [state.docs, state.openDoc]);
   const openImage = state.openImage ?? null;
-  const [rawMain, setRawMain] = import_react60.useState(null);
+  const [rawMain, setRawMain] = import_react61.useState(null);
   const openOriginal = openDoc?.original ?? null;
-  const rawRef = import_react60.useRef(rawMain);
+  const rawRef = import_react61.useRef(rawMain);
   rawRef.current = rawMain;
-  import_react60.useEffect(() => {
+  import_react61.useEffect(() => {
     if (rawRef.current !== null && openOriginal !== rawRef.current)
       setRawMain(null);
   }, [openOriginal]);
-  const [selection, setSelection] = import_react60.useState(null);
-  const [clearSeq, setClearSeq] = import_react60.useState(0);
-  const [reveal, setReveal] = import_react60.useState(null);
-  const revealSeq = import_react60.useRef(0);
-  const selectionRef = import_react60.useRef(selection);
+  const [selection, setSelection] = import_react61.useState(null);
+  const [clearSeq, setClearSeq] = import_react61.useState(0);
+  const [reveal, setReveal] = import_react61.useState(null);
+  const revealSeq = import_react61.useRef(0);
+  const selectionRef = import_react61.useRef(selection);
   selectionRef.current = selection;
-  const onSelectionEvent = import_react60.useCallback((event) => {
+  const onSelectionEvent = import_react61.useCallback((event) => {
     const { held, clearPaint } = applySelectionEvent(selectionRef.current, event);
     selectionRef.current = held;
     setSelection(held);
@@ -77555,13 +77620,13 @@ function useHeldSelection({
   }, []);
   const shownDoc = openDoc?.slug ?? null;
   const shownVersion = openDoc?.active ?? null;
-  import_react60.useEffect(() => {
+  import_react61.useEffect(() => {
     onSelectionEvent({ type: "shown", doc: shownDoc, version: shownVersion });
   }, [shownDoc, shownVersion, onSelectionEvent]);
-  const [pointedAt, setPointedAt] = import_react60.useState(null);
+  const [pointedAt, setPointedAt] = import_react61.useState(null);
   const focusedNote = pointedAt && pointedAt.doc === shownDoc && pointedAt.version === shownVersion ? pointedAt.id : null;
   const pickedState = focusedNote === null ? undefined : openDoc?.notes.find((n) => n.id === focusedNote)?.resolved;
-  import_react60.useEffect(() => {
+  import_react61.useEffect(() => {
     if (!pointedAt || pickedState === undefined)
       return;
     if (pickedState && !pointedAt.resolved)
@@ -77569,11 +77634,11 @@ function useHeldSelection({
     else if (!pickedState && pointedAt.resolved)
       setPointedAt({ ...pointedAt, resolved: false });
   }, [pickedState, pointedAt]);
-  const [showResolvedNotes, setShowResolvedNotes] = import_react60.useState(false);
+  const [showResolvedNotes, setShowResolvedNotes] = import_react61.useState(false);
   const connected = daemon.connection === "open";
-  const docsRef = import_react60.useRef(state.docs);
+  const docsRef = import_react61.useRef(state.docs);
   docsRef.current = state.docs;
-  import_react60.useEffect(() => {
+  import_react61.useEffect(() => {
     if (!connected)
       return;
     if (!selection) {
@@ -77596,28 +77661,28 @@ function useHeldSelection({
       }
     });
   }, [selection, send, connected]);
-  const [pointedDocs, setPointedDocs] = import_react60.useState(null);
-  const reportSelection = import_react60.useCallback((s) => {
+  const [pointedDocs, setPointedDocs] = import_react61.useState(null);
+  const reportSelection = import_react61.useCallback((s) => {
     if (s.from !== s.to)
       setPointedDocs(null);
     onSelectionEvent({ type: "report", selection: s });
   }, [onSelectionEvent]);
-  const dropSelection = import_react60.useCallback(() => onSelectionEvent({ type: "drop" }), [onSelectionEvent]);
-  const pointDocs = import_react60.useCallback((p) => {
+  const dropSelection = import_react61.useCallback(() => onSelectionEvent({ type: "drop" }), [onSelectionEvent]);
+  const pointDocs = import_react61.useCallback((p) => {
     const next = p && (p.docs.length > 0 || p.label) ? p : null;
     if (next && selectionRef.current)
       onSelectionEvent({ type: "drop" });
     setPointedDocs(next);
   }, [onSelectionEvent]);
-  const [treeSelected, setTreeSelected] = import_react60.useState([]);
-  const [addedRefs, setAddedRefs] = import_react60.useState([]);
-  const addRef = import_react60.useCallback((ref) => setAddedRefs((rs) => rs.some((r) => r.path === ref.path) ? rs : [...rs, ref]), []);
-  const removeRef = import_react60.useCallback((path) => setAddedRefs((rs) => rs.filter((r) => r.path !== path)), []);
-  const clearRefs = import_react60.useCallback(() => setAddedRefs([]), []);
-  const requestReveal = import_react60.useCallback((target) => {
+  const [treeSelected, setTreeSelected] = import_react61.useState([]);
+  const [addedRefs, setAddedRefs] = import_react61.useState([]);
+  const addRef = import_react61.useCallback((ref) => setAddedRefs((rs) => rs.some((r) => r.path === ref.path) ? rs : [...rs, ref]), []);
+  const removeRef = import_react61.useCallback((path) => setAddedRefs((rs) => rs.filter((r) => r.path !== path)), []);
+  const clearRefs = import_react61.useCallback(() => setAddedRefs([]), []);
+  const requestReveal = import_react61.useCallback((target) => {
     setReveal({ ...target, seq: ++revealSeq.current });
   }, []);
-  const revealApplied = import_react60.useCallback((seq) => setReveal((r) => revealAfter(r, { type: "applied", seq })), []);
+  const revealApplied = import_react61.useCallback((seq) => setReveal((r) => revealAfter(r, { type: "applied", seq })), []);
   return {
     openDoc,
     openImage,
@@ -77646,7 +77711,7 @@ function useHeldSelection({
 }
 
 // src/kit/shell/usePaneKeys.ts
-var import_react61 = __toESM(require_react(), 1);
+var import_react62 = __toESM(require_react(), 1);
 function usePaneKeys({
   collapsed,
   collapse,
@@ -77655,15 +77720,15 @@ function usePaneKeys({
   floating,
   floatClosed
 }) {
-  const focusPane = import_react61.useCallback((pane) => {
+  const focusPane = import_react62.useCallback((pane) => {
     if (pane === "context" && collapsed.context)
       expand("context");
     if (pane === "chat" && collapsed.chat)
       expand("chat");
     requestAnimationFrame(() => document.querySelector(`[data-pane="${pane}"]`)?.focus());
   }, [collapsed.context, collapsed.chat, expand]);
-  const showChatTab = import_react61.useRef(() => {});
-  const focusComposer = import_react61.useCallback(() => {
+  const showChatTab = import_react62.useRef(() => {});
+  const focusComposer = import_react62.useCallback(() => {
     if (floating) {
       requestAnimationFrame(() => document.querySelector(FLOAT_INPUT)?.focus());
       return;
@@ -77673,8 +77738,8 @@ function usePaneKeys({
     showChatTab.current();
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('[data-pane="chat"] [data-slot="composer-input"]')?.focus()));
   }, [collapsed.chat, expand, floating]);
-  const rootRef = import_react61.useRef(null);
-  import_react61.useEffect(() => {
+  const rootRef = import_react62.useRef(null);
+  import_react62.useEffect(() => {
     const onKey = (e) => {
       const root = rootRef.current;
       if (!root)
@@ -77723,7 +77788,7 @@ function usePaneKeys({
 }
 
 // src/kit/shell/useReveal.ts
-var import_react62 = __toESM(require_react(), 1);
+var import_react63 = __toESM(require_react(), 1);
 function useReveal({
   daemon,
   toasts,
@@ -77731,8 +77796,8 @@ function useReveal({
   openDoc,
   requestReveal
 }) {
-  const [pendingShow, setPendingShow] = import_react62.useState(null);
-  const openAt = import_react62.useCallback((path, at) => {
+  const [pendingShow, setPendingShow] = import_react63.useState(null);
+  const openAt = import_react63.useCallback((path, at) => {
     if (openDoc && openDoc.original === path) {
       setPendingShow(null);
       if (at)
@@ -77742,7 +77807,7 @@ function useReveal({
     setPendingShow(at ? { path, from: at.from, to: at.to, since: openDoc?.original ?? null } : null);
     send({ op: "open", path });
   }, [send, requestReveal, openDoc]);
-  const openResult = import_react62.useCallback((r) => {
+  const openResult = import_react63.useCallback((r) => {
     if (r.image) {
       setPendingShow(null);
       send({ op: "open", path: r.image });
@@ -77750,7 +77815,7 @@ function useReveal({
     }
     openAt(r.path, r.kind === "text" && r.from !== undefined && r.to !== undefined ? { from: r.from, to: r.to } : undefined);
   }, [openAt, send]);
-  import_react62.useEffect(() => {
+  import_react63.useEffect(() => {
     if (!pendingShow)
       return;
     if (openDoc?.original !== pendingShow.path) {
@@ -77767,11 +77832,11 @@ function useReveal({
       ...pendingShow.heading ? { heading: pendingShow.heading } : {}
     });
   }, [pendingShow, openDoc, requestReveal]);
-  const openDocRef = import_react62.useRef(openDoc);
+  const openDocRef = import_react63.useRef(openDoc);
   openDocRef.current = openDoc;
   const { onFrame: onDaemonFrame } = daemon;
   const { announce: announceToast } = toasts;
-  import_react62.useEffect(() => onDaemonFrame((frame) => {
+  import_react63.useEffect(() => onDaemonFrame((frame) => {
     if (frame.op !== "link.target")
       return;
     const f = frame;
@@ -77792,7 +77857,7 @@ function useReveal({
 }
 
 // src/kit/shell/useRightColumn.ts
-var import_react63 = __toESM(require_react(), 1);
+var import_react64 = __toESM(require_react(), 1);
 
 // src/kit/workspace/waiting.ts
 function askOutstanding(note, chat) {
@@ -78008,12 +78073,12 @@ function useRightColumn({
   const openNotes = notes.filter((n) => !n.resolved);
   const tasks = state.tasks;
   const outstanding = tasks.filter((t) => !isFinishedStatus(t.status));
-  const docName = import_react63.useCallback((slug) => state.docs.find((d) => d.slug === slug)?.name ?? slug, [state.docs]);
-  const pathName = import_react63.useCallback((path) => bundleLabelAt(state.context, path) ?? pathLabel(path), [state.context]);
+  const docName = import_react64.useCallback((slug) => state.docs.find((d) => d.slug === slug)?.name ?? slug, [state.docs]);
+  const pathName = import_react64.useCallback((path) => bundleLabelAt(state.context, path) ?? pathLabel(path), [state.context]);
   const heldHere = selection && openDoc && selection.doc === openDoc.slug && selection.version === openDoc.active ? selection : null;
   const agentListening = state.agentListening !== false;
   const owedNotes = state.notesWaiting ?? [];
-  const [askPressed, setAskPressed] = import_react63.useState(() => new Map);
+  const [askPressed, setAskPressed] = import_react64.useState(() => new Map);
   const notesAsked = askedAbout(owedNotes, state.docs, state.chat);
   if (daemon.connection === "open") {
     for (const [id, at] of askPressed)
@@ -78037,7 +78102,7 @@ function useRightColumn({
     if (sent !== null)
       setAskPressed((p) => new Map(p).set(noteId, state.chat.length));
   } : undefined;
-  const noteReplies = import_react63.useMemo(() => repliesByNote(state.chat), [state.chat]);
+  const noteReplies = import_react64.useMemo(() => repliesByNote(state.chat), [state.chat]);
   const noteName = (noteId) => {
     for (const d of state.docs) {
       const n = d.notes.find((x) => x.id === noteId);
@@ -78071,7 +78136,7 @@ function useRightColumn({
   const pointedLabel = pointedDocs?.label ?? null;
   const dropPointed = () => pointDocs(null);
   const activePath = openDoc?.versions.find((v) => v.n === openDoc.active)?.path;
-  const treeRefs = import_react63.useMemo(() => rowRefs(state.context, treeSelected), [state.context, treeSelected]);
+  const treeRefs = import_react64.useMemo(() => rowRefs(state.context, treeSelected), [state.context, treeSelected]);
   const parts = messageParts({
     selection: attachable !== null && !pointedDocs,
     pointed: pointedDocs?.inAppPart ? [] : pointedDocs?.docs ?? [],
@@ -78149,14 +78214,14 @@ function useRightColumn({
 }
 
 // src/kit/shell/useRightTab.ts
-var import_react64 = __toESM(require_react(), 1);
+var import_react65 = __toESM(require_react(), 1);
 function useRightTab({
   storage,
   tabs,
   showChatTab
 }) {
   const TAB_KEY = "tab";
-  const [panelId, setPanelIdState] = import_react64.useState(() => storage.getItem(TAB_KEY));
+  const [panelId, setPanelIdState] = import_react65.useState(() => storage.getItem(TAB_KEY));
   const setPanelId = (id) => {
     setPanelIdState(id);
     storage.setItem(TAB_KEY, id);
@@ -78167,7 +78232,7 @@ function useRightTab({
 }
 
 // src/kit/shell/useShellColumns.ts
-var import_react65 = __toESM(require_react(), 1);
+var import_react66 = __toESM(require_react(), 1);
 var PANES = ["context", "centre", "chat"];
 var HANDLE_REACH = 6;
 function useShellColumns({
@@ -78175,25 +78240,25 @@ function useShellColumns({
   storageKey,
   state
 }) {
-  const storage = import_react65.useMemo(() => storageProp ?? localShellStorage(storageKey), [storageProp, storageKey]);
-  const layoutStorage = import_react65.useMemo(() => guardedLayoutStorage(storage, "panes", PANES), [storage]);
+  const storage = import_react66.useMemo(() => storageProp ?? localShellStorage(storageKey), [storageProp, storageKey]);
+  const layoutStorage = import_react66.useMemo(() => guardedLayoutStorage(storage, "panes", PANES), [storage]);
   const layout = an({ id: "panes", panelIds: [...PANES], storage: layoutStorage });
-  const [collapsed, setCollapsed] = import_react65.useState(() => collapsedSides(layout.defaultLayout));
-  const collapsedRef = import_react65.useRef(collapsed);
+  const [collapsed, setCollapsed] = import_react66.useState(() => collapsedSides(layout.defaultLayout));
+  const collapsedRef = import_react66.useRef(collapsed);
   collapsedRef.current = collapsed;
-  const reopening = import_react65.useRef(new Set);
-  const openSizesRef = import_react65.useRef(decodeOpenSizes(readKept(storage.getItem, OPEN_KEY) ?? undefined));
+  const reopening = import_react66.useRef(new Set);
+  const openSizesRef = import_react66.useRef(decodeOpenSizes(readKept(storage.getItem, OPEN_KEY) ?? undefined));
   const contextPanel = fn();
   const chatPanel = fn();
-  const panelFor = import_react65.useCallback((side) => (side === "context" ? contextPanel : chatPanel).current, [contextPanel, chatPanel]);
-  const collapse = import_react65.useCallback((side) => {
+  const panelFor = import_react66.useCallback((side) => (side === "context" ? contextPanel : chatPanel).current, [contextPanel, chatPanel]);
+  const collapse = import_react66.useCallback((side) => {
     const panel = panelFor(side);
     if (!panel || panel.isCollapsed())
       return false;
     panel.collapse();
     return true;
   }, [panelFor]);
-  const expand = import_react65.useCallback((side) => {
+  const expand = import_react66.useCallback((side) => {
     const panel = panelFor(side);
     if (!panel?.isCollapsed())
       return false;
@@ -78238,12 +78303,12 @@ function useShellColumns({
     else
       collapse(side);
   };
-  const focusNext = import_react65.useRef(null);
-  const toggleFrom = import_react65.useCallback((side, act, then) => {
+  const focusNext = import_react66.useRef(null);
+  const toggleFrom = import_react66.useCallback((side, act, then) => {
     const acted = act === "collapse" ? collapse(side) : expand(side);
     focusNext.current = acted ? then ?? `[data-column-control="${side}-${act === "collapse" ? "reopen" : "collapse"}"]` : null;
   }, [collapse, expand]);
-  import_react65.useEffect(() => {
+  import_react66.useEffect(() => {
     const sel = focusNext.current;
     if (!sel)
       return;
@@ -78253,7 +78318,7 @@ function useShellColumns({
     focusNext.current = null;
     el.focus();
   });
-  const onLayoutChanged = import_react65.useCallback((next, meta) => {
+  const onLayoutChanged = import_react66.useCallback((next, meta) => {
     layout.onLayoutChanged(next, meta);
     const panels = { context: contextPanel.current, chat: chatPanel.current };
     const now = collapsedFrom(next, panels);
@@ -78273,17 +78338,17 @@ function useShellColumns({
       storage.setItem(OPEN_KEY, encodeOpenSizes(remembered));
     }
   }, [layout, storage, contextPanel, chatPanel]);
-  const columns = import_react65.useMemo(() => ({
+  const columns = import_react66.useMemo(() => ({
     collapsed: { context: collapsed.context, chat: collapsed.chat },
     collapse: (side) => void collapse(side),
     expand: (side) => void expand(side)
   }), [collapsed.context, collapsed.chat, collapse, expand]);
-  const [quietWanted, setQuiet] = import_react65.useState(false);
+  const [quietWanted, setQuiet] = import_react66.useState(false);
   const quiet = quietWanted && !state.openImage;
   const fade = quiet ? QUIET_FADE : undefined;
   const newestMessage = lastMessageId(state.chat);
-  const [seenMessage, setSeenMessage] = import_react65.useState(newestMessage);
-  import_react65.useEffect(() => {
+  const [seenMessage, setSeenMessage] = import_react66.useState(newestMessage);
+  import_react66.useEffect(() => {
     if (!collapsed.chat && seenMessage !== newestMessage)
       setSeenMessage(newestMessage);
   }, [collapsed.chat, newestMessage, seenMessage]);
@@ -78311,25 +78376,25 @@ function useShellColumns({
 }
 
 // src/kit/shell/WorkspaceShell.tsx
-var jsx_runtime57 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime58 = __toESM(require_jsx_runtime(), 1);
 var UNREACHABLE = "The workspace daemon is not answering, so the session cannot be ended from here. Try again once it is back.";
 function PaneHeading({
   children,
   actions,
   pinned
 }) {
-  return /* @__PURE__ */ jsx_runtime57.jsxs("div", {
+  return /* @__PURE__ */ jsx_runtime58.jsxs("div", {
     className: "flex h-9 shrink-0 items-center gap-1 border-b border-edge px-2 text-xs font-medium tracking-wide text-ink-dim uppercase",
     children: [
-      /* @__PURE__ */ jsx_runtime57.jsx("span", {
+      /* @__PURE__ */ jsx_runtime58.jsx("span", {
         className: "min-w-0 truncate pl-1",
         children
       }),
-      actions && /* @__PURE__ */ jsx_runtime57.jsx("div", {
+      actions && /* @__PURE__ */ jsx_runtime58.jsx("div", {
         className: "ml-auto flex min-w-0 items-center gap-0.5 overflow-hidden",
         children: actions
       }),
-      pinned && /* @__PURE__ */ jsx_runtime57.jsx("div", {
+      pinned && /* @__PURE__ */ jsx_runtime58.jsx("div", {
         className: cn("shrink-0", !actions && "ml-auto"),
         children: pinned
       })
@@ -78339,16 +78404,16 @@ function PaneHeading({
 function WorkspaceShell(props) {
   const state = props.daemon.state;
   if (!state) {
-    return /* @__PURE__ */ jsx_runtime57.jsx("div", {
+    return /* @__PURE__ */ jsx_runtime58.jsx("div", {
       "data-slot": "workspace-shell",
       className: "flex h-full items-center justify-center bg-bg text-ink",
-      children: /* @__PURE__ */ jsx_runtime57.jsx(Empty, {
-        children: /* @__PURE__ */ jsx_runtime57.jsxs(EmptyHeader, {
+      children: /* @__PURE__ */ jsx_runtime58.jsx(Empty, {
+        children: /* @__PURE__ */ jsx_runtime58.jsxs(EmptyHeader, {
           children: [
-            /* @__PURE__ */ jsx_runtime57.jsx(EmptyTitle, {
+            /* @__PURE__ */ jsx_runtime58.jsx(EmptyTitle, {
               children: props.daemon.connection === "closed" ? "Daemon unreachable" : props.daemon.connection === "ended" ? "Session ended" : "Connecting"
             }),
-            /* @__PURE__ */ jsx_runtime57.jsx(EmptyDescription, {
+            /* @__PURE__ */ jsx_runtime58.jsx(EmptyDescription, {
               children: props.daemon.connection === "closed" ? "The workspace daemon is not answering. This page keeps trying." : props.daemon.connection === "ended" ? "The session was closed." : "Waiting for the workspace daemon."
             })
           ]
@@ -78356,7 +78421,7 @@ function WorkspaceShell(props) {
       })
     });
   }
-  return /* @__PURE__ */ jsx_runtime57.jsx(ShellBody, {
+  return /* @__PURE__ */ jsx_runtime58.jsx(ShellBody, {
     ...props,
     state
   });
@@ -78390,31 +78455,31 @@ function ShellBody({
   const { send } = daemon;
   const toasts = useToastStore();
   const restoreCommand = `${state.launcher ? `${state.launcher} ` : ""}open --restore ${state.sessionId}`;
-  const [endPhase, setEndPhase] = import_react66.useState(null);
+  const [endPhase, setEndPhase] = import_react67.useState(null);
   const ended = daemon.connection === "ended";
-  const endedBefore = import_react66.useRef(ended);
-  import_react66.useEffect(() => {
+  const endedBefore = import_react67.useRef(ended);
+  import_react67.useEffect(() => {
     if (ended && !endedBefore.current)
       setEndPhase("ended");
     endedBefore.current = ended;
   }, [ended]);
-  const [endNotice, setEndNotice] = import_react66.useState(null);
-  import_react66.useEffect(() => {
+  const [endNotice, setEndNotice] = import_react67.useState(null);
+  import_react67.useEffect(() => {
     if (endPhase === "ending" && daemon.connection !== "open" && !ended) {
       setEndPhase("confirm");
       setEndNotice(UNREACHABLE);
     }
   }, [endPhase, daemon.connection, ended]);
-  const chipRef = import_react66.useRef(null);
-  const [settingsOpen, setSettingsOpen] = import_react66.useState(false);
-  const [theme, setThemeState] = import_react66.useState(() => readAppliedTheme());
-  const setTheme = import_react66.useCallback((next) => {
+  const chipRef = import_react67.useRef(null);
+  const [settingsOpen, setSettingsOpen] = import_react67.useState(false);
+  const [theme, setThemeState] = import_react67.useState(() => readAppliedTheme());
+  const setTheme = import_react67.useCallback((next) => {
     applyTheme(next);
     setThemeState(next);
     storageProp?.setItem(THEME_KEY, next);
   }, [storageProp]);
   const themeKept = keptTheme(storageProp?.getItem(THEME_KEY));
-  import_react66.useEffect(() => {
+  import_react67.useEffect(() => {
     if (themeKept && themeKept !== readAppliedTheme()) {
       applyTheme(themeKept);
       setThemeState(themeKept);
@@ -78440,20 +78505,20 @@ function ShellBody({
     fade,
     chatUnseen
   } = useShellColumns({ storageProp, storageKey, state });
-  const [draft, setDraft] = import_react66.useState("");
-  const [floatClosed, setFloatClosedState] = import_react66.useState(() => decodeFloatClosed(readKept(storage.getItem, FLOAT_KEY)));
-  const setFloatClosed = import_react66.useCallback((closed) => {
+  const [draft, setDraft] = import_react67.useState("");
+  const [floatClosed, setFloatClosedState] = import_react67.useState(() => decodeFloatClosed(readKept(storage.getItem, FLOAT_KEY)));
+  const setFloatClosed = import_react67.useCallback((closed) => {
     setFloatClosedState(closed);
     storage.setItem(FLOAT_KEY, encodeFloatClosed(closed));
   }, [storage]);
-  const chatWasCollapsed = import_react66.useRef(collapsed.chat);
-  import_react66.useEffect(() => {
+  const chatWasCollapsed = import_react67.useRef(collapsed.chat);
+  import_react67.useEffect(() => {
     if (chatWasCollapsed.current && !collapsed.chat && floatClosed)
       setFloatClosed(false);
     chatWasCollapsed.current = collapsed.chat;
   }, [collapsed.chat, floatClosed, setFloatClosed]);
   const floating = floatShown(collapsed, floatClosed);
-  const [dock, setDock] = import_react66.useState(null);
+  const [dock, setDock] = import_react67.useState(null);
   const floatIcon = floatOnRail(collapsed, floatClosed);
   const sessionLabel = `session ${state.sessionId}${daemon.connection === "ended" ? " (ended)" : ""}`;
   const { focusPane, showChatTab, focusComposer, rootRef } = usePaneKeys({
@@ -78496,10 +78561,10 @@ function ShellBody({
     openDoc,
     requestReveal
   });
-  const [imageLinks, setImageLinks] = import_react66.useState(null);
+  const [imageLinks, setImageLinks] = import_react67.useState(null);
   const openImagePath = openImage?.path ?? null;
   const { request } = daemon;
-  import_react66.useEffect(() => {
+  import_react67.useEffect(() => {
     if (openImagePath === null) {
       setImageLinks(null);
       return;
@@ -78528,7 +78593,7 @@ function ShellBody({
     collapsedRef,
     collapsed
   });
-  const workspace = import_react66.useMemo(() => ({
+  const workspace = import_react67.useMemo(() => ({
     daemon,
     state,
     openDoc,
@@ -78597,7 +78662,7 @@ function ShellBody({
   } : null;
   const userHome = state.userHome || null;
   const contextEntries = state.context;
-  const askDescribe = import_react66.useCallback((path) => {
+  const askDescribe = import_react67.useCallback((path) => {
     const set = contextEntries.find((e) => e.membership === "mirrored" && path.startsWith(`${e.root}/`));
     const shown = set ? `${set.label}/${path.slice(set.root.length + 1)}` : tildify(path, userHome);
     send({
@@ -78608,7 +78673,7 @@ function ShellBody({
       about: { path }
     });
   }, [send, userHome, contextEntries]);
-  import_react66.useEffect(() => {
+  import_react67.useEffect(() => {
     setTreeSelected((rows) => {
       if (rows.length === 0)
         return rows;
@@ -78616,7 +78681,7 @@ function ShellBody({
       return kept.length === rows.length ? rows : kept;
     });
   }, [contextEntries, setTreeSelected]);
-  const contextBody = /* @__PURE__ */ jsx_runtime57.jsx(ContextSidebar, {
+  const contextBody = /* @__PURE__ */ jsx_runtime58.jsx(ContextSidebar, {
     entries: state.context,
     activeDoc,
     userHome,
@@ -78640,7 +78705,7 @@ function ShellBody({
         return badge;
       if (!badge)
         return mark;
-      return /* @__PURE__ */ jsx_runtime57.jsxs("span", {
+      return /* @__PURE__ */ jsx_runtime58.jsxs("span", {
         className: "flex items-center gap-1",
         children: [
           badge,
@@ -78718,12 +78783,12 @@ function ShellBody({
     removeRef,
     clearRefs
   });
-  const chatPanel_ = /* @__PURE__ */ jsx_runtime57.jsx(ChatSidebar, {
+  const chatPanel_ = /* @__PURE__ */ jsx_runtime58.jsx(ChatSidebar, {
     messages: state.chat,
     waiting: state.waiting,
     agentListening,
     sessionEnded: ended,
-    composer: collapsed.chat ? null : /* @__PURE__ */ jsx_runtime57.jsx(ChatComposer, {
+    composer: collapsed.chat ? null : /* @__PURE__ */ jsx_runtime58.jsx(ChatComposer, {
       ...composerProps
     }),
     docName,
@@ -78732,7 +78797,7 @@ function ShellBody({
     onFollowLink: followChatLink,
     ...messageActions ? { messageActions } : {}
   });
-  const notesPanel_ = /* @__PURE__ */ jsx_runtime57.jsx(NotesPanel, {
+  const notesPanel_ = /* @__PURE__ */ jsx_runtime58.jsx(NotesPanel, {
     notes,
     waiting: noteBadges,
     others: notesElsewhere,
@@ -78788,7 +78853,7 @@ function ShellBody({
     onRemove: (id) => openDoc && send({ op: "note.remove", doc: openDoc.slug, id }),
     addUnavailable: notesAddUnavailable
   });
-  const tasksPanel_ = /* @__PURE__ */ jsx_runtime57.jsx(TasksPanel, {
+  const tasksPanel_ = /* @__PURE__ */ jsx_runtime58.jsx(TasksPanel, {
     tasks,
     onCancel: (id) => send({ op: "task.cancel", id }),
     onRemove: (id) => send({ op: "task.remove", id }),
@@ -78798,11 +78863,11 @@ function ShellBody({
   const tabs = [
     {
       id: "chat",
-      label: /* @__PURE__ */ jsx_runtime57.jsxs("span", {
+      label: /* @__PURE__ */ jsx_runtime58.jsxs("span", {
         className: "flex items-center gap-1",
         children: [
           "Chat",
-          state.waiting && /* @__PURE__ */ jsx_runtime57.jsx(WaitingDot, {
+          state.waiting && /* @__PURE__ */ jsx_runtime58.jsx(WaitingDot, {
             badge: badgeFor(state.waiting, agentListening, ended)
           })
         ]
@@ -78811,11 +78876,11 @@ function ShellBody({
     },
     {
       id: "notes",
-      label: notesOwed ? /* @__PURE__ */ jsx_runtime57.jsxs("span", {
+      label: notesOwed ? /* @__PURE__ */ jsx_runtime58.jsxs("span", {
         className: "flex items-center gap-1",
         children: [
           openNotes.length > 0 ? `Notes (${openNotes.length})` : "Notes",
-          /* @__PURE__ */ jsx_runtime57.jsx(WaitingDot, {
+          /* @__PURE__ */ jsx_runtime58.jsx(WaitingDot, {
             of: "note",
             badge: notesOwed.badge,
             label: notesOwed.label
@@ -78826,10 +78891,10 @@ function ShellBody({
     },
     {
       id: "tasks",
-      label: outstanding.length > 0 ? /* @__PURE__ */ jsx_runtime57.jsxs("span", {
+      label: outstanding.length > 0 ? /* @__PURE__ */ jsx_runtime58.jsxs("span", {
         className: "flex items-center gap-1",
         children: [
-          /* @__PURE__ */ jsx_runtime57.jsx(Spinner, {
+          /* @__PURE__ */ jsx_runtime58.jsx(Spinner, {
             className: "text-ink-dim"
           }),
           `Tasks (${outstanding.length})`
@@ -78840,9 +78905,9 @@ function ShellBody({
     ...panels
   ];
   const { setPanelId, activePanel } = useRightTab({ storage, tabs, showChatTab });
-  const floatRow = floating && /* @__PURE__ */ jsx_runtime57.jsx("div", {
+  const floatRow = floating && /* @__PURE__ */ jsx_runtime58.jsx("div", {
     className: "shrink-0 px-3 pt-1 pb-2",
-    children: /* @__PURE__ */ jsx_runtime57.jsx(FloatingComposer, {
+    children: /* @__PURE__ */ jsx_runtime58.jsx(FloatingComposer, {
       messages: state.chat,
       waiting: state.waiting,
       notesWaiting,
@@ -78860,7 +78925,7 @@ function ShellBody({
         setFloatClosed(true);
         focusNext.current = '[data-column-control="chat-float-show"]';
       },
-      children: /* @__PURE__ */ jsx_runtime57.jsx(ChatComposer, {
+      children: /* @__PURE__ */ jsx_runtime58.jsx(ChatComposer, {
         floating: true,
         ...composerProps
       })
@@ -78868,22 +78933,22 @@ function ShellBody({
   });
   const docked = floating && dock !== null;
   const floatAtFoot = floating && dock === null;
-  return /* @__PURE__ */ jsx_runtime57.jsxs(WorkspaceContext.Provider, {
+  return /* @__PURE__ */ jsx_runtime58.jsxs(WorkspaceContext.Provider, {
     value: workspace,
     children: [
-      docked && import_react_dom6.createPortal(/* @__PURE__ */ jsx_runtime57.jsxs(jsx_runtime57.Fragment, {
+      docked && import_react_dom6.createPortal(/* @__PURE__ */ jsx_runtime58.jsxs(jsx_runtime58.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime57.jsx("div", {
+          /* @__PURE__ */ jsx_runtime58.jsx("div", {
             "data-slot": "dock-toasts",
             className: "relative h-0 shrink-0",
-            children: /* @__PURE__ */ jsx_runtime57.jsx(Toasts, {
+            children: /* @__PURE__ */ jsx_runtime58.jsx(Toasts, {
               store: toasts
             })
           }),
           floatRow
         ]
       }), dock),
-      /* @__PURE__ */ jsx_runtime57.jsx(TaskToasts, {
+      /* @__PURE__ */ jsx_runtime58.jsx(TaskToasts, {
         tasks,
         announce: toasts.announce,
         startsInView: !collapsed.chat && (activePanel.id === "chat" || activePanel.id === "tasks"),
@@ -78892,7 +78957,7 @@ function ShellBody({
           toggleFrom("chat", "expand");
         }
       }),
-      /* @__PURE__ */ jsx_runtime57.jsx(OutsideChangeToasts, {
+      /* @__PURE__ */ jsx_runtime58.jsx(OutsideChangeToasts, {
         doc: openDoc,
         announce: toasts.announce,
         dismiss: toasts.dismiss,
@@ -78903,7 +78968,7 @@ function ShellBody({
             onShowOutsideDiff(d);
         } : undefined
       }),
-      /* @__PURE__ */ jsx_runtime57.jsx(NewVersionToasts, {
+      /* @__PURE__ */ jsx_runtime58.jsx(NewVersionToasts, {
         doc: openDoc,
         connected: daemon.connection === "open",
         announce: toasts.announce,
@@ -78915,13 +78980,13 @@ function ShellBody({
             onShowDiff(d, version);
         } : undefined
       }),
-      /* @__PURE__ */ jsx_runtime57.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime58.jsxs("div", {
         ref: rootRef,
         "data-slot": "workspace-shell",
         "data-theme": theme,
         className: "flex h-full min-h-0 flex-col bg-bg text-ink",
         children: [
-          /* @__PURE__ */ jsx_runtime57.jsx(TopBar, {
+          /* @__PURE__ */ jsx_runtime58.jsx(TopBar, {
             daemon,
             state,
             quiet,
@@ -78936,19 +79001,19 @@ function ShellBody({
             theme,
             setTheme
           }),
-          daemon.connection === "closed" && /* @__PURE__ */ jsx_runtime57.jsx("div", {
+          daemon.connection === "closed" && /* @__PURE__ */ jsx_runtime58.jsx("div", {
             role: "status",
             className: "shrink-0 border-b border-attention/40 bg-attention/10 px-3 py-1 text-xs text-ink",
             children: "The workspace daemon is not answering. This page keeps trying, and what you see is how things were when it went quiet."
           }),
-          /* @__PURE__ */ jsx_runtime57.jsxs(ResizablePanelGroup, {
+          /* @__PURE__ */ jsx_runtime58.jsxs(ResizablePanelGroup, {
             orientation: "horizontal",
             className: "min-h-0 flex-1",
             defaultLayout: layout.defaultLayout,
             onLayoutChanged,
             onDoubleClickCapture: onGroupDoubleClick,
             children: [
-              /* @__PURE__ */ jsx_runtime57.jsxs(ResizablePanel, {
+              /* @__PURE__ */ jsx_runtime58.jsxs(ResizablePanel, {
                 id: "context",
                 panelRef: contextPanel,
                 collapsible: true,
@@ -78971,43 +79036,43 @@ function ShellBody({
                     send({ op: "history.undo" });
                 },
                 children: [
-                  collapsed.context && /* @__PURE__ */ jsx_runtime57.jsx(Rail, {
+                  collapsed.context && /* @__PURE__ */ jsx_runtime58.jsx(Rail, {
                     quiet,
-                    children: /* @__PURE__ */ jsx_runtime57.jsx(ColumnButton, {
+                    children: /* @__PURE__ */ jsx_runtime58.jsx(ColumnButton, {
                       label: "Reopen the context column",
                       control: "context-reopen",
                       onClick: () => toggleFrom("context", "expand"),
                       className: fade,
-                      children: /* @__PURE__ */ jsx_runtime57.jsx(PanelLeftOpen, {
+                      children: /* @__PURE__ */ jsx_runtime58.jsx(PanelLeftOpen, {
                         "aria-hidden": true
                       })
                     })
                   }),
-                  /* @__PURE__ */ jsx_runtime57.jsxs("div", {
+                  /* @__PURE__ */ jsx_runtime58.jsxs("div", {
                     "data-pane": "context",
                     tabIndex: -1,
                     inert: collapsed.context,
                     hidden: collapsed.context,
                     className: cn("min-h-0 flex-1 flex-col outline-none", collapsed.context ? "hidden" : "flex"),
                     children: [
-                      /* @__PURE__ */ jsx_runtime57.jsx(PaneHeading, {
-                        actions: /* @__PURE__ */ jsx_runtime57.jsx(HistoryArrows, {
+                      /* @__PURE__ */ jsx_runtime58.jsx(PaneHeading, {
+                        actions: /* @__PURE__ */ jsx_runtime58.jsx(HistoryArrows, {
                           history: state.history,
                           display: (p) => shortPath(p, userHome, 2),
                           onUndo: (confirmDelete) => send({ op: "history.undo", confirmDelete }),
                           onRedo: () => send({ op: "history.redo" })
                         }),
-                        pinned: /* @__PURE__ */ jsx_runtime57.jsx(ColumnButton, {
+                        pinned: /* @__PURE__ */ jsx_runtime58.jsx(ColumnButton, {
                           label: "Collapse the context column",
                           control: "context-collapse",
                           onClick: () => toggleFrom("context", "collapse"),
-                          children: /* @__PURE__ */ jsx_runtime57.jsx(PanelLeftClose, {
+                          children: /* @__PURE__ */ jsx_runtime58.jsx(PanelLeftClose, {
                             "aria-hidden": true
                           })
                         }),
                         children: "Context"
                       }),
-                      state.relink && /* @__PURE__ */ jsx_runtime57.jsx(RelinkBar, {
+                      state.relink && /* @__PURE__ */ jsx_runtime58.jsx(RelinkBar, {
                         offer: state.relink,
                         onUpdate: () => send({ op: "relink" }),
                         onLeave: () => send({ op: "relink.leave" }),
@@ -79018,56 +79083,56 @@ function ShellBody({
                   })
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime57.jsx(ResizableHandle, {
+              /* @__PURE__ */ jsx_runtime58.jsx(ResizableHandle, {
                 withHandle: true,
                 disableDoubleClick: true,
                 "data-handle-for": "context",
                 onKeyDownCapture: handleEnter("context")
               }),
-              /* @__PURE__ */ jsx_runtime57.jsxs(ResizablePanel, {
+              /* @__PURE__ */ jsx_runtime58.jsxs(ResizablePanel, {
                 id: "centre",
                 minSize: "25",
                 className: "flex flex-col",
                 children: [
-                  toolbar && !openImage && /* @__PURE__ */ jsx_runtime57.jsx("div", {
+                  toolbar && !openImage && /* @__PURE__ */ jsx_runtime58.jsx("div", {
                     "data-slot": "shell-toolbar-row",
                     className: cn("flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b px-2 py-0.5", quiet ? `${QUIET_GROUP} border-transparent` : "border-edge"),
-                    children: /* @__PURE__ */ jsx_runtime57.jsx("div", {
+                    children: /* @__PURE__ */ jsx_runtime58.jsx("div", {
                       "data-slot": "shell-toolbar",
                       className: cn("flex shrink-0 items-center gap-1", fade),
                       children: toolbar
                     })
                   }),
-                  /* @__PURE__ */ jsx_runtime57.jsxs("main", {
+                  /* @__PURE__ */ jsx_runtime58.jsxs("main", {
                     "data-pane": "centre",
                     tabIndex: -1,
                     className: "relative flex min-h-0 flex-1 flex-col outline-none",
                     children: [
-                      /* @__PURE__ */ jsx_runtime57.jsxs("div", {
+                      /* @__PURE__ */ jsx_runtime58.jsxs("div", {
                         "data-slot": "centre-body",
                         className: "relative flex min-h-0 flex-1 flex-col",
                         children: [
-                          openImage ? /* @__PURE__ */ jsx_runtime57.jsx(ImageViewer, {
+                          openImage ? /* @__PURE__ */ jsx_runtime58.jsx(ImageViewer, {
                             name: openImage.name,
                             src: daemon.imageUrl(openImage.path, { stamp: openImage.stamp }),
                             size: openImage.size,
                             type: openImage.type,
                             onClose: () => send({ op: "image.close" }),
-                            aside: /* @__PURE__ */ jsx_runtime57.jsx(ImageDescriptionPanel, {
+                            aside: /* @__PURE__ */ jsx_runtime58.jsx(ImageDescriptionPanel, {
                               name: openImage.name,
                               description: openImage.description,
                               onEdit: (path) => send({ op: "open", path }),
                               onAsk: () => askDescribe(openImage.path)
                             }),
-                            footer: /* @__PURE__ */ jsx_runtime57.jsx(ImageLinkedFrom, {
+                            footer: /* @__PURE__ */ jsx_runtime58.jsx(ImageLinkedFrom, {
                               data: imageLinks?.path === openImage.path ? imageLinks : null,
                               onOpen: (b) => openAt(b.source, { from: b.from, to: b.to })
                             })
-                          }, openImage.path) : /* @__PURE__ */ jsx_runtime57.jsx(CentreDockContext.Provider, {
+                          }, openImage.path) : /* @__PURE__ */ jsx_runtime58.jsx(CentreDockContext.Provider, {
                             value: setDock,
                             children: centre
                           }),
-                          !docked && /* @__PURE__ */ jsx_runtime57.jsx(Toasts, {
+                          !docked && /* @__PURE__ */ jsx_runtime58.jsx(Toasts, {
                             store: toasts
                           })
                         ]
@@ -79077,13 +79142,13 @@ function ShellBody({
                   })
                 ]
               }),
-              /* @__PURE__ */ jsx_runtime57.jsx(ResizableHandle, {
+              /* @__PURE__ */ jsx_runtime58.jsx(ResizableHandle, {
                 withHandle: true,
                 disableDoubleClick: true,
                 "data-handle-for": "chat",
                 onKeyDownCapture: handleEnter("chat")
               }),
-              /* @__PURE__ */ jsx_runtime57.jsx(ChatColumn, {
+              /* @__PURE__ */ jsx_runtime58.jsx(ChatColumn, {
                 chatPanel,
                 collapsed,
                 quiet,
@@ -79101,7 +79166,7 @@ function ShellBody({
               })
             ]
           }),
-          /* @__PURE__ */ jsx_runtime57.jsx(StatusBar, {
+          /* @__PURE__ */ jsx_runtime58.jsx(StatusBar, {
             daemon,
             state,
             quiet,
@@ -79112,14 +79177,14 @@ function ShellBody({
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime57.jsx(SettingsDialog, {
+      /* @__PURE__ */ jsx_runtime58.jsx(SettingsDialog, {
         open: settingsOpen,
         onOpenChange: setSettingsOpen,
         prefs: state.prefs,
         send,
         connected: daemon.connection === "open"
       }),
-      /* @__PURE__ */ jsx_runtime57.jsx(SessionEndDialog, {
+      /* @__PURE__ */ jsx_runtime58.jsx(SessionEndDialog, {
         phase: endPhase,
         onOpenChange: (open) => {
           if (open)
@@ -79168,15 +79233,15 @@ for (const ext of SCRIPTORIUM_DOC_EXTENSIONS)
   registerDocExtension(ext);
 
 // src/scriptorium/surface/movePlan.tsx
-var jsx_runtime58 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime59 = __toESM(require_jsx_runtime(), 1);
 var LISTED = 6;
 var plural3 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 function listed2(items, line) {
   const more = items.length - LISTED;
-  return /* @__PURE__ */ jsx_runtime58.jsxs(jsx_runtime58.Fragment, {
+  return /* @__PURE__ */ jsx_runtime59.jsxs(jsx_runtime59.Fragment, {
     children: [
       items.slice(0, LISTED).map(line),
-      more > 0 && /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+      more > 0 && /* @__PURE__ */ jsx_runtime59.jsxs("span", {
         className: "block pl-2",
         children: [
           "and ",
@@ -79193,9 +79258,9 @@ function movePrompt(plan, userHome) {
   if (!plan.folder && !plan.leavesRepo && breaks === 0)
     return null;
   const short = (p) => shortPath(p, userHome, 2);
-  const message = /* @__PURE__ */ jsx_runtime58.jsxs(jsx_runtime58.Fragment, {
+  const message = /* @__PURE__ */ jsx_runtime59.jsxs(jsx_runtime59.Fragment, {
     children: [
-      /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+      /* @__PURE__ */ jsx_runtime59.jsxs("span", {
         className: "block",
         children: [
           plural3(plan.docs, "document"),
@@ -79206,11 +79271,11 @@ function movePrompt(plan, userHome) {
           "."
         ]
       }),
-      breaks === 0 && /* @__PURE__ */ jsx_runtime58.jsx("span", {
+      breaks === 0 && /* @__PURE__ */ jsx_runtime59.jsx("span", {
         className: "mt-1 block",
         children: "It breaks no links."
       }),
-      fixes > 0 && /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+      fixes > 0 && /* @__PURE__ */ jsx_runtime59.jsxs("span", {
         className: "mt-2 block",
         children: [
           "It breaks ",
@@ -79218,7 +79283,7 @@ function movePrompt(plan, userHome) {
           " in ",
           plural3(plan.links.length, "document"),
           ". The move leaves them as they are; after it, the context column offers to update them. They are these, each with the rewrite that would land it again.",
-          listed2(plan.links.flatMap((d) => d.fixes.map((f) => ({ d, f }))), ({ d, f }, i) => /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+          listed2(plan.links.flatMap((d) => d.fixes.map((f) => ({ d, f }))), ({ d, f }, i) => /* @__PURE__ */ jsx_runtime59.jsxs("span", {
             className: "block pl-2 font-mono text-xs",
             children: [
               short(d.path),
@@ -79231,7 +79296,7 @@ function movePrompt(plan, userHome) {
           }, `l${i}`))
         ]
       }),
-      plan.wiki.length > 0 && /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+      plan.wiki.length > 0 && /* @__PURE__ */ jsx_runtime59.jsxs("span", {
         className: "mt-2 block",
         children: [
           plural3(plan.wiki.length, "wiki link"),
@@ -79239,7 +79304,7 @@ function movePrompt(plan, userHome) {
           " ",
           plan.wiki.length === 1 ? "its page" : "their pages",
           ". A wiki link names a page, so it is never rewritten.",
-          listed2(plan.wiki, (w, i) => /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+          listed2(plan.wiki, (w, i) => /* @__PURE__ */ jsx_runtime59.jsxs("span", {
             className: "block pl-2 font-mono text-xs",
             children: [
               short(w.path),
@@ -79251,12 +79316,12 @@ function movePrompt(plan, userHome) {
           }, `w${i}`))
         ]
       }),
-      plan.edges.length > 0 && /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+      plan.edges.length > 0 && /* @__PURE__ */ jsx_runtime59.jsxs("span", {
         className: "mt-2 block",
         children: [
           plural3(plan.edges.length, "frontmatter reference"),
           " would point elsewhere. These are reported, never rewritten.",
-          listed2(plan.edges, (e, i) => /* @__PURE__ */ jsx_runtime58.jsxs("span", {
+          listed2(plan.edges, (e, i) => /* @__PURE__ */ jsx_runtime59.jsxs("span", {
             className: "block pl-2 font-mono text-xs",
             children: [
               short(e.source),
@@ -79272,10 +79337,10 @@ function movePrompt(plan, userHome) {
   return {
     title: `Move “${plan.name}” into “${baseName(plan.into)}”?`,
     message,
-    warning: plan.leavesRepo ? /* @__PURE__ */ jsx_runtime58.jsxs(jsx_runtime58.Fragment, {
+    warning: plan.leavesRepo ? /* @__PURE__ */ jsx_runtime59.jsxs(jsx_runtime59.Fragment, {
       children: [
         "This takes it ",
-        /* @__PURE__ */ jsx_runtime58.jsx("strong", {
+        /* @__PURE__ */ jsx_runtime59.jsx("strong", {
           className: "font-semibold",
           children: "out of the git repository"
         }),
@@ -79290,13 +79355,13 @@ function movePrompt(plan, userHome) {
     confirmClassName: "bg-rubric text-on-rubric hover:bg-rubric/90"
   };
 }
-var scriptoriumUncheckedMoveNote = () => /* @__PURE__ */ jsx_runtime58.jsxs(jsx_runtime58.Fragment, {
+var scriptoriumUncheckedMoveNote = () => /* @__PURE__ */ jsx_runtime59.jsxs(jsx_runtime59.Fragment, {
   children: [
-    /* @__PURE__ */ jsx_runtime58.jsx("span", {
+    /* @__PURE__ */ jsx_runtime59.jsx("span", {
       className: "block",
       children: "The links into and out of what moves were not checked. Any it breaks are named in the chat after the move, and the context column offers to update them."
     }),
-    /* @__PURE__ */ jsx_runtime58.jsx("span", {
+    /* @__PURE__ */ jsx_runtime59.jsx("span", {
       className: "mt-1 block",
       children: "Nor was whether it leaves a git repository: if it does, git will see the files as deleted there until the move is committed."
     })
@@ -79421,10 +79486,10 @@ function scriptoriumTextOffer(daemon, noFrontmatter) {
 }
 
 // src/scriptorium/surface/useMapView.tsx
-var import_react69 = __toESM(require_react(), 1);
+var import_react70 = __toESM(require_react(), 1);
 
 // src/scriptorium/surface/MapView.tsx
-var import_react68 = __toESM(require_react(), 1);
+var import_react69 = __toESM(require_react(), 1);
 
 // node_modules/d3-force/src/center.js
 function center_default(x, y) {
@@ -80398,14 +80463,14 @@ function manyBody_default() {
   return force;
 }
 // src/scriptorium/surface/forceLayout.ts
-var import_react67 = __toESM(require_react(), 1);
+var import_react68 = __toESM(require_react(), 1);
 var bodyRadius = (linksIn) => 5 + Math.min(11, Math.sqrt(linksIn) * 2.4);
 function useForceLayout(nodes, edges, size, enabled) {
-  const [positions, setPositions] = import_react67.useState(new Map);
-  const sim = import_react67.useRef(null);
-  const bodies = import_react67.useRef(new Map);
-  const [dragging, setDragging] = import_react67.useState(null);
-  import_react67.useEffect(() => {
+  const [positions, setPositions] = import_react68.useState(new Map);
+  const sim = import_react68.useRef(null);
+  const bodies = import_react68.useRef(new Map);
+  const [dragging, setDragging] = import_react68.useState(null);
+  import_react68.useEffect(() => {
     if (!enabled || nodes.length === 0) {
       sim.current?.stop();
       sim.current = null;
@@ -80428,7 +80493,7 @@ function useForceLayout(nodes, edges, size, enabled) {
       simulation.stop();
     };
   }, [nodes, edges, size.width, size.height, enabled]);
-  const onDragStart = import_react67.useCallback((path, at) => {
+  const onDragStart = import_react68.useCallback((path, at) => {
     const body = bodies.current.get(path);
     if (!body)
       return;
@@ -80437,7 +80502,7 @@ function useForceLayout(nodes, edges, size, enabled) {
     body.fy = at.y;
     sim.current?.alphaTarget(0.3).restart();
   }, []);
-  const onDragMove = import_react67.useCallback((at) => {
+  const onDragMove = import_react68.useCallback((at) => {
     if (!dragging)
       return;
     const body = bodies.current.get(dragging);
@@ -80446,7 +80511,7 @@ function useForceLayout(nodes, edges, size, enabled) {
     body.fx = at.x;
     body.fy = at.y;
   }, [dragging]);
-  const onDragEnd = import_react67.useCallback(() => {
+  const onDragEnd = import_react68.useCallback(() => {
     if (!dragging)
       return;
     const body = bodies.current.get(dragging);
@@ -80461,7 +80526,7 @@ function useForceLayout(nodes, edges, size, enabled) {
 }
 
 // src/scriptorium/surface/MapView.tsx
-var jsx_runtime59 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime60 = __toESM(require_jsx_runtime(), 1);
 var NODE_W = 168;
 var NODE_H = 34;
 var COL_GAP = 96;
@@ -80522,10 +80587,10 @@ function MapView({
   onOpenDoc,
   onClose
 }) {
-  const root = import_react68.useRef(null);
-  const close = import_react68.useRef(onClose);
+  const root = import_react69.useRef(null);
+  const close = import_react69.useRef(onClose);
   close.current = onClose;
-  import_react68.useEffect(() => {
+  import_react69.useEffect(() => {
     const onKey = (e) => {
       if (e.key !== "Escape" || e.defaultPrevented)
         return;
@@ -80540,15 +80605,15 @@ function MapView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const [hover, setHover] = import_react68.useState(null);
-  const [alwaysEdges, setAlwaysEdges] = import_react68.useState(null);
-  const { placed, width, height, headings } = import_react68.useMemo(() => graph ? layout(graph.nodes) : { placed: [], width: 0, height: 0, headings: new Map }, [graph]);
-  const at = import_react68.useMemo(() => new Map(placed.map((p) => [p.path, p])), [placed]);
-  const drawn = import_react68.useMemo(() => (graph?.edges ?? []).filter((e) => at.has(e.from) && at.has(e.to)), [graph, at]);
+  const [hover, setHover] = import_react69.useState(null);
+  const [alwaysEdges, setAlwaysEdges] = import_react69.useState(null);
+  const { placed, width, height, headings } = import_react69.useMemo(() => graph ? layout(graph.nodes) : { placed: [], width: 0, height: 0, headings: new Map }, [graph]);
+  const at = import_react69.useMemo(() => new Map(placed.map((p) => [p.path, p])), [placed]);
+  const drawn = import_react69.useMemo(() => (graph?.edges ?? []).filter((e) => at.has(e.from) && at.has(e.to)), [graph, at]);
   const links = drawn.reduce((sum, e) => sum + e.count, 0);
   const dense = links > DENSE_EDGES;
   const showAll = alwaysEdges ?? !dense;
-  const connected = import_react68.useMemo(() => {
+  const connected = import_react69.useMemo(() => {
     if (!hover)
       return null;
     const set = new Set([hover]);
@@ -80562,23 +80627,23 @@ function MapView({
   }, [hover, drawn]);
   const lit = (path) => connected === null || connected.has(path);
   const forceSize = { width: 1500, height: 1000 };
-  const force = useForceLayout(import_react68.useMemo(() => (graph?.nodes ?? []).map((n) => ({ path: n.path, linksIn: n.linksIn })), [graph]), import_react68.useMemo(() => drawn.map((e) => ({ from: e.from, to: e.to })), [drawn]), forceSize, mode === "force");
-  return /* @__PURE__ */ jsx_runtime59.jsxs("div", {
+  const force = useForceLayout(import_react69.useMemo(() => (graph?.nodes ?? []).map((n) => ({ path: n.path, linksIn: n.linksIn })), [graph]), import_react69.useMemo(() => drawn.map((e) => ({ from: e.from, to: e.to })), [drawn]), forceSize, mode === "force");
+  return /* @__PURE__ */ jsx_runtime60.jsxs("div", {
     ref: root,
     "data-slot": "map",
     className: "flex min-h-0 flex-1 flex-col overflow-hidden bg-surface",
     children: [
-      /* @__PURE__ */ jsx_runtime59.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime60.jsxs("div", {
         className: "flex shrink-0 items-center gap-3 border-b border-edge px-4 py-2.5",
         children: [
-          /* @__PURE__ */ jsx_runtime59.jsxs("h2", {
+          /* @__PURE__ */ jsx_runtime60.jsxs("h2", {
             className: "text-sm font-medium text-ink",
             children: [
               "Map of ",
               label
             ]
           }),
-          graph && /* @__PURE__ */ jsx_runtime59.jsxs("span", {
+          graph && /* @__PURE__ */ jsx_runtime60.jsxs("span", {
             "data-slot": "map-summary",
             className: "text-xs text-ink-dim",
             children: [
@@ -80590,11 +80655,11 @@ function MapView({
               graph.nodes.length > DRAW_CAP && ` · drawing the ${DRAW_CAP} best-connected`
             ]
           }),
-          /* @__PURE__ */ jsx_runtime59.jsx("div", {
+          /* @__PURE__ */ jsx_runtime60.jsx("div", {
             role: "toolbar",
             "aria-label": "How to lay the map out",
             className: "ml-auto flex items-center gap-0.5 rounded-md bg-surface-raised p-0.5",
-            children: ["columns", "force"].map((m) => /* @__PURE__ */ jsx_runtime59.jsx("button", {
+            children: ["columns", "force"].map((m) => /* @__PURE__ */ jsx_runtime60.jsx("button", {
               type: "button",
               onClick: () => onMode(m),
               "aria-pressed": mode === m,
@@ -80602,27 +80667,27 @@ function MapView({
               children: m === "columns" ? "columns" : "physics"
             }, m))
           }),
-          /* @__PURE__ */ jsx_runtime59.jsx("button", {
+          /* @__PURE__ */ jsx_runtime60.jsx("button", {
             type: "button",
             "aria-label": "Back to the document",
             title: "Back to the document",
             onClick: onClose,
             className: "rounded-md p-1 text-ink-dim hover:bg-surface-raised hover:text-ink",
-            children: /* @__PURE__ */ jsx_runtime59.jsx(X, {
+            children: /* @__PURE__ */ jsx_runtime60.jsx(X, {
               className: "size-4"
             })
           })
         ]
       }),
-      /* @__PURE__ */ jsx_runtime59.jsx("div", {
+      /* @__PURE__ */ jsx_runtime60.jsx("div", {
         className: "min-h-0 flex-1 overflow-auto p-2",
-        children: !graph ? /* @__PURE__ */ jsx_runtime59.jsx("p", {
+        children: !graph ? /* @__PURE__ */ jsx_runtime60.jsx("p", {
           className: "p-6 text-sm text-ink-dim",
           children: error ?? "Reading the set…"
-        }) : graph.nodes.length === 0 ? /* @__PURE__ */ jsx_runtime59.jsx("p", {
+        }) : graph.nodes.length === 0 ? /* @__PURE__ */ jsx_runtime60.jsx("p", {
           className: "p-6 text-sm text-ink-dim",
           children: "This set has no documents to map."
-        }) : mode === "force" ? /* @__PURE__ */ jsx_runtime59.jsx(ForceCanvas, {
+        }) : mode === "force" ? /* @__PURE__ */ jsx_runtime60.jsx(ForceCanvas, {
           nodes: graph.nodes,
           edges: drawn,
           size: forceSize,
@@ -80632,14 +80697,14 @@ function MapView({
           lit,
           showAll,
           onOpen: onOpenDoc
-        }) : /* @__PURE__ */ jsx_runtime59.jsxs("svg", {
+        }) : /* @__PURE__ */ jsx_runtime60.jsxs("svg", {
           "data-slot": "map-columns",
           width,
           height,
           role: "img",
           "aria-label": `${graph.nodes.length} documents and ${links} links`,
           children: [
-            /* @__PURE__ */ jsx_runtime59.jsxs("title", {
+            /* @__PURE__ */ jsx_runtime60.jsxs("title", {
               children: [
                 graph.nodes.length,
                 " documents, ",
@@ -80656,7 +80721,7 @@ function MapView({
               const lit = touching || showAll && hover === null;
               if (!lit && !showAll)
                 return null;
-              return /* @__PURE__ */ jsx_runtime59.jsx("path", {
+              return /* @__PURE__ */ jsx_runtime60.jsx("path", {
                 "data-source": e.source,
                 d: edgePath(a, b),
                 fill: "none",
@@ -80670,14 +80735,14 @@ function MapView({
               const first = placed.find((p) => p.column === type);
               if (!first)
                 return null;
-              return /* @__PURE__ */ jsx_runtime59.jsx("text", {
+              return /* @__PURE__ */ jsx_runtime60.jsx("text", {
                 x: first.x,
                 y: PAD + 12,
                 className: "fill-ink-faint text-[11px] font-medium",
                 children: headings.get(type) ?? type
               }, type);
             }),
-            placed.map((n) => /* @__PURE__ */ jsx_runtime59.jsxs("g", {
+            placed.map((n) => /* @__PURE__ */ jsx_runtime60.jsxs("g", {
               "data-path": n.path,
               transform: `translate(${n.x}, ${n.y})`,
               onMouseEnter: () => setHover(n.path),
@@ -80697,7 +80762,7 @@ function MapView({
               opacity: lit(n.path) ? 1 : 0.22,
               className: "cursor-pointer outline-none transition-opacity focus-visible:[&>rect]:stroke-rubric",
               children: [
-                /* @__PURE__ */ jsx_runtime59.jsxs("title", {
+                /* @__PURE__ */ jsx_runtime60.jsxs("title", {
                   children: [
                     n.rel,
                     n.status ? ` · ${n.status}` : "",
@@ -80710,20 +80775,20 @@ function MapView({
                     n.tags.length ? ` · ${n.tags.join(", ")}` : ""
                   ]
                 }),
-                /* @__PURE__ */ jsx_runtime59.jsx("rect", {
+                /* @__PURE__ */ jsx_runtime60.jsx("rect", {
                   width: NODE_W,
                   height: NODE_H,
                   rx: 6,
                   className: cn("fill-bg stroke-edge", hover === n.path && "fill-surface-raised stroke-rubric"),
                   strokeWidth: 1
                 }),
-                /* @__PURE__ */ jsx_runtime59.jsx("circle", {
+                /* @__PURE__ */ jsx_runtime60.jsx("circle", {
                   cx: 12,
                   cy: NODE_H / 2,
                   r: 3,
                   className: dotTone(n, "fill-ink-faint")
                 }),
-                /* @__PURE__ */ jsx_runtime59.jsx("text", {
+                /* @__PURE__ */ jsx_runtime60.jsx("text", {
                   x: 24,
                   y: NODE_H / 2 + 4,
                   className: "fill-ink text-[11px]",
@@ -80736,22 +80801,22 @@ function MapView({
           ]
         })
       }),
-      /* @__PURE__ */ jsx_runtime59.jsxs("div", {
+      /* @__PURE__ */ jsx_runtime60.jsxs("div", {
         className: "flex shrink-0 items-center gap-4 border-t border-edge px-4 py-2 text-[11px] text-ink-dim",
         children: [
-          /* @__PURE__ */ jsx_runtime59.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime60.jsxs("span", {
             className: "flex items-center gap-1.5",
             children: [
-              /* @__PURE__ */ jsx_runtime59.jsxs("svg", {
+              /* @__PURE__ */ jsx_runtime60.jsxs("svg", {
                 width: "22",
                 height: "6",
                 "aria-hidden": true,
                 role: "img",
                 children: [
-                  /* @__PURE__ */ jsx_runtime59.jsx("title", {
+                  /* @__PURE__ */ jsx_runtime60.jsx("title", {
                     children: "a solid line"
                   }),
-                  /* @__PURE__ */ jsx_runtime59.jsx("line", {
+                  /* @__PURE__ */ jsx_runtime60.jsx("line", {
                     x1: "0",
                     y1: "3",
                     x2: "22",
@@ -80764,19 +80829,19 @@ function MapView({
               "a link in the prose"
             ]
           }),
-          /* @__PURE__ */ jsx_runtime59.jsxs("span", {
+          /* @__PURE__ */ jsx_runtime60.jsxs("span", {
             className: "flex items-center gap-1.5",
             children: [
-              /* @__PURE__ */ jsx_runtime59.jsxs("svg", {
+              /* @__PURE__ */ jsx_runtime60.jsxs("svg", {
                 width: "22",
                 height: "6",
                 "aria-hidden": true,
                 role: "img",
                 children: [
-                  /* @__PURE__ */ jsx_runtime59.jsx("title", {
+                  /* @__PURE__ */ jsx_runtime60.jsx("title", {
                     children: "a dashed line"
                   }),
-                  /* @__PURE__ */ jsx_runtime59.jsx("line", {
+                  /* @__PURE__ */ jsx_runtime60.jsx("line", {
                     x1: "0",
                     y1: "3",
                     x2: "22",
@@ -80790,10 +80855,10 @@ function MapView({
               "a frontmatter reference"
             ]
           }),
-          /* @__PURE__ */ jsx_runtime59.jsxs("label", {
+          /* @__PURE__ */ jsx_runtime60.jsxs("label", {
             className: "flex cursor-pointer items-center gap-1.5",
             children: [
-              /* @__PURE__ */ jsx_runtime59.jsx("input", {
+              /* @__PURE__ */ jsx_runtime60.jsx("input", {
                 type: "checkbox",
                 checked: showAll,
                 onChange: (e) => setAlwaysEdges(e.target.checked),
@@ -80803,7 +80868,7 @@ function MapView({
               dense && !showAll ? " (hover a document to see its own)" : ""
             ]
           }),
-          /* @__PURE__ */ jsx_runtime59.jsx("span", {
+          /* @__PURE__ */ jsx_runtime60.jsx("span", {
             className: "ml-auto",
             children: "click a document to open it"
           })
@@ -80823,13 +80888,13 @@ function ForceCanvas({
   showAll,
   onOpen
 }) {
-  const svg = import_react68.useRef(null);
+  const svg = import_react69.useRef(null);
   const { positions, onDragStart, onDragMove, onDragEnd, dragging } = force;
   const at = (e) => {
     const box = svg.current?.getBoundingClientRect();
     return { x: e.clientX - (box?.left ?? 0), y: e.clientY - (box?.top ?? 0) };
   };
-  return /* @__PURE__ */ jsx_runtime59.jsxs("svg", {
+  return /* @__PURE__ */ jsx_runtime60.jsxs("svg", {
     ref: svg,
     "data-slot": "map-force",
     width: size.width,
@@ -80841,7 +80906,7 @@ function ForceCanvas({
     onPointerLeave: onDragEnd,
     className: dragging ? "cursor-grabbing" : undefined,
     children: [
-      /* @__PURE__ */ jsx_runtime59.jsxs("title", {
+      /* @__PURE__ */ jsx_runtime60.jsxs("title", {
         children: [
           nodes.length,
           " documents, arranged by their links"
@@ -80855,7 +80920,7 @@ function ForceCanvas({
         const touching = hover === e.from || hover === e.to;
         if (!touching && !showAll)
           return null;
-        return /* @__PURE__ */ jsx_runtime59.jsx("line", {
+        return /* @__PURE__ */ jsx_runtime60.jsx("line", {
           x1: a.x,
           y1: a.y,
           x2: b.x,
@@ -80871,7 +80936,7 @@ function ForceCanvas({
         if (!p)
           return null;
         const r = bodyRadius(n.linksIn);
-        return /* @__PURE__ */ jsx_runtime59.jsxs("g", {
+        return /* @__PURE__ */ jsx_runtime60.jsxs("g", {
           "data-path": n.path,
           transform: `translate(${p.x}, ${p.y})`,
           role: "button",
@@ -80895,7 +80960,7 @@ function ForceCanvas({
           },
           className: "cursor-grab outline-none transition-opacity",
           children: [
-            /* @__PURE__ */ jsx_runtime59.jsxs("title", {
+            /* @__PURE__ */ jsx_runtime60.jsxs("title", {
               children: [
                 n.rel,
                 n.status ? ` · ${n.status}` : "",
@@ -80907,12 +80972,12 @@ function ForceCanvas({
                 " out"
               ]
             }),
-            /* @__PURE__ */ jsx_runtime59.jsx("circle", {
+            /* @__PURE__ */ jsx_runtime60.jsx("circle", {
               r,
               className: cn("stroke-edge", dotTone(n, hover === n.path ? "fill-rubric" : "fill-ink-faint")),
               strokeWidth: hover === n.path ? 2 : 1
             }),
-            /* @__PURE__ */ jsx_runtime59.jsx("text", {
+            /* @__PURE__ */ jsx_runtime60.jsx("text", {
               x: r + 5,
               y: 4,
               className: cn("text-[11px]", hover === n.path ? "fill-ink" : "fill-ink-dim"),
@@ -80966,17 +81031,17 @@ function mapGraph(graph, docMeta) {
 }
 
 // src/scriptorium/surface/useMapView.tsx
-var jsx_runtime60 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime61 = __toESM(require_jsx_runtime(), 1);
 var MAP_VIEW = "scriptorium.map";
 var MAP_LABEL = "Show the map of this set";
 var messageOf = (e) => e instanceof Error ? e.message : String(e);
 function useMapView(daemon) {
-  const [showing, setShowing] = import_react69.useState(null);
-  const [active, setActive] = import_react69.useState(false);
-  const [mode, setMode] = import_react69.useState("columns");
+  const [showing, setShowing] = import_react70.useState(null);
+  const [active, setActive] = import_react70.useState(false);
+  const [mode, setMode] = import_react70.useState("columns");
   const { request, send, state } = daemon;
-  const asked = import_react69.useRef(0);
-  const fetch2 = import_react69.useCallback((entry) => {
+  const asked = import_react70.useRef(0);
+  const fetch2 = import_react70.useCallback((entry) => {
     const seq = ++asked.current;
     setShowing({ entryId: entry.id, graph: null });
     const keep = (next) => {
@@ -80990,24 +81055,24 @@ function useMapView(daemon) {
   }, [request]);
   const entry = showing ? state?.context.find((e) => e.id === showing.entryId) : undefined;
   const gone = showing !== null && state !== null && entry === undefined;
-  import_react69.useEffect(() => {
+  import_react70.useEffect(() => {
     if (!gone)
       return;
     asked.current++;
     setShowing(null);
     setActive(false);
   }, [gone]);
-  const show = import_react69.useCallback((e) => {
+  const show = import_react70.useCallback((e) => {
     fetch2(e);
     setActive(true);
   }, [fetch2]);
-  const appView = import_react69.useMemo(() => {
+  const appView = import_react70.useMemo(() => {
     if (!showing || !entry)
       return;
     return {
       id: MAP_VIEW,
       label: `Map of ${entry.label}`,
-      icon: /* @__PURE__ */ jsx_runtime60.jsx(Network, {
+      icon: /* @__PURE__ */ jsx_runtime61.jsx(Network, {
         "aria-hidden": true,
         className: "size-3.5"
       }),
@@ -81017,7 +81082,7 @@ function useMapView(daemon) {
           fetch2(entry);
         setActive(next);
       },
-      render: () => /* @__PURE__ */ jsx_runtime60.jsx(MapView, {
+      render: () => /* @__PURE__ */ jsx_runtime61.jsx(MapView, {
         graph: showing.graph,
         ...showing.error !== undefined ? { error: showing.error } : {},
         label: entry.label,
@@ -81031,11 +81096,11 @@ function useMapView(daemon) {
       })
     };
   }, [showing, entry, active, mode, fetch2, send]);
-  const menuActions = import_react69.useCallback(({ kind, entry }) => kind === "entry" && entry && !singleDoc(entry) ? [
+  const menuActions = import_react70.useCallback(({ kind, entry }) => kind === "entry" && entry && !singleDoc(entry) ? [
     {
       id: MAP_VIEW,
       label: MAP_LABEL,
-      icon: /* @__PURE__ */ jsx_runtime60.jsx(Network, {}),
+      icon: /* @__PURE__ */ jsx_runtime61.jsx(Network, {}),
       onSelect: () => show(entry),
       header: true
     }
@@ -81044,7 +81109,7 @@ function useMapView(daemon) {
 }
 
 // src/scriptorium/surface/Frame.tsx
-var jsx_runtime61 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime62 = __toESM(require_jsx_runtime(), 1);
 var NO_ENTRIES = [];
 var NO_PREFS = {};
 var MAKE_ROOM = "A document listed on its own can take new files beside it once it is a set: Turn into a set, in its row's menu.";
@@ -81055,9 +81120,9 @@ function scriptoriumChips(now = Date.now) {
     {
       tone: "attention",
       title: STALE_TITLE,
-      label: /* @__PURE__ */ jsx_runtime61.jsxs(jsx_runtime61.Fragment, {
+      label: /* @__PURE__ */ jsx_runtime62.jsxs(jsx_runtime62.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_runtime61.jsx(Clock, {
+          /* @__PURE__ */ jsx_runtime62.jsx(Clock, {
             "aria-hidden": true,
             className: "size-3"
           }),
@@ -81076,7 +81141,7 @@ function scriptoriumRowMarker(docMeta) {
     const mark = statusMark(docMeta[path]);
     if (!mark)
       return null;
-    return /* @__PURE__ */ jsx_runtime61.jsx("span", {
+    return /* @__PURE__ */ jsx_runtime62.jsx("span", {
       title: mark.title,
       "data-tone": mark.tone,
       className: cn("size-1.5 shrink-0 rounded-full", "data-[tone=draft]:bg-attention data-[tone=stale]:bg-attention/70", "data-[tone=deprecated]:bg-danger data-[tone=unreadable]:bg-ink-faint")
@@ -81093,7 +81158,7 @@ function scriptoriumMenuActions(send, hidden) {
       actions.push({
         id: "scriptorium.make-set",
         label: "Turn into a set",
-        icon: /* @__PURE__ */ jsx_runtime61.jsx(FolderTree, {}),
+        icon: /* @__PURE__ */ jsx_runtime62.jsx(FolderTree, {}),
         onSelect: () => send({ op: "set.make", path: entryPath(entry) })
       });
     const n = hidden[entry.id]?.length ?? 0;
@@ -81101,7 +81166,7 @@ function scriptoriumMenuActions(send, hidden) {
       actions.push({
         id: "scriptorium.unhide",
         label: `Show ${n} hidden ${n === 1 ? "item" : "items"}`,
-        icon: /* @__PURE__ */ jsx_runtime61.jsx(Eye, {}),
+        icon: /* @__PURE__ */ jsx_runtime62.jsx(Eye, {}),
         onSelect: () => send({ op: "scriptorium.unhide", entry: entry.id })
       });
     const beside = (kind === "doc" || kind === "image" || kind === "bundle") && bundlePlace(path) !== "own";
@@ -81110,12 +81175,12 @@ function scriptoriumMenuActions(send, hidden) {
       actions.push({
         id: "scriptorium.new-doc-beside",
         label: "New document beside it",
-        icon: /* @__PURE__ */ jsx_runtime61.jsx(FilePlus, {}),
+        icon: /* @__PURE__ */ jsx_runtime62.jsx(FilePlus, {}),
         onSelect: () => send({ op: "doc.create", dir })
       }, {
         id: "scriptorium.new-folder-beside",
         label: "New folder beside it",
-        icon: /* @__PURE__ */ jsx_runtime61.jsx(FolderPlus, {}),
+        icon: /* @__PURE__ */ jsx_runtime62.jsx(FolderPlus, {}),
         onSelect: () => send({ op: "folder.create", dir })
       });
     }
@@ -81123,7 +81188,7 @@ function scriptoriumMenuActions(send, hidden) {
       actions.push({
         id: "scriptorium.hide",
         label: "Hide from Scriptorium",
-        icon: /* @__PURE__ */ jsx_runtime61.jsx(EyeOff, {}),
+        icon: /* @__PURE__ */ jsx_runtime62.jsx(EyeOff, {}),
         onSelect: () => send({ op: "scriptorium.hide", path })
       });
     return actions;
@@ -81141,18 +81206,18 @@ function scriptoriumEndWarning(state) {
 }
 function Frame({ daemon }) {
   const { state, send } = daemon;
-  const prefs = import_react70.useRef(state?.prefs ?? NO_PREFS);
+  const prefs = import_react71.useRef(state?.prefs ?? NO_PREFS);
   prefs.current = state?.prefs ?? NO_PREFS;
-  const connection = import_react70.useRef(daemon.connection);
+  const connection = import_react71.useRef(daemon.connection);
   connection.current = daemon.connection;
-  const sendRef = import_react70.useRef(send);
+  const sendRef = import_react71.useRef(send);
   sendRef.current = send;
-  const storage = import_react70.useMemo(() => prefsStorage({
+  const storage = import_react71.useMemo(() => prefsStorage({
     read: () => prefs.current,
     write: (key, value) => sendRef.current({ op: "prefs.set", key, value }),
     ended: () => connection.current === "ended"
   }), []);
-  import_react70.useEffect(() => {
+  import_react71.useEffect(() => {
     const flush = () => storage.flush();
     window.addEventListener("pagehide", flush);
     return () => {
@@ -81160,15 +81225,15 @@ function Frame({ daemon }) {
       flush();
     };
   }, [storage]);
-  const hints = import_react70.useRef(new Map);
-  import_react70.useEffect(() => daemon.onFrame((f) => {
+  const hints = import_react71.useRef(new Map);
+  import_react71.useEffect(() => daemon.onFrame((f) => {
     if (f.op === "error" && typeof f.hint === "string" && typeof f.message === "string")
       hints.current.set(f.message, f.hint);
   }), [daemon.onFrame]);
   const userHome = state?.userHome || null;
-  const beforeMove = import_react70.useMemo(() => scriptoriumBeforeMove(daemon, { userHome }), [daemon.request, userHome]);
+  const beforeMove = import_react71.useMemo(() => scriptoriumBeforeMove(daemon, { userHome }), [daemon.request, userHome]);
   const noBlock = noFrontmatterOf(state);
-  const textOffer = import_react70.useMemo(() => scriptoriumTextOffer(daemon, noBlock), [daemon.request, noBlock]);
+  const textOffer = import_react71.useMemo(() => scriptoriumTextOffer(daemon, noBlock), [daemon.request, noBlock]);
   const ask = useAskLocation({
     entries: state?.context ?? NO_ENTRIES,
     userHome,
@@ -81179,14 +81244,14 @@ function Frame({ daemon }) {
     hint: MAKE_ROOM
   });
   const docMeta = docMetaOf(state);
-  const rowMarker = import_react70.useMemo(() => scriptoriumRowMarker(docMeta), [docMeta]);
+  const rowMarker = import_react71.useMemo(() => scriptoriumRowMarker(docMeta), [docMeta]);
   const map = useMapView(daemon);
   const hidden = state ? hiddenOf(state) : null;
-  const menuActions = import_react70.useCallback((t) => [...scriptoriumMenuActions(send, hidden ?? {})(t), ...map.menuActions(t)], [send, hidden, map.menuActions]);
-  const [showDiff, setShowDiff] = import_react70.useState(null);
-  const requestDiff = import_react70.useCallback((doc, against) => setShowDiff((was) => ({ doc, version: against, seq: (was?.seq ?? 0) + 1 })), []);
+  const menuActions = import_react71.useCallback((t) => [...scriptoriumMenuActions(send, hidden ?? {})(t), ...map.menuActions(t)], [send, hidden, map.menuActions]);
+  const [showDiff, setShowDiff] = import_react71.useState(null);
+  const requestDiff = import_react71.useCallback((doc, against) => setShowDiff((was) => ({ doc, version: against, seq: (was?.seq ?? 0) + 1 })), []);
   const notice = daemon.lastError ? [daemon.lastError, hints.current.get(daemon.lastError)].filter(Boolean).join(". To go on: ") : null;
-  return /* @__PURE__ */ jsx_runtime61.jsx(WorkspaceShell, {
+  return /* @__PURE__ */ jsx_runtime62.jsx(WorkspaceShell, {
     daemon,
     storage,
     rowMarker,
@@ -81200,9 +81265,9 @@ function Frame({ daemon }) {
     onShowOutsideDiff: (doc) => requestDiff(doc.slug, "original"),
     endWarning: scriptoriumEndWarning,
     askAboutNotes: true,
-    centre: /* @__PURE__ */ jsx_runtime61.jsxs(jsx_runtime61.Fragment, {
+    centre: /* @__PURE__ */ jsx_runtime62.jsxs(jsx_runtime62.Fragment, {
       children: [
-        /* @__PURE__ */ jsx_runtime61.jsx(DocumentPane, {
+        /* @__PURE__ */ jsx_runtime62.jsx(DocumentPane, {
           showDiff,
           viewModeKey: VIEW_MODE_KEY,
           lineNumbers: true,
@@ -81220,12 +81285,12 @@ function Frame({ daemon }) {
 }
 
 // src/scriptorium/surface/main.tsx
-var jsx_runtime62 = __toESM(require_jsx_runtime(), 1);
+var jsx_runtime63 = __toESM(require_jsx_runtime(), 1);
 function FramePage() {
-  return /* @__PURE__ */ jsx_runtime62.jsx(Frame, {
+  return /* @__PURE__ */ jsx_runtime63.jsx(Frame, {
     daemon: useDaemon()
   });
 }
 var el = document.getElementById("root");
 if (el)
-  import_client.createRoot(el).render(/* @__PURE__ */ jsx_runtime62.jsx(FramePage, {}));
+  import_client.createRoot(el).render(/* @__PURE__ */ jsx_runtime63.jsx(FramePage, {}));
