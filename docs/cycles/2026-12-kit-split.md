@@ -48,7 +48,7 @@ each blocked by the one before in its chain.
 - **W1 to W5**: WorkspaceShell, W1 first.
 - **P1 to P6**: DocumentPane.
 - **R1, V1 to V4**: `protocol.ts` and `verbs.ts`, and
-  [cli-yaml-off-start-path](../items/cli-yaml-off-start-path.md).
+  [cli-yaml-off-start-path](../items/cli-yaml-off-start-path/item.md).
 
 Two lanes at most (Cole's call 8). Each step lands with behaviour unchanged and
 no test's expectations changed.
@@ -108,4 +108,4 @@ _Written at close._
 - chore/kit-split-p3 (landed 2026-11-27)
 - chore/kit-split-p4 (landed 2026-11-27)
 - chore/kit-split-d3 (landed 2026-11-27)
-- chore/cli-yaml-off-start-path (open)
+- chore/cli-yaml-off-start-path (landed 2026-11-27)

@@ -34,7 +34,8 @@ approved all eight of its decisions on 2026-11-24 (its Decided section).
 
 **In:** the steps G0, G1, S2 to S11, D1 to D9 (no D8), R1, V1 to V4, W1 to W5
 and P1 to P6, one item each (`kit-split-<step>`), plus
-[cli-yaml-off-start-path](../../items/cli-yaml-off-start-path.md) (decision 6).
+[cli-yaml-off-start-path](../../items/cli-yaml-off-start-path/item.md) (decision
+6).
 
 **Out:** the bounty, grapevine, mind-mapper and imago files, and
 `ContextSidebar.tsx`. They stay whole under frozen overrides and are split the

@@ -31,9 +31,9 @@ offered it to Story Studio on kit-parity (message 71).
 Cole approved all eight decisions as recommended on 2026-11-24, and dedicated
 the next cycle to the build. A second agent filed the
 [kit-split feature](../../../features/kit-split/feature.md) with 36 step items
-and [cli-yaml-off-start-path](../../cli-yaml-off-start-path.md), each blocked by
-the step before it, and re-pointed the nine items that waited on this research
-to the step that moves their code. The lead drafted the
+and [cli-yaml-off-start-path](../../cli-yaml-off-start-path/item.md), each
+blocked by the step before it, and re-pointed the nine items that waited on this
+research to the step that moves their code. The lead drafted the
 [kit-split cycle](../../../cycles/2026-12-kit-split.md); Cole approved it with
 the five spell fixes alongside. It stays `planned` until this cycle closes.
 
