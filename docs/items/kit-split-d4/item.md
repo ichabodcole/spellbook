@@ -39,7 +39,7 @@ and its
       address).
 - [x] The gate passes (`bun run gate`, whose type-check ward covers the kit).
 - [x] It lands alone: no other split step runs beside it.
-- [ ] Linux CI is green on it before the next step starts.
+- [x] Linux CI is green on it before the next step starts.
 
 ## Related Documents
 
