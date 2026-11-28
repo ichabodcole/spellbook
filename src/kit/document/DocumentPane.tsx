@@ -64,19 +64,12 @@ import {
   StatusStrip,
   useConfirm,
 } from "../ui/index.ts";
-import type {
-  BacklinkView,
-  DiffSide,
-  DocumentProfile,
-  DocView,
-  ShowTarget,
-} from "../workspace/protocol";
+import type { BacklinkView, DiffSide, DocumentProfile, DocView } from "../workspace/protocol";
 import { ActiveVersionToast } from "./ActiveVersionToast.tsx";
 import { Backlinks, type LinkedFromAction } from "./Backlinks.tsx";
 import {
   type CompareFocus,
   CompareView,
-  FLASH_MS,
   NothingToCompare,
   nothingToCompare,
 } from "./CompareView.tsx";
@@ -94,7 +87,6 @@ import {
   DEFAULT_VIEW_MODE_KEY,
   isSplitLayout,
   nextVersionNumber,
-  pointedRange,
   readLineNumbers,
   readViewMode,
   SPLIT_DEFAULT_SIZE,
@@ -111,16 +103,17 @@ import {
 import { useDebouncedStats, useNow, usePaneWidth } from "./paneHooks.ts";
 import { createPlace } from "./place.ts";
 import { profileFor } from "./profileHeader.ts";
-import { lineAt } from "./projection.ts";
 import { isReader, readerAct, readerStaysLoud } from "./reader.ts";
 import type { InlineWidget } from "./rendered.ts";
-import { applyChanges } from "./text.ts";
+import { useAgentPointing } from "./useAgentPointing.ts";
+import { useCompare } from "./useCompare.ts";
 import { useDocumentDrops } from "./useDocumentDrops.ts";
 import { useDocumentMenu } from "./useDocumentMenu.ts";
 import { useFocusMode } from "./useFocusMode.ts";
 import { type LinkVia, useLinkWriting } from "./useLinkWriting.ts";
 import { useRenderedReads } from "./useRenderedReads.ts";
 import { useSaveRevert } from "./useSaveRevert.ts";
+import { useTextOffer } from "./useTextOffer.ts";
 import { versionSummary } from "./VersionMenu.tsx";
 import { ViewBoundary } from "./ViewBoundary.tsx";
 
@@ -547,69 +540,27 @@ export function DocumentPane({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the place belongs to the document.
   const place = useMemo(() => createPlace(), [slug]);
 
-  // ── comparing ───────────────────────────────────────────────────────────
-  // Asked for whenever the document, its active version, its text or the chosen side
-  // changes, so a merge refreshes what is left to take.
-  const hash = doc?.hash;
-  // The file's text a banner asks about: a newer one is compared again.
-  const outsideHash = doc?.outsideHash;
-  /**
-   * The document the comparison's state (the mode and the side, `against`)
-   * belongs to. On the render another document arrives, that state is still the
-   * last one's until the reset below runs, and effects run in order: asked then,
-   * the diff named the new document with the old side ("beta has no v3").
-   */
-  const compareSlug = useRef(slug);
-  /**
-   * Set when the daemon's picked answer is taken: that answer already IS the
-   * comparison of the side it names, so it is not asked for again (asked, the
-   * plain answer would drop what the picked one said, `everyMatches`).
-   */
-  const pickTaken = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the active version, the text hash and the outside hash are triggers, not inputs.
-  useEffect(() => {
-    if (compareSlug.current !== slug) return;
-    if (pickTaken.current) {
-      pickTaken.current = false;
-      return;
-    }
-    if (mode === "compare" && slug !== undefined)
-      send({ op: "diff", doc: slug, against, ...(pick ? { pick: true } : {}) });
-  }, [mode, slug, active, hash, outsideHash, against, pick, send]);
-  // The daemon's pick, once it answers: from then on that side is asked for.
-  const picked = daemon.diff?.picked === true && daemon.diff.doc === slug ? daemon.diff : null;
-  useEffect(() => {
-    if (!pick || !picked) return;
-    pickTaken.current = true;
-    setPick(false);
-    setAgainst(picked.against);
-  }, [pick, picked]);
-  // Leaving the document leaves the comparison.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a different document is the trigger.
-  useEffect(() => {
-    compareSlug.current = slug;
-    if (mode === "compare") {
-      const m = readViewMode(kept.getItem(viewModeKey), { split: splitView });
-      setOwnMode(m);
-      onMode?.(m);
-    }
-    setAgainst("original");
-    setPick(true);
-    setNoteAt(null);
-    setLinking(null);
-    setCompareFocus(null);
-  }, [slug]);
-  // A toast's "Show diff", or any other request from outside, opens the comparison.
-  const lastShowDiff = useRef<number>(0);
-  useEffect(() => {
-    if (!showDiff || showDiff.seq === lastShowDiff.current) return;
-    lastShowDiff.current = showDiff.seq;
-    if (showDiff.doc !== slug) return;
-    setPick(false);
-    setAgainst(showDiff.version);
-    setOwnMode("compare");
-    onMode?.("compare");
-  }, [showDiff, slug, onMode]);
+  // ── comparing (`useCompare.ts`) ─────────────────────────────────────────
+  useCompare({
+    daemon,
+    doc,
+    slug,
+    active,
+    mode,
+    against,
+    pick,
+    setAgainst,
+    setPick,
+    setCompareFocus,
+    setOwnMode,
+    onMode,
+    kept,
+    viewModeKey,
+    splitView,
+    setNoteAt,
+    setLinking,
+    showDiff,
+  });
 
   // ── focus ───────────────────────────────────────────────────────────────
   const { editorHandle, setEditor } = useFocusMode({ rootRef, editor });
@@ -738,49 +689,21 @@ export function DocumentPane({
     else send({ op: "open", path: b.source });
   };
 
-  // ── an app's offer of text for the top (`textOffer`) ─────────────────────
-  // Taken, the text goes in as the human's own edit: through the editor when
-  // it is mounted (one undo step, the caret after it), otherwise through
-  // `writeText` as the rendered view's links are, kept for the editor's undo.
-  // Never to the file: Save puts it there.
-  const [taking, setTaking] = useState(false);
-  /** What the answer is checked against when it arrives, a render or more later. */
-  const offerNow = useRef({ doc, editorMounted, textOffer });
-  offerNow.current = { doc, editorMounted, textOffer };
-  const takeOffer = (offer: TextOffer) => {
-    if (!doc || taking) return;
-    const at = { slug: doc.slug, active: doc.active };
-    setTaking(true);
-    void (async () => {
-      let insert: string | null;
-      try {
-        insert = await offer.take();
-      } catch (e) {
-        w.announce(`Not done: ${offer.label}`, e instanceof Error ? e.message : String(e));
-        return;
-      } finally {
-        setTaking(false);
-      }
-      const { doc: now, editorMounted: mounted, textOffer: ask } = offerNow.current;
-      if (!insert || !now || now.slug !== at.slug || now.active !== at.active) return;
-      const ed = mounted ? editorHandle.current : null;
-      const before = ed ? ed.text() : shownBefore.current;
-      // The text may have changed while the offer was fetched: asked again, it still stands.
-      if (before === undefined || ask?.(now, before)?.id !== offer.id) return;
-      if (ed) {
-        if (!ed.replaceRange(0, 0, insert)) return;
-      } else {
-        const change = { from: 0, to: 0, insert };
-        if (!writeText(now, now.active, applyChanges(before, [change]))) return;
-        const r = replay.current;
-        replay.current =
-          r && r.slug === now.slug && applyChanges(r.base, r.changes) === before
-            ? { ...r, changes: [...r.changes, change] }
-            : { slug: now.slug, base: before, changes: [change] };
-      }
-      flushText(now.slug);
-    })();
-  };
+  // ── an app's offer of text for the top (`useTextOffer.ts`) ──────────────
+  const appActive = !!appView?.active;
+  const { offer, taking, takeOffer } = useTextOffer({
+    w,
+    daemon,
+    doc,
+    editorMounted,
+    textOffer,
+    editorHandle,
+    shownBefore,
+    replay,
+    isJson,
+    appActive,
+    shown,
+  });
 
   // ── images pasted or dropped in, rows dragged in (`useDocumentDrops.ts`) ──
   const { takeImages, takeRows, renderedImageEvents } = useDocumentDrops({
@@ -832,110 +755,23 @@ export function DocumentPane({
         : docNotes.filter((n) => !n.resolved || n.id === focusedNote),
     [docNotes, showResolvedNotes, focusedNote],
   );
-  const revealHere =
-    doc && w.reveal && w.reveal.doc === doc.slug && w.reveal.version === doc.active
-      ? {
-          from: w.reveal.from,
-          to: w.reveal.to,
-          seq: w.reveal.seq,
-          ...(w.reveal.heading ? { heading: w.reveal.heading } : {}),
-        }
-      : null;
-
-  // The raw editor selects and shows a revealed range itself (in split too, and
-  // the rendered half follows its scroll through the place). The rendered view
-  // alone has no selection to move, so a reveal there scrolls it to the range's
-  // line, by reporting that line to the place the two views share, and is spent.
-  // It is marked for a moment too, since nothing is selected to say which passage.
-  const { revealApplied } = w;
-  /**
-   * A passage marked for a moment. `agent` marks one the agent pointed at, which
-   * the raw editor marks too (instead of selecting it); a reveal's mark is the
-   * rendered view's alone, since the editor selects a reveal.
-   */
-  const [flash, setFlash] = useState<{
-    from: number;
-    to: number;
-    seq: number;
-    agent?: boolean;
-  } | null>(null);
-  const flashSeq = useRef(0);
-  useEffect(() => {
-    if (showing !== "rendered" || !revealHere || shown === undefined) return;
-    place.report("reveal", lineAt(shown, revealHere.from));
-    // A heading is marked by its line; the reveal itself is only its caret.
-    const mark = revealHere.heading ?? revealHere;
-    setFlash({ from: mark.from, to: mark.to, seq: ++flashSeq.current });
-    revealApplied(revealHere.seq);
-  }, [showing, revealHere, shown, place, revealApplied]);
-  // Spent once it has shown, so a rendered view mounted later does not mark it again.
-  useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(null), FLASH_MS);
-    return () => clearTimeout(t);
-  }, [flash]);
-
-  // ── the agent pointing (`show`) ─────────────────────────────────────────
-  // The daemon makes the document the open one first, then says where to look.
-  // Held until that document is the one here: the snapshot that opens it can
-  // arrive a render after the frame. A change goes to the comparison against
-  // the side its hunk was numbered in; a passage is scrolled to and marked in
-  // the view on screen, or on its line in compare.
-  //
-  // POINTING IS NOT CHOOSING. Unlike a search result or a note, the agent's
-  // passage is never selected and never takes focus: the human may be typing in
-  // the chat, and a selection in a focused editor would turn their next keys
-  // into a replacement of the passage. Their selection and the chat's context
-  // stay what they were.
-  const [pointed, setPointed] = useState<(ShowTarget & { seq: number }) | null>(null);
-  const pointSeq = useRef(0);
-  useEffect(
-    () =>
-      onFrame((frame) => {
-        if (frame.op !== "show") return;
-        const { op: _op, ...target } = frame as { op: "show" } & ShowTarget;
-        setPointed({ ...target, seq: ++pointSeq.current });
-      }),
-    [onFrame],
-  );
-  const { announce } = w;
-  useEffect(() => {
-    if (!pointed || slug !== pointed.doc) return;
-    if ("hunk" in pointed) {
-      setPointed(null);
-      setPick(false);
-      setAgainst(pointed.against);
-      setOwnMode("compare");
-      onMode?.("compare");
-      setCompareFocus({ seq: pointed.seq, hunk: pointed.hunk, against: pointed.against });
-      return;
-    }
-    // The active version's own text, not a stand-in kept from another version.
-    if (text === undefined) return;
-    setPointed(null);
-    // Another version became active before the passage landed: its offsets were
-    // for the old text, so the quote is found again in this one, or the chat's
-    // line is corrected rather than left claiming something was shown.
-    const at = pointedRange(pointed, active ?? 0, text);
-    if (!at) {
-      announce(
-        "Not shown",
-        `The passage the agent pointed at is not in v${active}: another version became active first.`,
-      );
-      return;
-    }
-    const { from, to } = at;
-    if (showing === "compare") {
-      setCompareFocus({ seq: pointed.seq, line: lineAt(text, from) - 1 });
-      return;
-    }
-    if (showing === "rendered") place.report("reveal", lineAt(text, from));
-    setFlash({ from, to, seq: ++flashSeq.current, agent: true });
-  }, [pointed, slug, active, text, showing, onMode, announce, place]);
-
-  const appActive = !!appView?.active;
-  const offer =
-    textOffer && doc && !isJson && !appActive && shown !== undefined ? textOffer(doc, shown) : null;
+  // ── a reveal, and the agent pointing (`useAgentPointing.ts`) ───────────
+  const { revealHere, flash } = useAgentPointing({
+    w,
+    daemon,
+    doc,
+    slug,
+    active,
+    text,
+    shown,
+    showing,
+    place,
+    setPick,
+    setAgainst,
+    setOwnMode,
+    onMode,
+    setCompareFocus,
+  });
 
   return (
     <div ref={rootRef} data-reader={reader || undefined} className="flex min-h-0 flex-1 flex-col">

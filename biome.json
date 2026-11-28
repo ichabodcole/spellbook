@@ -139,21 +139,6 @@
       }
     },
     {
-      "includes": ["src/kit/document/DocumentPane.tsx"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noExcessiveLinesPerFile": {
-              "level": "error",
-              "options": {
-                "maxLines": 1192
-              }
-            }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/kit/workspace/verbs.ts"],
       "linter": {
         "rules": {
