@@ -664,7 +664,7 @@ Cole, 2026-11-24: all eight decisions as recommended.
    [S9](../kit-split-s9/item.md), [S10](../kit-split-s10/item.md),
    [S11](../kit-split-s11/item.md); the daemon [D1](../kit-split-d1/item.md),
    [D2](../kit-split-d2/item.md) (after S11 and D1),
-   [D3](../kit-split-d3/item.md), [D4](../kit-split-d4.md),
+   [D3](../kit-split-d3/item.md), [D4](../kit-split-d4/item.md),
    [D5](../kit-split-d5.md), [D6](../kit-split-d6.md), [D7](../kit-split-d7.md),
    [D9](../kit-split-d9.md); [R1](../kit-split-r1/item.md);
    [V1](../kit-split-v1/item.md) to [V4](../kit-split-v4.md);
