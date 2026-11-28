@@ -799,18 +799,24 @@ profiles and the rest) were already one-line delegates and stay on the facade.
 calls the facade's `checkup`, so it still sees the planted failure. No test was
 repointed.
 
-**The parts are public.** Every part field on the session is a public `readonly`
-field: `session.documents`, `session.notes`, `session.views`, as Story Studio's
-became at their D2, so daemon code can call the part directly and ports as it
-is. The fields keep their names. `contextPart`, `workspacePart`, `movePlanPart`,
+**The parts are public, except the core and `writes`.** Every other part field
+on the session is a public `readonly` field: `session.documents`,
+`session.notes`, `session.views`, so daemon code can call the part directly. The
+fields keep their names. `contextPart`, `workspacePart`, `movePlanPart`,
 `comparePart`, `profilesPart`, `relationsPart`, `searchPart`, `linkCheckPart`
 and `taskList` exist because the plain name is a public member (`context`,
-`workspace`, `movePlan()`, …). The core is public too (`session.core`): `state`
-is a part in the tier table, and the tests already reach `core.m`
-(`ownPlaces.test.ts`, `viewer.session.test.ts`). `readonly` stops a caller
-replacing a part, not changing what the part holds; a write still belongs to the
-part that owns it. The delegates stay while callers use them; dropping them is
-its own item ([session-drop-delegates](../items/session-drop-delegates.md)).
+`workspace`, `movePlan()`, …). `readonly` stops a caller replacing a part, not
+changing what the part holds, so the two whose contents carry the session's
+rules stay private: the core (`State`), whose `m` is the manifest and whose
+`persist()` would skip the facade's `persist` hook, and `writes`, the own-write
+record the watcher reads to tell our writes from someone else's. The tests that
+need `core.m` cast past `private` (`ownPlaces.test.ts`,
+`viewer.session.test.ts`). Story Studio keeps more private (the core, `writes`,
+`viewer`, `placing`, the read index, search and others); ours opens the rest
+because nothing in them lets a caller forge state another part trusts. Ruled by
+Cole, 2026-11-27, at S11's review. The delegates stay while callers use them;
+dropping them is its own item
+([session-drop-delegates](../items/session-drop-delegates.md)).
 
 **The facade's comments.** A comment on `session.ts` stays when it states a
 contract or a reason the code cannot show, and is cut when it restates the
