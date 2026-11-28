@@ -939,14 +939,14 @@ value; one built after it is handed as an arrow
 (`viewState: () => views.viewState()`, the kernel's need of the views), which is
 read only when called.
 
-| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4, tier 3 at D5; the rest planned) | Story Studio's, not ours                                   |
-| ---- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| 0    | `types`, `rules`, `landings`                                                                    | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
-| 1    | `core` (the kernel), `views`                                                                    |                                                            |
-| 2    | `prefs`, `presence`, `messages`, `watching`                                                     |                                                            |
-| 3    | `saving`, `trash`, `picker`                                                                     | `asks`, `libraryLinks`                                     |
-| 4    | `imagesIn`, `structure`, `linkFollow`, `appWork`                                                | `adding` (ours is one function), `auto`, `projects`        |
-| 5    | `surfaceOps/documents`, `surfaceOps/chats`, `surfaceOps/tree`, `surfaceOps`, `agentOps`, `http` |                                                            |
+| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4, tier 3 at D5, `imagesIn` at D6; the rest planned) | Story Studio's, not ours                                   |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| 0    | `types`, `rules`, `landings`                                                                                      | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
+| 1    | `core` (the kernel), `views`                                                                                      |                                                            |
+| 2    | `prefs`, `presence`, `messages`, `watching`                                                                       |                                                            |
+| 3    | `saving`, `trash`, `picker`                                                                                       | `asks`, `libraryLinks`                                     |
+| 4    | `imagesIn`, `structure`, `linkFollow`, `appWork`                                                                  | `adding` (ours is one function), `auto`, `projects`        |
+| 5    | `surfaceOps/documents`, `surfaceOps/chats`, `surfaceOps/tree`, `surfaceOps`, `agentOps`, `http`                   |                                                            |
 
 What each module owns is in the write-up's
 [module map for server.ts](../items/kit-split-oversized-modules/write-up.md#the-proposed-module-map-serverts).
@@ -1118,6 +1118,43 @@ line out of `boot()`. None of them owns a timer, so `close` is unchanged.
   human's trash) each failed the DoD tests, and the picker's add failed
   `server.test.ts`'s native-picker tests (`picker.test.ts` covers only the pure
   `picker.ts`).
+
+**D6 built `imagesIn`**, the first of tier 4: `imagesIn.ts`, moved line for line
+out of `boot()`.
+
+- **`imagesIn`** owns the images coming in: `decodesOrDie`, `incoming` with
+  `lastImport` (the last result kept a little while, so the same bytes are not
+  encoded twice), what is said of how an image came (`metaOf`, `howItCame`,
+  `noteOf`, `toldOf`), the human's drop (`imageIn`, whose replace keeps the
+  Trash's one-at-a-time rule through `trash.trashing()`, `markTrashing()` and
+  `markTrashDone()`), a board's image (`imageIntoBundle`) and an editor's
+  (`imageBeside`), with the arrivals map, `tellArrival` and their settle timers;
+  and the shared act `addPaths`. It takes the kernel (`emit`, `broadcastState`,
+  `closed`), the session, `opts` (`imageArrivalMs`), the context's undo
+  `history`, the views' `announce`, the prefs' `readPrefs`, watching's
+  `syncWatchers` and the Trash (`trashFn` and the flag). Story Studio's
+  `imagesIn` also holds `copyIn`, which ours has not; its `addPaths` is in
+  `adding`, a part we do not have, so ours sits here, as the write-up's map has
+  it.
+- **Where `boot()` builds it**: where its code ran, right after the Trash and
+  before `saving`. Every need is built before it, so none is an arrow; building
+  it makes no call and arms no timer. `addPaths` reaches the picker (built
+  later) and the surface's and the agent's `add` from the part's destructure:
+  the same function as before, at every call.
+- **Its timers**: one settle timer per document with arrivals, armed in
+  `imageBeside` as each image arrives (`opts.imageArrivalMs`, else
+  `IMAGE_ARRIVAL_SETTLE_MS`) and re-armed by the next. Its `stop()` clears them
+  and drops the arrivals, called in `close` where they were cleared: after
+  `presence.stop()`, before `watching.stop()`. A failed boot's unwind never
+  cleared them, and still does not.
+- **The session calls** go through the parts: `session.imageImport`,
+  `session.places`, `session.sidecars` and `session.contextPart`. None needs the
+  session's private core, so none stays on the facade.
+- No ward was repointed: the moved code makes no counted disk write (the
+  session's image import writes the files). No test replaces or counts a facade
+  member it calls, so no blind test was repointed; faults planted in the new
+  file (the arrival's fact, the drop's import, `addPaths`' add) each failed the
+  DoD tests, or `server.test.ts`'s native-picker tests for `addPaths`.
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
@@ -1296,3 +1333,8 @@ that finds the same in our code records our instance under it.
   `zenity` and `hasPicker` left in `boot()`, their session calls moved onto the
   parts, and the picker's ward entry repointed; `DAEMON_TIERS` lists them, and
   `server.ts`'s override went from 3,641 to 3,361.
+- **2026-11-28**: D6 built `imagesIn`, the first of the daemon's tier 4: the
+  images coming in, the arrivals with their settle timers and `addPaths`, where
+  `boot()` builds it, its `stop()` in `close`, and its session calls moved onto
+  the parts; `DAEMON_TIERS` lists it, and `server.ts`'s override went from 3,361
+  to 3,095.
