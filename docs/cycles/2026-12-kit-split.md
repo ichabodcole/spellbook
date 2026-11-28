@@ -109,4 +109,4 @@ _Written at close._
 - chore/kit-split-p4 (landed 2026-11-27)
 - chore/kit-split-d3 (landed 2026-11-27)
 - chore/cli-yaml-off-start-path (landed 2026-11-27)
-- chore/kit-split-p5 (open)
+- chore/kit-split-p5 (landed 2026-11-28)
