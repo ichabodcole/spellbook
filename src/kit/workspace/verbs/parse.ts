@@ -13,7 +13,9 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import type { FlagValue, OptionsTable } from "../../cli/registry";
 import {
+  docExtensions,
   IMAGE_EXTENSIONS,
+  isDocName,
   isHeicName,
   isImageName,
   isSvgName,
@@ -26,7 +28,6 @@ import { stdinWaiting } from "../../wire/stdinPeek";
 import { readSince } from "../../wire/tailHandoff";
 import { notAddedWhole } from "../noHome";
 import type { DiffSide } from "../protocol";
-import { docExtensions, isDocName } from "../tree";
 
 /** The flags every workspace CLI knows. An app adds its own beside them. */
 export const KIT_OPTIONS = {

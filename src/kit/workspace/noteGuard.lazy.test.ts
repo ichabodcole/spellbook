@@ -7,11 +7,12 @@
 // on every start made a test of 21 spawns run out of time
 // (kit-note-guard-lazy). The CLI loads neither the session nor the daemon: a
 // verb loads `verbs.ts` and the wire helpers, and a verb that starts a daemon
-// spawns a separate process for it. And the daemon's third-party packages are
-// counted by name, not its modules by number, because the split adds about 60
-// small files of our own and that cost is its point; a new package fails with
-// its name, so whoever adds it decides in the open whether it belongs on the
-// start path.
+// spawns a separate process for it. Nor any third-party package: `yaml` came
+// in by accident through `tree.ts` until cli-yaml-off-start-path. And the
+// daemon's third-party packages are counted by name, not its modules by
+// number, because the split adds about 60 small files of our own and that cost
+// is its point; a new package fails with its name, so whoever adds it decides
+// in the open whether it belongs on the start path.
 //
 // Each check runs in a fresh process, because this test runner's own process
 // may have loaded the parser for another file already.
@@ -96,6 +97,18 @@ test("the CLI entry loads no session, no daemon, no micromark and no mdast", asy
     console.log(JSON.stringify({ loaded }));
   `);
   expect(r.loaded).toEqual([]);
+});
+
+test("the CLI entry loads no third-party package, so no yaml", async () => {
+  // `verbs.ts` and `verbs/parse.ts` take the doc-name helpers from
+  // `lib/docFormat.ts`, not `tree.ts`: `tree.ts` imports `yaml`, which was 72
+  // of the CLI's 98 modules on every verb (kit-split decision 6). A package
+  // that joins the path fails here with its name.
+  const r = await inFreshProcess(`
+    await import(${JSON.stringify(CLI_ENTRY)});
+    console.log(JSON.stringify({ packages: ${packagesLoaded} }));
+  `);
+  expect(r.packages).toEqual([]);
 });
 
 test("the daemon starts with today's packages and no markdown parser; the first checked note loads it", async () => {

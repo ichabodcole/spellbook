@@ -31,6 +31,7 @@ import {
   type Invocation,
   type OptionsTable,
 } from "../cli/registry";
+import { docExtensions, isDocName } from "../lib/docFormat.ts";
 import { printJson } from "../lib/printJson";
 import {
   DAEMON_LOCK,
@@ -61,7 +62,6 @@ import {
   TAIL_IDLE_MS,
 } from "./heartbeat";
 import { type HomeDeclaration, hasHomeWorkspace, locationHint } from "./noHome";
-import { docExtensions, isDocName } from "./tree";
 import {
   callerNamed,
   contextPaths,
