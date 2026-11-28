@@ -912,8 +912,8 @@ The playbook that applies these when adding behaviour or splitting a file is
   file is under 1,200. `session.ts` was frozen at 7,848, S2 lowered it to 7,210,
   S3 to 6,768, S4 to 6,700, S5 to 4,649, S6 to 4,462, S7 to 3,671, S8 to 3,386,
   S9 to 3,189, S10 to 1,690 and S11 to 1,628 (still over 1,200 while the
-  delegates stay); `server.ts` was frozen at 4,876, D1 lowered it to 4,367 and
-  D2 to 4,216.
+  delegates stay); `server.ts` was frozen at 4,876, D1 lowered it to 4,367, D2
+  to 4,216 and D3 to 3,918.
 - **The start path** (`src/kit/workspace/noteGuard.lazy.test.ts`, ours): the CLI
   entry loads neither `session.ts` nor `server.ts`, nor micromark or mdast; the
   daemon entry loads no `document/projection` or mdast until `loadNoteGuard`
@@ -937,7 +937,7 @@ that is not tier order. A need built before the part is handed to it as a value;
 one built after it is handed as an arrow (`viewState: () => views.viewState()`,
 the kernel's need of the views), which is read only when called.
 
-| Tier | Modules (tier 0 built at D1, tier 1 at D2; the rest planned)                                    | Story Studio's, not ours                                   |
+| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 but `watching` at D3; the rest planned)       | Story Studio's, not ours                                   |
 | ---- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 0    | `types`, `rules`, `landings`                                                                    | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
 | 1    | `core` (the kernel), `views`                                                                    |                                                            |
@@ -977,9 +977,9 @@ parts, moved line for line out of `boot()`.
   closed, `broadcastState`, and the edit timer that throttles the broadcast
   while typing (`scheduleEditBroadcast`, 250 ms). It also owns `presenceShown`,
   what the last state frame said of the agent, since `broadcastState` sets it;
-  the agent's tails and grace stay in `boot()` until `presence` is built.
-  `boot()` hands it `agentListening` as a value and the views' `viewState` and
-  `sendState` as arrows.
+  the agent's tails and grace stayed in `boot()` until D3 built `presence`.
+  `boot()` hands it the views' `viewState` and `sendState` as arrows, and since
+  D3 presence's `agentListening` as one too.
 - **`views`** owns the snapshot (`viewState`), the app's view as each connection
   was last sent it (`viewSent`) with `sendState`, `refreshAppView`, `line`,
   `announce` and `revealPath`. `docName` and `refuseMissingDir`, which sat among
@@ -1005,6 +1005,39 @@ parts, moved line for line out of `boot()`.
   session's private core. The kernel makes no session calls.
 - The disk-write ward's counted `Bun.spawn` for the reveal moved with it, to
   `daemon/views.ts`.
+
+**D3 built tier 2, but `watching`**: `prefs.ts`, `presence.ts` and
+`messages.ts`, moved line for line out of `boot()`.
+
+- **`prefs`** owns `readPrefs`, `setPrefs` and their limits (`PREF_KEY`,
+  `PREF_VALUE_MAX`, `PREF_KEYS_MAX`). The file's path (`prefsFile`) stays a
+  const in `boot()`, which hands it over: `image.import.settings` names it too.
+- **`presence`** owns the held selection (`screen`, `heldSelection`, and
+  `select`, which the page's `select` op calls), the agent's tails and grace
+  (`agentListening`, `presenceMaybeChanged`, `holdAgent`, `agentTailOpened`,
+  `agentTailClosed`, and `agentGraceMs()` for the `/cmd` hold). Its `stop()`
+  clears the grace timer, called in `close` straight after `core.stop()`, where
+  the timer was cleared before.
+- **`messages`** owns the snooze and the nudges, read and set through
+  `acknowledgedUntil()`, `snooze`, `nudged` and `nudge`, and `refsFor`,
+  `subjectPaths`, `aboutFor`, `viaOf`, `saveWakes` (with `toldOfProposal`) and
+  `pickReplyHint`. The views take `messages.acknowledgedUntil` as their getter.
+  `withAppAbout`, which sat among them, stays in `server.ts`: it reads `ctx`.
+- **Where `boot()` builds them**: right after the kernel, presence, prefs, then
+  messages, each taking the kernel (or nothing above tier 0) one way. The kernel
+  reads `agentListening` through an arrow. Their code ran before the kernel (the
+  selection, prefs and snooze `let`s) or long after it (the handlers); building
+  them makes no calls and arms no timer, as declaring those `let`s did not, and
+  nothing calls them before the views exist. `messages` takes `activeOf`,
+  defined later in `boot()`, as an arrow.
+- **The session calls** go through the parts: `session.documents`,
+  `session.linkResolve`, `session.views` and `session.taskList`.
+  `session.openDocSlug` and `session.openImagePath` stay on the facade, since
+  their getters read the session's private core. `prefs` makes no session calls.
+- Two wards were repointed. The disk-write ward's counted `writeFileAtomic` (the
+  prefs file) moved to `daemon/prefs.ts`. The daemon lifecycle ward reads the
+  kit daemon as `server.ts` and `daemon/*.ts`, since its pointer-writer clause
+  matched that same prefs write.
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
@@ -1173,3 +1206,8 @@ that finds the same in our code records our instance under it.
   what each owns, where `boot()` builds them, what they hand out, and their
   session calls moved onto the parts; `DAEMON_TIERS` lists them, and
   `server.ts`'s override went from 4,367 to 4,216.
+- **2026-11-27**: D3 built three of the daemon's tier 2, `prefs`, `presence` and
+  `messages`: what each owns, where `boot()` builds them, the grace timer in
+  `presence.stop()`, their session calls moved onto the parts, and the two wards
+  repointed; `DAEMON_TIERS` lists them, and `server.ts`'s override went from
+  4,216 to 3,918.
