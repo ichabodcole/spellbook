@@ -1090,12 +1090,12 @@ line out of `boot()`. None of them owns a timer, so `close` is unchanged.
   human's delete (`trashForHuman`) and an undo's (`trashMade`). The flag is read
   and set through `trashing()`, `markTrashing()` and `markTrashDone()`, which
   the images' replace and the app act's undo call where they read and set it. It
-  takes `opts.trash`, `platform`, the views' `announce` and watching's
-  `syncWatchers`, with `placeOf` (built later) as an arrow.
+  takes the session, `opts.trash`, `platform`, the views' `announce` and
+  watching's `syncWatchers`, with `placeOf` (built later) as an arrow.
 - **`picker`** owns `pickerOpen`, `nativePick`, `pickGuarded`, `isDirectory` and
-  `openPicker`. It takes the kernel (`touch`), `opts.pick`, `app`, `platform`,
-  `zenity` and `addPaths`, with `replyRaw` (built later) as an arrow.
-  **Departure from the write-up's map**: `zenity` and `hasPicker` stay in
+  `openPicker`. It takes the kernel (`touch`), the session, `opts.pick`, `app`,
+  `platform`, `zenity` and `addPaths`, with `replyRaw` (built later) as an
+  arrow. **Departure from the write-up's map**: `zenity` and `hasPicker` stay in
   `boot()`, since the views, built long before, read `hasPicker`; `zenity` is
   handed in, and `Bun.which` runs where it did. `answerSame`, which sat between
   the picker's halves, stays in `server.ts`.
@@ -1115,7 +1115,9 @@ line out of `boot()`. None of them owns a timer, so `close` is unchanged.
   `daemon/picker.ts`. No test replaces or counts a facade member these parts
   call, so no blind test was repointed; faults planted in the new files (the
   relay's call, the `editSeen` stamp, `editLeft`'s call and chat line, the
-  human's trash, the picker's add) each failed the DoD tests.
+  human's trash) each failed the DoD tests, and the picker's add failed
+  `server.test.ts`'s native-picker tests (`picker.test.ts` covers only the pure
+  `picker.ts`).
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
