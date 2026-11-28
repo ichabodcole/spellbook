@@ -182,10 +182,14 @@ export {
 
 export class WorkspaceSession {
   readonly dir: string;
-  /** Tier 1 (docs/architecture/workspace-session.md): the core every part takes, built first. */
-  readonly core: State;
+  /**
+   * Tier 1 (docs/architecture/workspace-session.md): the core every part takes,
+   * built first. `core` and `writes` stay private: the manifest and the
+   * own-write record are written only through the parts that own them.
+   */
+  private readonly core: State;
   readonly places: Places;
-  readonly writes: Writes;
+  private readonly writes: Writes;
   /** Tier 2: the chat. */
   readonly chats: Chats;
   /** Tier 2: the context and its scan filter (`contextPart`, since `context` is a public getter). */
@@ -221,11 +225,11 @@ export class WorkspaceSession {
   readonly profilesPart: Profiles;
   readonly relationsPart: Relations;
   readonly searchPart: Search;
+  /** Tier 4: the Trash, the human's delete. */
+  readonly trash: Trash;
   /** Tier 5: the link check (`linkCheckPart`, since `linkCheck()` is a public verb) and the link reports. */
   readonly linkCheckPart: LinkChecker;
   readonly linkReports: LinkReports;
-  /** Tier 4: the Trash, the human's delete. */
-  readonly trash: Trash;
   /** Tier 5: links that follow a rename or move, and undoing a creation. */
   readonly relinkOnMove: RelinkOnMove;
   /** Tier 5: images coming in, and a description kept with its image. */
