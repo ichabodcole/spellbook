@@ -79,7 +79,7 @@ export function createMessages(n: MessagesNeeds) {
     if (!Array.isArray(raw)) return { refs: [], outside: 0, over: 0 };
     const given = raw.filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
     // One read of the context for the whole list, however many refs it holds.
-    const kept = session.contextDocEach(given.map((r) => r.path));
+    const kept = session.linkResolve.contextDocEach(given.map((r) => r.path));
     const refs: MessageRef[] = [];
     const seen = new Set<string>();
     let outside = 0;
@@ -113,7 +113,7 @@ export function createMessages(n: MessagesNeeds) {
     const paths = new Set<string>();
     if (about.path) paths.add(about.path);
     if (about.doc) {
-      const d = session.findDoc(about.doc);
+      const d = session.documents.findDoc(about.doc);
       if (d) paths.add(d.original);
     }
     return paths;
@@ -141,12 +141,12 @@ export function createMessages(n: MessagesNeeds) {
     // outside the context is no subject at all: the human pointed at it, so
     // the open document would be the wrong answer.
     const asked = !sel && typeof extra?.path === "string" ? extra.path : undefined;
-    const named = asked !== undefined ? session.contextDocEach([asked])[0] : undefined;
+    const named = asked !== undefined ? session.linkResolve.contextDocEach([asked])[0] : undefined;
     if (asked !== undefined && !named)
       advice.push(
         `the subject ${JSON.stringify(asked)} is not a document or image in the session's context: the message names no subject.`,
       );
-    const namedDoc = named ? session.findDoc(named) : undefined;
+    const namedDoc = named ? session.documents.findDoc(named) : undefined;
     // With nothing named and no selection, an open image is the subject before
     // the document behind it.
     const image = !sel && asked === undefined ? session.openImagePath : null;
@@ -240,7 +240,7 @@ export function createMessages(n: MessagesNeeds) {
   ): { because: SaveWake[]; findings?: Finding[] } => {
     if (r.unchanged) return { because: [] };
     const because: SaveWake[] = [];
-    const d = session.doc(slug);
+    const d = session.views.doc(slug);
     // Once per proposal: the first save that may overtake it says so, and the
     // saves after it, while it still sits there untaken, do not.
     const fresh = d.versions.filter(
@@ -253,10 +253,10 @@ export function createMessages(n: MessagesNeeds) {
     // The agent's work: a task running that is not the daemon's. Only a
     // runner's task is `by: "daemon"`, and only the agent moves anyone else's
     // task to running (its own, or a human's it picked up with task-status).
-    if (session.tasks().some((t) => t.status === "running" && t.by !== "daemon"))
+    if (session.taskList.tasks().some((t) => t.status === "running" && t.by !== "daemon"))
       because.push("task");
     if (d.notes.some((n) => n.by === "human" && !n.resolved)) because.push("note");
-    const after = session.reportedFindings();
+    const after = session.views.reportedFindings();
     if (findingsKey(after) !== findingsBefore) {
       because.push("findings");
       return { because, findings: after };

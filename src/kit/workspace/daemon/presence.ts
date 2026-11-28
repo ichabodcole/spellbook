@@ -31,7 +31,7 @@ export function createPresence(n: PresenceNeeds) {
   let selection: Selection | null = null;
   /** The document text on screen: the open document at its active version. */
   const screen = (): Screen | null => {
-    const d = session.openDocSlug ? session.findDoc(session.openDocSlug) : undefined;
+    const d = session.openDocSlug ? session.documents.findDoc(session.openDocSlug) : undefined;
     return d ? { doc: d.slug, version: d.active } : null;
   };
   /**
