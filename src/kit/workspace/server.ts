@@ -30,7 +30,6 @@
 import { closeSync, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseArgs as nodeParseArgs } from "node:util";
-import { bundleDisplayName, bundleOf, bundleTypeOf, linkPlacesText } from "../lib/bundles.ts";
 import { isImageName } from "../lib/docFormat.ts";
 import { findHeading, headingPlainText, lineRange, nearestHeading } from "../lib/headingAnchor.ts";
 import { headingsOf } from "../lib/headings.ts";
@@ -49,6 +48,7 @@ import { refuseForeignOrigin } from "../wire/origin.ts";
 import { resolveMode, serveFromDist } from "../wire/serveDist.ts";
 import { sseResponse } from "../wire/sse.ts";
 import { linesOf, quoteLabel } from "./anchors";
+import { createAppWork } from "./daemon/appWork.ts";
 import { createCore } from "./daemon/core.ts";
 import { createImagesIn } from "./daemon/imagesIn.ts";
 import {
@@ -57,9 +57,9 @@ import {
   expandHome,
   graphOptions,
   headingLanding,
-  rebaseLines,
   surfacePath,
 } from "./daemon/landings.ts";
+import { createLinkFollow } from "./daemon/linkFollow.ts";
 import { createMessages } from "./daemon/messages.ts";
 import { createPicker } from "./daemon/picker.ts";
 import { createPrefs } from "./daemon/prefs.ts";
@@ -74,11 +74,11 @@ import {
   messageOf,
   PartialUndo,
   QUIET,
-  RELINK_FOLLOW_MS,
   SessionLockedError,
   STRUCTURE_OPS,
 } from "./daemon/rules.ts";
 import { createSaving } from "./daemon/saving.ts";
+import { createStructure } from "./daemon/structure.ts";
 import { createTrash } from "./daemon/trash.ts";
 import type {
   VerbCall,
@@ -99,20 +99,7 @@ import {
   NOT_PRESENCE_HEADER,
   SSE_HEARTBEAT_MS,
 } from "./heartbeat";
-import {
-  type Act,
-  type After,
-  type AppAct,
-  type Created,
-  deletesOf,
-  type Follow,
-  FollowError,
-  History,
-  type Inverse,
-  type LinkEdit,
-  planInverse,
-  reverseLinkEdits,
-} from "./history";
+import { deletesOf, History } from "./history";
 import {
   crossSite,
   IMAGE_MAX_BYTES,
@@ -132,27 +119,21 @@ import type {
   AgentCmd,
   ClientOp,
   DiffHunk,
-  DocLinkFixes,
   MessageAbout,
   MessageAboutOnTail,
   Note,
-  RelinkOffer,
   ServerOp,
   ShowTarget,
-  StructureOp,
-  WikiBreak,
 } from "./protocol";
 import { PICK_WANTS } from "./protocol";
 import {
   checkApp,
   checkSessionId,
-  contentHash,
   GoneError,
   loadNoteGuard,
   newSessionId,
   SessionError,
   sideName,
-  treeHash,
   UnseenChangeError,
   WorkspaceSession,
 } from "./session";
@@ -326,35 +307,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
 
     /** The context's undo history, in memory on purpose (see `history.ts`). */
     const history = new History();
-    /**
-     * Links the last rename, move or `set.make` broke, offered for updating (`relink`): good
-     * while that act is still the top of the undo stack and nothing has changed
-     * the context's shape since.
-     */
-    let relinkOffer: {
-      act: Act;
-      fixes: DocLinkFixes[];
-      wiki: WikiBreak[];
-      what: string;
-      by: "human" | "agent";
-    } | null = null;
-    const relinkView = (): RelinkOffer | null => {
-      const o = relinkOffer;
-      if (!o || history.peekUndo() !== o.act) return null;
-      return {
-        what: o.what,
-        by: o.by,
-        count: o.fixes.reduce((n, d) => n + d.fixes.length, 0),
-        docs: o.fixes.map((d) => ({
-          path: d.path,
-          // A bundle's references are shown under the bundle's name, as its row is.
-          shown: d.noun ? session.itemName(dirname(d.path)) : session.display(d.path),
-          fixes: d.fixes,
-          ...(d.noun ? { noun: d.noun } : {}),
-        })),
-        wiki: o.wiki.map((w) => ({ ...w, shown: session.display(w.path) })),
-      };
-    };
 
     // --- channels -------------------------------------------------------------
     // The kernel (`daemon/core.ts`): the sockets, the event log and its SSE
@@ -417,7 +369,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       engine,
       acknowledgedUntil: messages.acknowledgedUntil,
       history,
-      relinkView,
+      relinkView: () => linkFollow.relinkView(),
       readPrefs,
       userHome,
       hasPicker,
@@ -443,38 +395,10 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       if (r) throw new SessionError(r.message, 400, undefined, r.hint);
     };
 
-    /**
-     * An app's act onto the context's history (`ctx.history.push`). What it
-     * made is hashed now, as it was made, so its undo can tell it untouched.
-     */
-    const pushAppAct = (act: AppAct): void => {
-      const label = typeof act.label === "string" ? act.label.trim() : "";
-      if (!label) throw new SessionError("history.push: an act needs a label", 400);
-      if (typeof act.undo !== "function")
-        throw new SessionError("history.push: an act needs an undo", 400);
-      const creates: Created[] = (act.creates ?? []).map((c) => {
-        try {
-          return {
-            path: c.path,
-            dir: c.dir,
-            unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync(c.path, "utf8")),
-          };
-        } catch {
-          throw new SessionError(`history.push: ${session.display(c.path)} is not there`, 400);
-        }
-      });
-      history.did({
-        label,
-        inverse: {
-          kind: "app",
-          label,
-          undo: act.undo,
-          ...(act.redo && creates.length === 0 ? { redo: act.redo } : {}),
-          ...(creates.length > 0 ? { creates } : {}),
-        },
-      });
-      broadcastState();
-    };
+    // --- an app's act onto the history (daemon/appWork.ts) -----------------------
+    // Built where its code ran, before `ctx`: building it makes no call.
+    const appWork = createAppWork({ core, session, history });
+    const { pushAppAct } = appWork;
 
     const ctx: WorkspaceContext = {
       app: app.name,
@@ -538,7 +462,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       syncWatchers,
       placeOf: (p, word) => placeOf(p, word),
     });
-    const { trashForHuman, trashMade } = trash;
+    const { trashForHuman } = trash;
 
     // --- images brought in from outside, and addPaths (daemon/imagesIn.ts) ----
     // Every image from outside as it will be written, the human's drop, a
@@ -581,657 +505,71 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       editLeft,
     } = saving;
 
-    /**
-     * One structure change, from either party: the same session method, the
-     * same announcement (naming who did it), the same log fact. Returns the path
-     * the change landed at, which the surface uses to open or rename it.
-     */
-    // --- how an act names what it acted on -------------------------------------
-    //
-    // A bundle is named by its title wherever a person reads it (a chat line,
-    // an undo's label), never by its folder or its main file.
-    const isBundleRoot = (p: string) => bundleOf(p)?.inner === "";
-    /** An item's name: a bundle's title (`title` as it was, when given), else its file or folder name. */
-    const nameOf = (p: string, title?: { was: string | undefined }) =>
-      isBundleRoot(p)
-        ? title
-          ? bundleDisplayName(basename(p), title.was)
-          : session.itemName(p)
-        : basename(p);
-    /** An item as a chat line names it: `the canvas The well`, or its path as the context shows it. */
-    const named = (p: string, name?: string) => {
-      const type = isBundleRoot(p) ? bundleTypeOf(p) : null;
-      return type ? `the ${type.label} ${name ?? nameOf(p)}` : session.display(p);
-    };
-    /** Where an item now is, as a chat line says it: `in world/places`, `in the workspace`. */
-    const placeOf = (p: string, word = "in") =>
-      session.isWorkspace(dirname(p))
-        ? `${word} the workspace`
-        : `${word} ${session.display(dirname(p))}`;
-    /** A bundle rename's names, before and after, by the titles the rename read and wrote. */
-    const renamedNames = (m: {
-      path: string;
-      from: string;
-      title?: { from?: string; to?: string };
-    }) => {
-      const before = m.title ? m.title.from : session.bundleTitleAt(m.path);
-      const after = m.title ? m.title.to : session.bundleTitleAt(m.path);
-      return {
-        from: nameOf(m.from, { was: before }),
-        to: nameOf(m.path, { was: after }),
-      };
-    };
-
-    /**
-     * The way back from `set.make`, and forward again: the session's own
-     * (`unmakeSet`, `makeSet`), following where the document is after each.
-     */
-    type AppInverse = Extract<Inverse, { kind: "app" }>;
-    const setMakeInverse = (from: string, at: string): AppInverse => {
-      let now = at;
-      const undo = () => {
-        now = session.unmakeSet(now).path;
-      };
-      // Made again, it breaks the links the first make did: said and offered as
-      // that make's were. (One that carried its links rewrites them instead:
-      // `applyInverse` follows them after this and drops what this noted.)
-      const redo = () => {
-        const m = session.makeSet(now, { links: true });
-        now = m.path;
-        noteRedoBroke(m, "redo");
-      };
-      return { kind: "app", label: `turned ${basename(from)} into a set`, undo, redo };
-    };
-
-    const structure = (op: StructureOp, by: "human" | "agent"): Record<string, unknown> => {
-      const who = by === "agent" ? "Agent" : "You";
-      const shown = (p: string) => session.display(p);
-      let r: Record<string, unknown> & { path?: string };
-      let text: string;
-      let fixes: DocLinkFixes[] = [];
-      let wiki: WikiBreak[] = [];
-      // What a creation wrote, for its undo only: never said or returned.
-      let hash: string | undefined;
-      // A bundle's names before and after, by its title, for the undo's label.
-      let names: { from?: string; to?: string } | undefined;
-      // A folder creation made a set (a folder with its own entry), for its words.
-      let madeSet = false;
-      // An act whose way back the session holds (`set.make`).
-      let own: { inverse: AppInverse } | undefined;
-      switch (op.op) {
-        case "doc.create":
-          r = session.createDoc(op.dir, op.name, {
-            ...(typeof op.text === "string" ? { text: op.text } : {}),
-            ...(op.free === true ? { free: true } : {}),
-          });
-          text = `${who} created ${shown(r.path as string)}.`;
-          break;
-        case "folder.create":
-          r = session.createFolder(op.dir, op.name);
-          // One made in the workspace has an entry of its own: a set, and said so.
-          madeSet = session.context.some((e) => e.root === r.path);
-          text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path as string)}.`;
-          break;
-        case "folder.add":
-          r = session.addFolder(op.path);
-          madeSet = r.set === true;
-          text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path as string)}.`;
-          break;
-        case "set.make": {
-          // The move into the folder can break links into and out of the
-          // document: said and offered for updating (`relink`), as a move's are.
-          const { links, wiki: w, ...m } = session.makeSet(op.path, { links: true });
-          fixes = links ?? [];
-          wiki = w ?? [];
-          r = m;
-          text = `${who} turned ${basename(m.from)} into a set: ${shown(m.folder)}.`;
-          own = { inverse: setMakeInverse(m.from, m.path) };
-          break;
-        }
-        case "bundle.create": {
-          const { hash: h, ...made } = session.createBundle(op.dir, op.extension, op.name);
-          hash = h;
-          r = made;
-          names = { to: nameOf(made.path) };
-          text = `${who} created ${named(made.path)} ${placeOf(made.path)}.`;
-          break;
-        }
-        case "duplicate": {
-          const { hash: h, dir, ...made } = session.duplicate(op.path);
-          hash = h;
-          r = made;
-          if (dir) {
-            names = { from: nameOf(made.from), to: nameOf(made.path) };
-            text = `${who} duplicated ${named(made.from)} as ${names.to}.`;
-            r = { ...made, dir };
-          } else text = `${who} duplicated ${shown(made.from)} as ${shown(made.path)}.`;
-          break;
-        }
-        case "move": {
-          // Every move by either party lands here: the human's "Move to…"
-          // dialog and drags in the sidebar, and the agent's `move`. What moved
-          // and where is known in full only here: `m.from` to `m.path`, and an
-          // image's description to `m.sidecar`. (An undo or redo of a move goes
-          // through `applyInverse` instead, as its own act.)
-          const { links, wiki: w, ...m } = session.move(op.path, op.into, { links: true });
-          fixes = links ?? [];
-          wiki = w ?? [];
-          r = m;
-          if (isBundleRoot(m.path)) {
-            names = { from: nameOf(m.path), to: nameOf(m.path) };
-            text = `${who} moved ${named(m.path)} ${placeOf(m.path, "to")}.`;
-          } else {
-            const where = session.isWorkspace(dirname(m.path)) ? "the workspace" : shown(m.path);
-            text = `${who} moved ${shown(m.from)} to ${where}${m.sidecar ? ", with its description" : ""}.`;
-          }
-          break;
-        }
-        case "rename": {
-          const {
-            seeded,
-            links,
-            wiki: w,
-            ...m
-          } = session.rename(op.path, op.name, {
-            links: true,
-          });
-          fixes = links ?? [];
-          wiki = w ?? [];
-          r = m;
-          // An empty document renamed to JSON was given `{}`: an open editor shows it.
-          if (seeded) send({ op: "version.text", ...seeded, origin: "remote" });
-          if (isBundleRoot(m.path)) {
-            names = renamedNames(m);
-            text = `${who} renamed ${named(m.from, names.from)} to ${names.to}.`;
-          } else
-            text = `${who} renamed ${shown(m.from)} to ${shown(m.path)}${m.sidecar ? ", with its description" : ""}.`;
-          break;
-        }
-        case "import":
-          r = session.importText(op.name, op.text, op.dir);
-          text = `${who} copied ${op.name} in as ${shown(r.path as string)}.`;
-          break;
-        case "workspace.set":
-          r = session.setWorkspace(op.path);
-          text = `${who} set the workspace to ${shown(r.path as string)}.`;
-          break;
-      }
-      syncWatchers();
-      // Any change to the context's shape ends the last offer to update links.
-      relinkOffer = null;
-      // The app follows what moved (a stage's entry and audio), on the same act.
-      let follow: Follow | undefined;
-      let followNote = "";
-      if ((op.op === "move" || op.op === "rename") && r.from !== r.path && opts.hooks?.followMove)
-        try {
-          follow = opts.hooks.followMove(
-            { op: op.op, from: r.from as string, to: r.path as string, by },
-            ctx,
-          );
-        } catch (e) {
-          // Done in part: what it did do is still undone with the act.
-          if (e instanceof FollowError) follow = e.follow;
-          followNote = ` ${app.title ?? app.name} could not follow it: ${messageOf(e)}.`;
-        }
-      // The way back, planned now and from what was true now.
-      const act = planInverse(op, {
-        ...(r as After),
-        ...(hash !== undefined ? { hash } : {}),
-        ...(names ? { names } : {}),
-        ...(madeSet ? { set: true } : {}),
-        ...(own ? { inverse: own.inverse } : {}),
-      });
-      if (follow && (act?.inverse.kind === "move" || act?.inverse.kind === "rename"))
-        act.inverse.follow = follow;
-      let linkFact: Record<string, unknown> = {};
-      if ((fixes.length > 0 || wiki.length > 0) && act && carriesLinks(act.inverse)) {
-        const what = names?.from ?? basename(r.from as string);
-        if (fixes.length > 0 && "updateLinks" in op && op.updateLinks) {
-          // Asked for in the same act: rewritten now, and the undo takes both back.
-          const edits = linkEditsOf(fixes);
-          const done = applyLinkEdits(edits, what);
-          carryLinks(act.inverse, reverseLinkEdits(edits), what);
-          act.label += `, updating ${plural(done.count, "link")}`;
-          text = `${text.slice(0, -1)}, updating ${linksDone(done)}.${wikiNote(wiki, what)}`;
-          linkFact = {
-            links: linksFactOf(done, fixes),
-            ...(wiki.length > 0 ? { broken: brokenFact([], wiki) } : {}),
-          };
-        } else {
-          if (fixes.length > 0) relinkOffer = { act, fixes, wiki, what, by };
-          text += ` ${brokenText(fixes, wiki, what)}`;
-          linkFact = { broken: brokenFact(fixes, wiki) };
-        }
-      }
-      history.did(act);
-      announce(text + followNote, { fact: op.op, by, ...r, ...linkFact });
-      broadcastState();
-      return { ...r, ...linkFact };
-    };
-
-    // --- links that follow a rename or move -----------------------------------
-    //
-    // A rename or move that breaks links offers to update them (`relinkOffer`),
-    // until the next change to the context's shape. Accepting rewrites them as
-    // part of that act: its undo entry grows to cover them, so one undo puts the
-    // file and its links back. `move --update-links` does both at once.
-    // `set.make` moves a document into its new folder, and offers the same.
-
-    /** An act whose way back can carry link edits: a move, a rename, or `set.make`'s own. */
-    const carriesLinks = (inv: Inverse): boolean =>
-      inv.kind === "move" || inv.kind === "rename" || inv.kind === "app";
-    /** Link edits (already reversed) for the act's way back to put back after it. */
-    const carryLinks = (inv: Inverse, back: LinkEdit[], what: string): void => {
-      if (inv.kind === "move" || inv.kind === "rename") inv.links = back;
-      else if (inv.kind === "app") inv.links = { edits: back, what };
-    };
-    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-    const points = (n: number) => (n === 1 ? "points" : "point");
-    const linkCount = (fixes: readonly DocLinkFixes[]) =>
-      fixes.reduce((n, d) => n + d.fixes.length, 0);
-    /** What the chat says of the links an act broke, the wiki links it cannot update among them. */
-    const brokenText = (
-      fixes: readonly DocLinkFixes[],
-      wiki: readonly WikiBreak[],
-      what: string,
-    ) =>
-      fixes.length === 0
-        ? `${plural(wiki.length, "wiki link")} still ${points(wiki.length)} at where ${what} was, and cannot be updated: ${wiki.length === 1 ? "it names" : "they name"} a page, not a path.`
-        : `${plural(linkCount(fixes), "link")} in ${linkPlacesText(fixes)} still ${points(linkCount(fixes))} at where ${what} was${
-            wiki.length > 0 ? `, and ${plural(wiki.length, "wiki link")} it can't update` : ""
-          }.`;
-    const wikiNote = (wiki: readonly WikiBreak[], what: string) =>
-      wiki.length > 0
-        ? ` ${plural(wiki.length, "wiki link")} still ${points(wiki.length)} at where ${what} was, and cannot be updated.`
-        : "";
-    const brokenFact = (fixes: readonly DocLinkFixes[], wiki: readonly WikiBreak[]) => ({
-      count: linkCount(fixes),
-      docs: fixes.map((d) => ({
-        path: d.path,
-        ...(d.noun ? { noun: d.noun } : {}),
-        links: d.fixes.map(fixFact),
-      })),
-      ...(wiki.length > 0 ? { wiki } : {}),
-      hint:
-        fixes.length > 0
-          ? "`relink` updates them all in one act (one undo); the human may update or leave them from the context sidebar. Left, the link check lists them. Wiki links are never rewritten."
-          : "Wiki links name a page, not a path, and are never rewritten; the link check lists them.",
+    // --- structure, and how an act names what it acted on (daemon/structure.ts)
+    // One structure change from either party, and the names an act gives.
+    // Built where its code ran: building it makes no call and arms no timer.
+    // The links that follow are built right after it, so it takes their
+    // functions as arrows.
+    const structure = createStructure({
+      core,
+      session,
+      opts,
+      app,
+      ctx,
+      history,
+      announce,
+      syncWatchers,
+      noteRedoBroke: (m, dir) => linkFollow.noteRedoBroke(m, dir),
+      clearRelinkOffer: () => linkFollow.clearRelinkOffer(),
+      setRelinkOffer: (o) => linkFollow.setRelinkOffer(o),
+      carriesLinks: (inv) => linkFollow.carriesLinks(inv),
+      carryLinks: (inv, back, what) => linkFollow.carryLinks(inv, back, what),
+      linkEditsOf: (fixes) => linkFollow.linkEditsOf(fixes),
+      applyLinkEdits: (edits, what) => linkFollow.applyLinkEdits(edits, what),
+      plural: (count, word) => linkFollow.plural(count, word),
+      linksDone: (done) => linkFollow.linksDone(done),
+      linksFactOf: (done, fixes) => linkFollow.linksFactOf(done, fixes),
+      wikiNote: (wiki, what) => linkFollow.wikiNote(wiki, what),
+      brokenText: (fixes, wiki, what) => linkFollow.brokenText(fixes, wiki, what),
+      brokenFact: (fixes, wiki) => linkFollow.brokenFact(fixes, wiki),
     });
-    const fixFact = (f: DocLinkFixes["fixes"][number]) => ({
-      line: f.line,
-      ...(f.id !== undefined ? { id: f.id } : {}),
-      from: f.from,
-      to: f.to,
+    const { isBundleRoot, nameOf, renamedNames, placeOf } = structure;
+
+    // --- links that follow a rename or move, and undo and redo (daemon/linkFollow.ts)
+    // The relink offer, the words and facts for links, the editor following a
+    // rewrite, and `applyInverse`. Built right after structure, where its code
+    // ran: every need is built before it, so none is an arrow; building it
+    // makes no call and arms no timer.
+    const linkFollow = createLinkFollow({
+      core,
+      session,
+      opts,
+      app,
+      ctx,
+      history,
+      announce,
+      handleFileEvent,
+      trash,
+      isBundleRoot,
+      nameOf,
+      renamedNames,
     });
-
-    /** One edit per document, each target as written swapped once. */
-    const linkEditsOf = (fixes: readonly DocLinkFixes[]): LinkEdit[] =>
-      fixes.map((d) => ({
-        at: d.path,
-        was: d.was,
-        swaps: [...new Map(d.fixes.map((f) => [f.from, f.to])).entries()],
-      }));
-
-    /** Rewrite links, and let an open editor follow an active version that changed. */
-    /** `what`: what moved, as the chat names it ("glade.md"). */
-    const applyLinkEdits = (edits: readonly LinkEdit[], what: string) => {
-      const held = opts.hooks?.rewriteHeld;
-      const done = session.rewriteLinks(
-        edits.map((e) => ({ path: e.at, swaps: e.swaps })),
-        held ? { held: (doc, swaps) => held(doc, swaps, ctx) } : {},
-      );
-      for (const ev of done.events) handleFileEvent(ev);
-      for (const t of done.texts) {
-        const original = session.doc(t.doc).original;
-        const rev = followRewrite(t, edits.find((e) => e.at === original)?.swaps ?? [], what);
-        send({
-          op: "version.text",
-          doc: t.doc,
-          version: t.version,
-          text: t.text,
-          origin: "remote",
-          rev,
-        });
-      }
-      return done;
-    };
-
-    /**
-     * Link rewrites an open editor may not have taken yet, by document.
-     *
-     * ⚠ THE DEBOUNCE RACE. A surface with a write waiting for a document drops a
-     * `version.text` for it (its pending write is newer), and that write then
-     * sends the buffer typed before the rewrite: the old link, back in the
-     * active version, and Save puts it in the file.
-     *
-     * Staleness is decided by what the surface had seen: each rewritten text is
-     * sent with a `rev`, the surface's edits carry the newest `rev` it took
-     * (`base`), and only an edit based on an older one is stale. A stale edit
-     * is rebased, never searched for old targets: its lines unchanged from the
-     * text it was typed over (`pre`) take the rewritten text's lines (`post`),
-     * and every line the human added or changed stays exactly as typed, so a
-     * link written on purpose is never touched. The rebased text is sent back
-     * with a new `rev`. An entry goes when an up-to-date edit arrives, when
-     * the document is closed or another version made active, and after
-     * `RELINK_FOLLOW_MS` in any case.
-     */
-    const linkFollow = new Map<
-      string,
-      {
-        version: number;
-        rev: number;
-        pre: string;
-        post: string;
-        swaps: Map<string, string>;
-        what: string;
-        at: number;
-      }
-    >();
-    let textRev = 0;
-    const followRewrite = (
-      t: { doc: string; version: number; text: string; was: string },
-      swaps: readonly (readonly [string, string])[],
-      what: string,
-    ) => {
-      const rev = ++textRev;
-      const prev = linkFollow.get(t.doc);
-      // A second rewrite before the surface caught up, over the first's text:
-      // the surface's edits are still typed over the first `pre`, which lines
-      // up with this rewrite line for line, and the two rewrites compose.
-      const stacked =
-        prev &&
-        prev.version === t.version &&
-        prev.post === t.was &&
-        performance.now() - prev.at < RELINK_FOLLOW_MS;
-      const next = new Map(swaps);
-      if (stacked)
-        for (const [a, b] of prev.swaps) {
-          const c = next.get(b) ?? b;
-          if (a !== c) next.set(a, c);
-          else next.delete(a);
-        }
-      linkFollow.set(t.doc, {
-        version: t.version,
-        rev,
-        pre: stacked ? prev.pre : t.was,
-        post: t.text,
-        swaps: next,
-        what,
-        at: performance.now(),
-      });
-      return rev;
-    };
-    const forgetRewrite = (slug: string) => linkFollow.delete(slug);
-    /** An edit's text, rebased onto a rewrite its surface had not seen, and the `rev` to send back. */
-    const followedEdit = (
-      slug: string,
-      version: number,
-      text: string,
-      base: number | undefined,
-    ) => {
-      const f = linkFollow.get(slug);
-      if (!f) return { text, rev: null };
-      if (f.version !== version || performance.now() - f.at >= RELINK_FOLLOW_MS) {
-        linkFollow.delete(slug);
-        return { text, rev: null };
-      }
-      if ((base ?? 0) >= f.rev) {
-        linkFollow.delete(slug);
-        return { text, rev: null };
-      }
-      const rebased = rebaseLines(f.pre, f.post, text, f.swaps);
-      const rev = ++textRev;
-      linkFollow.set(slug, { ...f, rev, pre: text, post: rebased.text });
-      // Old targets the rebase kept are said, not saved silently: the agent
-      // must not believe the update reached them.
-      if (rebased.kept.length > 0) {
-        const d = session.doc(slug);
-        const lines = [...new Set(rebased.kept.map((k) => k.line))].join(", ");
-        announce(
-          `An edit to ${session.display(d.original)} typed over its old text kept ${plural(
-            rebased.kept.length,
-            "link",
-          )} to where ${f.what} was (line ${lines}); the link check lists ${
-            rebased.kept.length === 1 ? "it" : "them"
-          }.`,
-          { fact: "relink.kept", doc: slug, path: d.original, links: rebased.kept },
-        );
-      }
-      return { text: rebased.text, rev };
-    };
-
-    /** "3 links in 2 documents", and any document left alone with why. */
-    const linksDone = (done: ReturnType<typeof applyLinkEdits>) =>
-      `${plural(done.count, "link")} in ${linkPlacesText(done.docs)}${
-        done.skipped.length > 0
-          ? ` (left ${done.skipped.map((x) => `${session.display(x.path)}: ${x.reason}`).join("; ")})`
-          : ""
-      }`;
-
-    const linksFactOf = (
-      done: ReturnType<typeof applyLinkEdits>,
-      fixes: readonly DocLinkFixes[],
-    ) => ({
-      count: done.count,
-      docs: done.docs.map((d) => ({
-        path: d.path,
-        ...(d.noun ? { noun: d.noun } : {}),
-        links: (fixes.find((f) => f.path === d.path)?.fixes ?? []).map(fixFact),
-      })),
-      ...(done.skipped.length > 0 ? { skipped: done.skipped } : {}),
-    });
-
-    /** Accept the offer: the links the last rename, move or `set.make` broke, rewritten as part of that act. */
-    const relink = (by: "human" | "agent"): Record<string, unknown> => {
-      const offer = relinkOffer;
-      relinkOffer = null;
-      if (!offer || history.peekUndo() !== offer.act)
-        throw new SessionError(
-          "no links to update: the offer lasts until the next change to the context's shape (a move, a rename, an undo). Run `link-check` for what is broken now",
-          409,
-        );
-      const inverse = offer.act.inverse;
-      if (!carriesLinks(inverse)) throw new SessionError("no links to update", 409);
-      const edits = linkEditsOf(offer.fixes);
-      const done = applyLinkEdits(edits, offer.what);
-      carryLinks(inverse, reverseLinkEdits(edits), offer.what);
-      offer.act.label += `, updating ${plural(done.count, "link")}`;
-      const who = by === "agent" ? "Agent" : "You";
-      const fact = linksFactOf(done, offer.fixes);
-      announce(`${who} updated ${linksDone(done)} to follow ${offer.what}.`, {
-        fact: "relink",
-        by,
-        ...fact,
-      });
-      broadcastState();
-      return fact;
-    };
-
-    /**
-     * Apply one recorded inverse, and return the act that would reverse that,
-     * which is what goes onto the other stack.
-     *
-     * A delete has no way back, and says so by returning null. Once a created
-     * file is gone its contents are gone with it, so a redo that "re-creates" it
-     * would hand back an empty file wearing the same name, which is the kind of
-     * lie an undo stack must not tell. Confirmed deletions are therefore one-way,
-     * which is also why they are confirmed.
-     */
-    /**
-     * What an undo or redo did to links, for its chat line: set by
-     * `followLinks`, and by a redo that broke links again (`redoBroke`).
-     */
-    let linkNote = "";
-    /** A redo of an act that carried no link edits found links it broke: offered afresh. */
-    let redoBroke: {
-      fixes: DocLinkFixes[];
-      wiki: WikiBreak[];
-      what: string;
-    } | null = null;
-    const redoBrokeNow = () => redoBroke;
-
-    /** The links an undone or redone act carried, put as they were with it. */
-    const followLinks = (edits: LinkEdit[], what: string): { back: LinkEdit[]; label: string } => {
-      const done = applyLinkEdits(edits, what);
-      linkNote = ` Links: ${linksDone(done)} followed it.`;
-      return { back: reverseLinkEdits(edits), label: `, with ${plural(done.count, "link")}` };
-    };
-
-    /** After a redo with no link edits: what it broke, to offer as a fresh act does. */
-    const noteRedoBroke = (
-      m: { from: string; links?: DocLinkFixes[]; wiki?: WikiBreak[] },
-      dir: "undo" | "redo",
-    ) => {
-      if (dir !== "redo") return;
-      const fixes = m.links ?? [];
-      const wiki = m.wiki ?? [];
-      if (fixes.length === 0 && wiki.length === 0) return;
-      const what = basename(m.from);
-      redoBroke = { fixes, wiki, what };
-      linkNote = ` ${brokenText(fixes, wiki, what)}`;
-    };
-
-    /**
-     * The app's part of an undone or redone rename or move, put as it was with
-     * it (`hooks.followMove`). The kit's part is done by now, so a failure is
-     * said with the undo's line, and the step keeps the way back from whatever
-     * part the app did do (a `FollowError`'s `follow`), else none.
-     */
-    const runFollow = (f: Follow): Follow | undefined => {
-      try {
-        return f();
-      } catch (e) {
-        linkNote += ` ${app.title ?? app.name} could not follow it: ${messageOf(e)}.`;
-        return e instanceof FollowError ? e.follow : undefined;
-      }
-    };
-
-    /** An act's label without the link count it was given when done: the chat line says what happened now. */
-    const withoutLinkCount = (label: string) =>
-      label.replace(/, (?:updating|with) \d+ links?$/, "");
-
-    const applyInverse = async (
-      inv: Inverse,
-      dir: "undo" | "redo" = "undo",
-    ): Promise<Act | null> => {
-      switch (inv.kind) {
-        case "move": {
-          // Back to where it was, whether or not that is a set or the workspace now.
-          // A redo with no link edits looks for the links it breaks, as the act did.
-          const m = session.move(inv.path, inv.into, {
-            back: true,
-            links: !inv.links && dir === "redo",
-          });
-          noteRedoBroke(m, dir);
-          const what = nameOf(m.path);
-          const links = inv.links ? followLinks(inv.links, what) : null;
-          const follow = inv.follow ? runFollow(inv.follow) : undefined;
-          return {
-            label: `moved ${what} back into ${basename(dirname(m.path))}${links?.label ?? ""}`,
-            inverse: {
-              kind: "move",
-              path: m.path,
-              into: dirname(m.from),
-              ...(links ? { links: links.back } : {}),
-              ...(follow ? { follow } : {}),
-            },
-          };
-        }
-        case "rename": {
-          // A bundle's title goes back with its name: the one it had, or none.
-          const m = session.rename(inv.path, inv.name, {
-            links: !inv.links && dir === "redo",
-            ...(inv.title ? { title: inv.title.to ?? null } : {}),
-          });
-          noteRedoBroke(m, dir);
-          const n = isBundleRoot(m.path)
-            ? renamedNames(m)
-            : { from: basename(m.from), to: basename(m.path) };
-          const links = inv.links ? followLinks(inv.links, n.from) : null;
-          const follow = inv.follow ? runFollow(inv.follow) : undefined;
-          return {
-            label: `renamed ${n.from} back to ${n.to}${links?.label ?? ""}`,
-            inverse: {
-              kind: "rename",
-              path: m.path,
-              name: basename(m.from),
-              ...(links ? { links: links.back } : {}),
-              ...(follow ? { follow } : {}),
-              ...(m.title ? { title: m.title.from !== undefined ? { to: m.title.from } : {} } : {}),
-            },
-          };
-        }
-        case "delete": {
-          if (inv.unchanged === undefined) {
-            session.removeCreated(inv.path, inv.dir);
-            return null;
-          }
-          // Written by the act: to the Trash, and only while unchanged.
-          session.unchangedOrDie(inv.path, inv.unchanged);
-          await trashMade(inv.path);
-          return null;
-        }
-        case "app": {
-          // An app's act: what it made is checked first, all of it, so a
-          // refusal changes nothing; then the app's own way back, which
-          // refuses before it writes; then what it made goes to the Trash,
-          // each checked again just before it goes.
-          //
-          // The app's undo runs before the Trash, not after: once it has run,
-          // a copy the Trash then fails to take is left as an ordinary file
-          // (a stage shows it as unplaced), where the other order would leave
-          // the app's record naming files already gone.
-          const made = inv.creates ?? [];
-          for (const c of made) session.unchangedOrDie(c.path, c.unchanged);
-          if (made.length > 0 && trash.trashing())
-            throw new SessionError("a move to the Trash is already running", 409);
-          await inv.undo();
-          // Links rewritten with the act (an accepted `relink` after `set.make`):
-          // put as they were with it, as a move's are. They are the whole account
-          // of its links, so what its own run noted as broken is dropped.
-          const links = inv.links ? followLinks(inv.links.edits, inv.links.what) : null;
-          if (links) redoBroke = null;
-          // Past this point the world has changed: a failure is reported with
-          // what was done, and the step comes off the list (a GoneError), since
-          // it can never be undone as a whole again.
-          const gone: string[] = [];
-          for (const c of made) {
-            try {
-              session.unchangedOrDie(c.path, c.unchanged);
-              await trashMade(c.path);
-              gone.push(c.path);
-            } catch (e) {
-              const left = made.filter((m) => !gone.includes(m.path));
-              throw new PartialUndo(
-                `undoing "${inv.label}" was done only in part: ${
-                  gone.length > 0
-                    ? `${gone.map((p) => session.display(p)).join(", ")} went to the Trash, but `
-                    : ""
-                }${left.map((m) => session.display(m.path)).join(", ")} did not (${messageOf(e)}), and ${
-                  left.length === 1 ? "stays" : "stay"
-                } where ${left.length === 1 ? "it is" : "they are"}`,
-                409,
-              );
-            }
-          }
-          // Put back the other way: the label stays the act's own.
-          return inv.redo && made.length === 0
-            ? {
-                label: `${inv.label}${links?.label ?? ""}`,
-                inverse: {
-                  kind: "app",
-                  label: inv.label,
-                  undo: inv.redo,
-                  redo: inv.undo,
-                  ...(links && inv.links
-                    ? { links: { edits: links.back, what: inv.links.what } }
-                    : {}),
-                },
-              }
-            : null;
-        }
-      }
-    };
+    const {
+      relinkView,
+      clearRelinkOffer,
+      setRelinkOffer,
+      plural,
+      brokenFact,
+      forgetRewrite,
+      followedEdit,
+      relink,
+      linkNote,
+      clearLinkNote,
+      clearRedoBroke,
+      redoBrokeNow,
+      withoutLinkCount,
+      applyInverse,
+    } = linkFollow;
 
     // --- the native picker, one dialog at a time (daemon/picker.ts) --------------
     // Built where its code ran: building it makes no call and arms no timer.
@@ -1374,7 +712,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
         replyRaw(w, f, rid);
       if (isStructureOp(msg)) {
         refuseMissingDir(msg);
-        const r = structure(anchorSurfacePaths(msg), "human");
+        const r = structure.structure(anchorSurfacePaths(msg), "human");
         if (typeof r.path === "string")
           reply(ws, {
             op: "structure.done",
@@ -1488,12 +826,12 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
             return;
           }
           try {
-            linkNote = "";
+            clearLinkNote();
             history.tookUndo(await applyInverse(act.inverse, "undo"));
             // Only a done undo ends the offer: a refused one changed nothing.
-            relinkOffer = null;
+            clearRelinkOffer();
             syncWatchers();
-            announce(`You undid: ${withoutLinkCount(act.label)}.${linkNote}`, {
+            announce(`You undid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
               fact: "history.undo",
             });
             broadcastState();
@@ -1521,17 +859,17 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           const act = history.peekRedo();
           if (!act) return;
           try {
-            linkNote = "";
-            redoBroke = null;
+            clearLinkNote();
+            clearRedoBroke();
             const back = await applyInverse(act.inverse, "redo");
             history.tookRedo(back);
-            relinkOffer = null;
+            clearRelinkOffer();
             // Read through a call: set inside `applyInverse`, which the compiler cannot see.
             const broke = redoBrokeNow();
             if (broke && back && broke.fixes.length > 0)
-              relinkOffer = { act: back, ...broke, by: "human" };
+              setRelinkOffer({ act: back, ...broke, by: "human" });
             syncWatchers();
-            announce(`You redid: ${withoutLinkCount(act.label)}.${linkNote}`, {
+            announce(`You redid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
               fact: "history.redo",
               ...(broke ? { broken: brokenFact(broke.fixes, broke.wiki) } : {}),
             });
@@ -1835,7 +1173,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           return;
         case "relink.leave": {
           const offer = relinkView();
-          relinkOffer = null;
+          clearRelinkOffer();
           if (offer)
             announce(
               `You left ${plural(offer.count, "link")} pointing at where ${offer.what} was; the link check lists ${offer.count === 1 ? "it" : "them"}.`,
@@ -2168,7 +1506,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
 
     // --- agent commands (POST /cmd) -----------------------------------------------
     const handleAgentCmd = async (cmd: AgentCmd): Promise<Record<string, unknown>> => {
-      if (isStructureOp(cmd)) return structure(anchorSurfacePaths(cmd), "agent");
+      if (isStructureOp(cmd)) return structure.structure(anchorSurfacePaths(cmd), "agent");
       switch (cmd.op) {
         case "doctor": {
           const list = session.checkup();

@@ -506,6 +506,11 @@ export const DAEMON_TIERS: Record<string, number> = {
   picker: 3,
   // Tier 4: the images coming in, over the Trash (D6).
   imagesIn: 4,
+  // Tier 4: structure, the links that follow (structure takes its type, one
+  // way) and the app work (D7).
+  structure: 4,
+  linkFollow: 4,
+  appWork: 4,
 };
 
 /** The kernel: it imports no part, only tier 0. */
