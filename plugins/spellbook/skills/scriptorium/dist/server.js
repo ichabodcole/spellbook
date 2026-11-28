@@ -28589,9 +28589,9 @@ class WorkspaceSession {
   profilesPart;
   relationsPart;
   searchPart;
+  trash;
   linkCheckPart;
   linkReports;
-  trash;
   relinkOnMove;
   imageImport;
   movePlanPart;
