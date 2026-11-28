@@ -5,7 +5,7 @@ description:
   The watchers, settle and recheck timers and file-event handling move to
   daemon/watching.ts, with the order of rescans and catch-up unchanged.
 status: stable
-lifecycle: active
+lifecycle: review
 id: 01a20f86-9375-710c-b28b-4829dedf0d82
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
