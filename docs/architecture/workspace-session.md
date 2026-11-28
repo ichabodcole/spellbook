@@ -1050,9 +1050,10 @@ out of `boot()`.
   (`cueContextChanged`), the resync (`resyncSoon`), `syncWatchers`,
   `pruneImageThumbs`, and what a change from outside is said as:
   `handleFileEvent`, `announceOutside` and `tellInvalidJson`. It takes the
-  kernel, the views' `refreshAppView`, `line` and `announce`, and `docName`,
-  which stays in `server.ts` (many other lines there name a document).
-  `activeOf`, which sat among them, stays too: `messages` reads it.
+  kernel, `session`, `opts` (for `watch`, read on each sync), `app`, the views'
+  `refreshAppView`, `line` and `announce`, and `docName`, which stays in
+  `server.ts` (many other lines there name a document). `activeOf`, which sat
+  among them, stays too: `messages` reads it.
 - **Where `boot()` builds it**: where its code ran, right after `ctx`. Every
   need is built before it, so none is an arrow; building it makes no call and
   arms no timer or watcher, as the consts and `let`s it replaces did not. The
@@ -1068,7 +1069,8 @@ out of `boot()`.
 - **The session calls** go through the parts: `session.contextPart`,
   `session.places`, `session.documents`, `session.media`, `session.reconcile`
   and `session.views`. `session.docsDir` stays on the facade, since its getter
-  reads the session's private core.
+  reads the session's private core; `session.dir` is the session's own field,
+  not a delegate.
 - No ward was repointed: the moved code makes no counted disk write.
 
 The rules. The import rules and strictness are checked by the second half of
