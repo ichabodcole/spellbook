@@ -16260,7 +16260,7 @@ var init_projection = __esm(() => {
 
 // src/scriptorium/backend/kit/server.ts
 import { existsSync as existsSync17 } from "fs";
-import { join as join32 } from "path";
+import { join as join33 } from "path";
 
 // src/kit/wire/tailHandoff.ts
 var MONITOR_CAP_MS = 1800000;
@@ -16274,15 +16274,8 @@ function commandLine(argv) {
 }
 
 // src/kit/workspace/server.ts
-import {
-  closeSync as closeSync8,
-  existsSync as existsSync13,
-  readFileSync as readFileSync20,
-  statSync as statSync20,
-  unlinkSync as unlinkSync4,
-  watch
-} from "fs";
-import { basename as basename23, dirname as dirname27, extname as extname7, isAbsolute as isAbsolute17, join as join27, relative as relative18, sep as sep26 } from "path";
+import { closeSync as closeSync8, existsSync as existsSync13, readFileSync as readFileSync20, statSync as statSync20, unlinkSync as unlinkSync4 } from "fs";
+import { basename as basename23, dirname as dirname27, extname as extname7, isAbsolute as isAbsolute17, join as join28, relative as relative18, sep as sep26 } from "path";
 import { parseArgs as nodeParseArgs } from "util";
 
 // src/kit/lib/bundles.ts
@@ -17058,215 +17051,6 @@ function describeImageImport(s) {
   const format = s.format === "webp" ? `WebP at quality ${s.quality}` : "in their own format";
   const cap = s.maxSide === null ? "any size" : `longest side ${s.maxSide} px`;
   return `${format}, ${cap}`;
-}
-
-// src/kit/lib/json.ts
-class Stop extends Error {
-  at;
-  problem;
-  constructor(at, problem) {
-    super(problem);
-    this.at = at;
-    this.problem = problem;
-  }
-}
-var WS = new Set([" ", "\t", `
-`, "\r"]);
-function shown(ch) {
-  if (ch === undefined)
-    return "the end of the text";
-  if (ch === `
-` || ch === "\r")
-    return "a line break";
-  if (ch === "\t")
-    return "a tab";
-  const code = ch.charCodeAt(0);
-  if (code < 32)
-    return `the control character U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
-  if (code === BOM)
-    return "a byte-order mark";
-  if (ch === '"')
-    return "a quote mark";
-  return `"${ch}"`;
-}
-var BOM = 65279;
-var VALUE_START = /^["{[\-0-9tfn]/;
-function validate(text) {
-  let i = 0;
-  const skip = () => {
-    while (i < text.length && WS.has(text[i]))
-      i++;
-  };
-  const unexpected = (expected) => {
-    const ch = text[i];
-    if (ch === undefined)
-      throw new Stop(i, `the text ends too soon: expected ${expected}`);
-    if (ch === "/" && (text[i + 1] === "/" || text[i + 1] === "*"))
-      throw new Stop(i, "comments are not allowed in JSON");
-    if (ch === "'")
-      throw new Stop(i, "strings must use double quotes, not single quotes");
-    if (ch.charCodeAt(0) === BOM)
-      throw new Stop(i, "the file starts with an invisible byte-order mark (U+FEFF): delete the first character, or save the file as UTF-8 without a BOM");
-    throw new Stop(i, `found ${shown(ch)}, expected ${expected}`);
-  };
-  const string = () => {
-    const start = i;
-    i++;
-    for (;; ) {
-      const ch = text[i];
-      if (ch === undefined)
-        throw new Stop(start, "this string is never closed");
-      if (ch === '"') {
-        i++;
-        return;
-      }
-      if (ch.charCodeAt(0) < 32)
-        throw new Stop(i, ch === `
-` || ch === "\r" ? "a line break inside a string: close the string first, or write \\n" : `${shown(ch)} inside a string must be escaped`);
-      if (ch === "\\") {
-        const e = text[i + 1];
-        if (e !== undefined && '"\\/bfnrt'.includes(e)) {
-          i += 2;
-          continue;
-        }
-        if (e === "u") {
-          const hex = text.slice(i + 2, i + 6);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex))
-            throw new Stop(i, "\\u must be followed by four hex digits");
-          i += 6;
-          continue;
-        }
-        if (e === undefined)
-          throw new Stop(start, "this string is never closed");
-        throw new Stop(i, `"\\${e}" is not an escape JSON knows`);
-      }
-      i++;
-    }
-  };
-  const number = () => {
-    const start = i;
-    const m = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(text.slice(i));
-    if (!m || m[0] === "-" || m[0] === "")
-      throw new Stop(start, "this is not a number JSON knows");
-    i += m[0].length;
-    const next = text[i];
-    if (next !== undefined && /[0-9.eE+-]/.test(next))
-      throw new Stop(start, "this is not a number JSON knows");
-  };
-  const literal = (word) => {
-    if (text.startsWith(word, i)) {
-      i += word.length;
-      return;
-    }
-    throw new Stop(i, `found ${shown(text[i])} where ${word} was expected`);
-  };
-  const stack = [];
-  const value = (expected = "a value") => {
-    skip();
-    const ch = text[i];
-    switch (ch) {
-      case "{":
-      case "[":
-        stack.push(ch);
-        i++;
-        return "open";
-      case '"':
-        string();
-        return "done";
-      case "t":
-        literal("true");
-        return "done";
-      case "f":
-        literal("false");
-        return "done";
-      case "n":
-        literal("null");
-        return "done";
-      default:
-        if (ch === "-" || ch !== undefined && ch >= "0" && ch <= "9") {
-          number();
-          return "done";
-        }
-        return unexpected(expected);
-    }
-  };
-  skip();
-  if (i >= text.length)
-    throw new Stop(i, "the file is empty: a JSON file holds one value, such as {}");
-  if (text.startsWith("---", i))
-    throw new Stop(i, "a JSON file has no frontmatter: remove the --- block");
-  let state = value();
-  let fresh = state === "open";
-  while (stack.length > 0) {
-    const top = stack[stack.length - 1];
-    const close = top === "{" ? "}" : "]";
-    const ended = i;
-    skip();
-    if (fresh) {
-      fresh = false;
-      if (text[i] === close) {
-        i++;
-        stack.pop();
-        continue;
-      }
-    } else {
-      if (text[i] === close) {
-        i++;
-        stack.pop();
-        continue;
-      }
-      if (text[i] !== "," && VALUE_START.test(text.slice(i, i + 1)))
-        throw new Stop(ended, `a "," is missing here, after the ${top === "{" ? "property" : "item"} before it`);
-      if (text[i] !== ",")
-        unexpected(top === "{" ? `"," or "}" after a property` : `"," or "]" after an item`);
-      const comma = i;
-      i++;
-      skip();
-      if (text[i] === close)
-        throw new Stop(comma, `a comma before "${close}" is not allowed in JSON`);
-    }
-    if (top === "{") {
-      skip();
-      if (text[i] !== '"')
-        unexpected("a property name in double quotes");
-      string();
-      skip();
-      if (text[i] !== ":")
-        unexpected('":" after the property name');
-      i++;
-    }
-    state = value();
-    if (state === "open")
-      fresh = true;
-  }
-  skip();
-  if (i < text.length)
-    unexpected("nothing after the end of the JSON value");
-}
-function placeOf(text, offset) {
-  let line = 1;
-  let start = 0;
-  for (let k = 0;k < offset && k < text.length; k++)
-    if (text[k] === `
-`) {
-      line++;
-      start = k + 1;
-    }
-  return { line, column: offset - start + 1 };
-}
-function jsonProblem(text) {
-  try {
-    validate(text);
-    return null;
-  } catch (e) {
-    if (!(e instanceof Stop))
-      throw e;
-    const offset = Math.min(e.at, text.length);
-    return { ...placeOf(text, offset), offset, problem: e.problem };
-  }
-}
-function describeJsonProblem(p) {
-  return `line ${p.line}, column ${p.column}: ${p.problem}`;
 }
 
 // src/kit/lib/sidecar.ts
@@ -20695,362 +20479,217 @@ function createViews(n) {
   return { viewState, sendState, refreshAppView, line, announce, revealPath };
 }
 
-// src/kit/workspace/doctor.ts
-var LINK_CHECK_VERB = "link-check";
-var PROFILE_CHECK_VERB = "profile-check";
-var RELATIONS_VERB = "relations";
-function parentOf(p) {
-  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-  return i <= 0 ? p.slice(0, 1) : p.slice(0, i);
+// src/kit/workspace/daemon/watching.ts
+import { watch } from "fs";
+import { join as join9 } from "path";
+
+// src/kit/lib/json.ts
+class Stop extends Error {
+  at;
+  problem;
+  constructor(at, problem) {
+    super(problem);
+    this.at = at;
+    this.problem = problem;
+  }
 }
-function overlapMessage(o) {
-  return `The workspace folder (${o.workspace}) is ${o.same ? "the folder of" : "inside"} the set ${o.label}, so a file there belongs to both, and a drop on the list lands in the set. Set the workspace to a folder outside ${o.label}, such as ${parentOf(o.root)}, with the pencil in the sidebar or \`workspace <dir>\`, or remove ${o.label} from the context.`;
+var WS = new Set([" ", "\t", `
+`, "\r"]);
+function shown(ch) {
+  if (ch === undefined)
+    return "the end of the text";
+  if (ch === `
+` || ch === "\r")
+    return "a line break";
+  if (ch === "\t")
+    return "a tab";
+  const code = ch.charCodeAt(0);
+  if (code < 32)
+    return `the control character U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
+  if (code === BOM)
+    return "a byte-order mark";
+  if (ch === '"')
+    return "a quote mark";
+  return `"${ch}"`;
 }
-var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-function findings(c) {
-  const out = [];
-  for (const d of c.docs) {
-    if (d.exists)
-      continue;
-    out.push({
-      kind: "original.missing",
-      subject: d.original,
-      message: `${d.name} is in this session but its file is gone from disk. ${d.versions === 1 ? "1 version is" : `${d.versions} versions are`} still held here, and saving would recreate the file, once the human chooses to.`,
-      fix: "ask the human: Save in the document's banner would recreate the file, and Close puts it away",
-      count: d.versions
-    });
+var BOM = 65279;
+var VALUE_START = /^["{[\-0-9tfn]/;
+function validate(text) {
+  let i = 0;
+  const skip = () => {
+    while (i < text.length && WS.has(text[i]))
+      i++;
+  };
+  const unexpected = (expected) => {
+    const ch = text[i];
+    if (ch === undefined)
+      throw new Stop(i, `the text ends too soon: expected ${expected}`);
+    if (ch === "/" && (text[i + 1] === "/" || text[i + 1] === "*"))
+      throw new Stop(i, "comments are not allowed in JSON");
+    if (ch === "'")
+      throw new Stop(i, "strings must use double quotes, not single quotes");
+    if (ch.charCodeAt(0) === BOM)
+      throw new Stop(i, "the file starts with an invisible byte-order mark (U+FEFF): delete the first character, or save the file as UTF-8 without a BOM");
+    throw new Stop(i, `found ${shown(ch)}, expected ${expected}`);
+  };
+  const string = () => {
+    const start = i;
+    i++;
+    for (;; ) {
+      const ch = text[i];
+      if (ch === undefined)
+        throw new Stop(start, "this string is never closed");
+      if (ch === '"') {
+        i++;
+        return;
+      }
+      if (ch.charCodeAt(0) < 32)
+        throw new Stop(i, ch === `
+` || ch === "\r" ? "a line break inside a string: close the string first, or write \\n" : `${shown(ch)} inside a string must be escaped`);
+      if (ch === "\\") {
+        const e = text[i + 1];
+        if (e !== undefined && '"\\/bfnrt'.includes(e)) {
+          i += 2;
+          continue;
+        }
+        if (e === "u") {
+          const hex = text.slice(i + 2, i + 6);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex))
+            throw new Stop(i, "\\u must be followed by four hex digits");
+          i += 6;
+          continue;
+        }
+        if (e === undefined)
+          throw new Stop(start, "this string is never closed");
+        throw new Stop(i, `"\\${e}" is not an escape JSON knows`);
+      }
+      i++;
+    }
+  };
+  const number = () => {
+    const start = i;
+    const m = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(text.slice(i));
+    if (!m || m[0] === "-" || m[0] === "")
+      throw new Stop(start, "this is not a number JSON knows");
+    i += m[0].length;
+    const next = text[i];
+    if (next !== undefined && /[0-9.eE+-]/.test(next))
+      throw new Stop(start, "this is not a number JSON knows");
+  };
+  const literal = (word) => {
+    if (text.startsWith(word, i)) {
+      i += word.length;
+      return;
+    }
+    throw new Stop(i, `found ${shown(text[i])} where ${word} was expected`);
+  };
+  const stack = [];
+  const value = (expected = "a value") => {
+    skip();
+    const ch = text[i];
+    switch (ch) {
+      case "{":
+      case "[":
+        stack.push(ch);
+        i++;
+        return "open";
+      case '"':
+        string();
+        return "done";
+      case "t":
+        literal("true");
+        return "done";
+      case "f":
+        literal("false");
+        return "done";
+      case "n":
+        literal("null");
+        return "done";
+      default:
+        if (ch === "-" || ch !== undefined && ch >= "0" && ch <= "9") {
+          number();
+          return "done";
+        }
+        return unexpected(expected);
+    }
+  };
+  skip();
+  if (i >= text.length)
+    throw new Stop(i, "the file is empty: a JSON file holds one value, such as {}");
+  if (text.startsWith("---", i))
+    throw new Stop(i, "a JSON file has no frontmatter: remove the --- block");
+  let state = value();
+  let fresh = state === "open";
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    const close = top === "{" ? "}" : "]";
+    const ended = i;
+    skip();
+    if (fresh) {
+      fresh = false;
+      if (text[i] === close) {
+        i++;
+        stack.pop();
+        continue;
+      }
+    } else {
+      if (text[i] === close) {
+        i++;
+        stack.pop();
+        continue;
+      }
+      if (text[i] !== "," && VALUE_START.test(text.slice(i, i + 1)))
+        throw new Stop(ended, `a "," is missing here, after the ${top === "{" ? "property" : "item"} before it`);
+      if (text[i] !== ",")
+        unexpected(top === "{" ? `"," or "}" after a property` : `"," or "]" after an item`);
+      const comma = i;
+      i++;
+      skip();
+      if (text[i] === close)
+        throw new Stop(comma, `a comma before "${close}" is not allowed in JSON`);
+    }
+    if (top === "{") {
+      skip();
+      if (text[i] !== '"')
+        unexpected("a property name in double quotes");
+      string();
+      skip();
+      if (text[i] !== ":")
+        unexpected('":" after the property name');
+      i++;
+    }
+    state = value();
+    if (state === "open")
+      fresh = true;
   }
-  const o = c.overlap;
-  if (o)
-    out.push({
-      kind: "workspace.overlap",
-      subject: o.workspace,
-      message: overlapMessage(o),
-      fix: `ask the human to set the workspace to a folder outside ${o.label} (the pencil in the sidebar, or \`workspace <dir>\`), or to remove ${o.label} from the context`
-    });
-  for (const n of c.nodes) {
-    if (n.exists)
-      continue;
-    out.push({
-      kind: "context.ghost",
-      subject: n.path,
-      message: `${n.shown} is in the context but not on disk.`,
-      fix: "remove its entry from the context pane, or restore the file"
-    });
-  }
-  const l = c.links;
-  if (l && l.duplicates > 0) {
-    out.push({
-      kind: "names.shared",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.duplicates, "shared file name:", "shared file names:")} more than one document has it, so a link to that name may open the wrong one.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for the files and a suggested name for each; rename with \`rename\` only if the human agrees, then offer to update the links to the old name`,
-      count: l.duplicates
-    });
-  }
-  if (l && l.dangling > 0)
-    out.push({
-      kind: "links.dangling",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.dangling, "broken link:", "broken links:")} ${l.dangling === 1 ? "it points" : "they point"} at nothing in this session.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line, target as written and where it looked; a broken link is not an error, so fix or keep each one as the human prefers`,
-      count: l.dangling
-    });
-  if (l && l.unsupported > 0) {
-    const schemes = l.schemes.map((s) => `${s}:`).join(", ");
-    out.push({
-      kind: "links.unsupported",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.unsupported, "unsupported link:", "unsupported links:")} ${l.unsupported === 1 ? "it uses" : "they use"} a scheme nothing here opens${schemes ? ` (${schemes})` : ""}.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line and target as written; such a link names no file here, so it may need rewriting as a path, or keeping as it is`,
-      count: l.unsupported
-    });
-  }
-  if (l?.headings) {
-    out.push({
-      kind: "links.heading",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.headings, "link to a heading that is not there:", "links to a heading that is not there:")} ${l.headings === 1 ? "its document opens" : "their documents open"}, but no heading has that name.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each link and the nearest remaining heading (often the heading reworded); offer to update the anchor in a new version the human saves`,
-      count: l.headings
-    });
-  }
-  if (l?.proposed) {
-    out.push({
-      kind: "links.proposed",
-      subject: LINK_CHECK_VERB,
-      message: `${plural(l.proposed, "broken link in a version you proposed:", "broken links in versions you proposed:")} activated as ${l.proposed === 1 ? "it is, it points" : "they are, they point"} at nothing, often because a move updated only the active version.`,
-      fix: `run \`${LINK_CHECK_VERB}\` for each one's \`proposed\` entry and its \`act\`: propose that version again with the link fixed (\`version-new --from vN\`), then delete the old proposal (\`version-delete vN\`)`,
-      count: l.proposed
-    });
-  }
-  const p = c.profiles;
-  if (p && p.broken > 0)
-    out.push({
-      kind: "profiles.broken",
-      subject: PROFILE_CHECK_VERB,
-      message: `${plural(p.broken, "broken profile file:", "broken profile files:")} ${p.broken === 1 ? "it does" : "they do"} not parse or ${p.broken === 1 ? "is" : "are"} not a usable schema, so documents of ${p.broken === 1 ? "its kind match" : "their kinds match"} no profile.`,
-      fix: `run \`${PROFILE_CHECK_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
-      count: p.broken
-    });
-  if (p && p.warnings > 0)
-    out.push({
-      kind: "profiles.warnings",
-      subject: PROFILE_CHECK_VERB,
-      message: `${plural(p.warnings, "profile warning", "profile warnings")} in ${plural(p.documents, "document", "documents")}: frontmatter that does not match its kind's profile.`,
-      fix: `run \`${PROFILE_CHECK_VERB}\` for each document, field and fix; offer to fix them in new versions, or to change the profile if the convention changed, as the human prefers`,
-      count: p.warnings
-    });
-  const r = c.relations;
-  if (r && r.broken > 0)
-    out.push({
-      kind: "relations.broken",
-      subject: RELATIONS_VERB,
-      message: `${plural(r.broken, "broken relation vocabulary file", "broken relation vocabulary files")} (_relations.json): until fixed, ${r.broken === 1 ? "it defines" : "they define"} no relation, and the relations declared above ${r.broken === 1 ? "it" : "them"} apply instead.`,
-      fix: `run \`${RELATIONS_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
-      count: r.broken
-    });
-  const folded = r?.folded ?? [];
-  const unread = (r?.warnings ?? 0) - folded.length;
-  if (r && unread > 0)
-    out.push({
-      kind: "relations.warnings",
-      subject: RELATIONS_VERB,
-      message: r.folded === undefined ? `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} ignored: one a relation does not read (perhaps a typo of label, means, symmetric, inverse or color), or a relation repeated in another case.` : `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} not read and ignored, perhaps a typo of label, means, symmetric, inverse or color.`,
-      fix: `run \`${RELATIONS_VERB}\` for each file's warnings; offer to fix the key in a new version the human saves`,
-      count: unread
-    });
-  if (folded.length > 0)
-    out.push({
-      kind: "relations.folded",
-      subject: RELATIONS_VERB,
-      message: `${plural(folded.length, "key", "keys")} in the relation vocabulary (_relations.json) ${folded.length === 1 ? "repeats" : "repeat"} an earlier key in another case, and ${folded.length === 1 ? "is" : "are"} ignored (a relation is read case-insensitively): ${folded.map((f) => `${f.key} in ${f.file}, after ${f.earlier}`).join("; ")}.`,
-      fix: "offer to merge each into the key that stands, or remove it, in a new version the human saves",
-      count: folded.length
-    });
-  return out;
+  skip();
+  if (i < text.length)
+    unexpected("nothing after the end of the JSON value");
 }
-var SUMMARY_LEAVES_OUT = [
-  "links.dangling",
-  "links.unsupported",
-  "links.proposed",
-  "names.shared",
-  "profiles.warnings",
-  "relations.warnings",
-  "relations.folded",
-  "workspace.overlap"
-];
-function summary(list) {
-  const said = list.filter((f) => !SUMMARY_LEAVES_OUT.includes(f.kind));
-  if (said.length === 0)
+function placeOf(text, offset) {
+  let line = 1;
+  let start = 0;
+  for (let k = 0;k < offset && k < text.length; k++)
+    if (text[k] === `
+`) {
+      line++;
+      start = k + 1;
+    }
+  return { line, column: offset - start + 1 };
+}
+function jsonProblem(text) {
+  try {
+    validate(text);
     return null;
-  const byKind = new Map;
-  for (const f of said)
-    byKind.set(f.kind, (byKind.get(f.kind) ?? 0) + 1);
-  const label = {
-    "original.missing": ["missing file", "missing files"],
-    "context.ghost": ["ghost in the context", "ghosts in the context"],
-    "profiles.broken": ["broken profile file", "broken profile files"],
-    "relations.broken": ["broken relation vocabulary file", "broken relation vocabulary files"]
-  };
-  const parts = [...byKind].map(([kind, n]) => `${n} ${label[kind]?.[n === 1 ? 0 : 1] ?? kind}`);
-  return `Startup check: ${parts.join(", ")}. Run \`doctor\` for the detail.`;
-}
-
-// src/kit/workspace/events.ts
-var KIT_EVENT_TAIL = {
-  ready: "wake",
-  message: "wake",
-  waiting: "wake",
-  "doc.opened": "quiet",
-  "version.created": "wake",
-  "version.deleted": "wake",
-  activated: "wake",
-  saved: "quiet",
-  reverted: "wake",
-  merged: "wake",
-  "note.added": "wake",
-  "note.resolved": "wake",
-  "task.created": "wake",
-  "task.started": "wake",
-  "task.progress": "wake",
-  "task.done": "wake",
-  "task.failed": "wake",
-  "task.cancelled": "wake",
-  system: "wake",
-  doctor: "wake",
-  closed: "wake"
-};
-
-// src/kit/wire/heartbeat.ts
-var MAX_IDLE_TIMEOUT_SEC = 255;
-var DEFAULT_HEARTBEAT_MS = 15000;
-var MISSED_BEATS = 3;
-function tailIdleMs(beatMs) {
-  return beatMs * MISSED_BEATS;
-}
-
-// src/kit/workspace/heartbeat.ts
-var IDLE_TIMEOUT_SEC = MAX_IDLE_TIMEOUT_SEC;
-var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
-var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
-var AGENT_TAIL_PARAM = "agent";
-var AGENT_ONCE_PARAM = "once";
-var AGENT_ALL_PARAM = "all";
-var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
-
-// src/kit/workspace/history.ts
-class FollowError extends Error {
-  follow;
-  constructor(message, follow) {
-    super(message);
-    this.follow = follow;
-    this.name = "FollowError";
+  } catch (e) {
+    if (!(e instanceof Stop))
+      throw e;
+    const offset = Math.min(e.at, text.length);
+    return { ...placeOf(text, offset), offset, problem: e.problem };
   }
 }
-function reverseLinkEdits(edits) {
-  return edits.map((e) => ({
-    at: e.was,
-    was: e.at,
-    swaps: e.swaps.map(([a, b]) => [b, a])
-  }));
-}
-var base = (p) => p.split("/").pop() ?? p;
-var parent = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || "/";
-function planInverse(op, after) {
-  const fromName = (p) => after.names?.from ?? base(p ?? "");
-  const toName = (p) => after.names?.to ?? base(p ?? "");
-  switch (op.op) {
-    case "doc.create":
-      return {
-        label: `created ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: false }
-      };
-    case "folder.create":
-      return {
-        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true }
-      };
-    case "folder.add":
-      return {
-        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true }
-      };
-    case "set.make":
-      return after.inverse ? { label: after.inverse.label, inverse: after.inverse } : null;
-    case "import":
-      return {
-        label: `copied in ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: false }
-      };
-    case "bundle.create":
-      if (after.hash === undefined)
-        return null;
-      return {
-        label: `created ${toName(after.path)}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true, unchanged: after.hash }
-      };
-    case "duplicate":
-      if (after.hash === undefined)
-        return null;
-      return {
-        label: `duplicated ${fromName(after.from)} as ${toName(after.path)}`,
-        inverse: {
-          kind: "delete",
-          path: after.path ?? "",
-          dir: after.dir === true,
-          unchanged: after.hash
-        }
-      };
-    case "workspace.set":
-      return null;
-    case "move": {
-      if (after.path === undefined || after.from === undefined)
-        return null;
-      return {
-        label: `moved ${fromName(after.from)} into ${base(parent(after.path))}`,
-        inverse: { kind: "move", path: after.path, into: parent(after.from) }
-      };
-    }
-    case "rename": {
-      if (after.path === undefined || after.from === undefined)
-        return null;
-      return {
-        label: `renamed ${fromName(after.from)} to ${toName(after.path)}`,
-        inverse: {
-          kind: "rename",
-          path: after.path,
-          name: base(after.from),
-          ...after.title ? { title: { ...after.title.from !== undefined ? { to: after.title.from } : {} } } : {}
-        }
-      };
-    }
-  }
-}
-function deletesOf(act) {
-  const inv = act?.inverse;
-  if (inv?.kind === "delete")
-    return { path: inv.path, dir: inv.dir };
-  if (inv?.kind !== "app" || !inv.creates || inv.creates.length === 0)
-    return;
-  const [first, ...rest] = inv.creates;
-  return {
-    path: first.path,
-    dir: first.dir,
-    ...rest.length > 0 ? { also: rest.map((c) => c.path) } : {}
-  };
-}
-
-class History {
-  undos = [];
-  redos = [];
-  did(act) {
-    if (!act)
-      return;
-    this.undos.push(act);
-    this.redos = [];
-  }
-  peekUndo() {
-    return this.undos[this.undos.length - 1] ?? null;
-  }
-  peekRedo() {
-    return this.redos[this.redos.length - 1] ?? null;
-  }
-  tookUndo(redo) {
-    const act = this.undos.pop();
-    if (!act)
-      return;
-    if (redo)
-      this.redos.push(redo);
-  }
-  tookRedo(undo) {
-    const act = this.redos.pop();
-    if (!act)
-      return;
-    if (undo)
-      this.undos.push(undo);
-  }
-  dropUndo() {
-    return this.undos.pop() ?? null;
-  }
-  dropRedo() {
-    return this.redos.pop() ?? null;
-  }
-  view() {
-    const undo = this.peekUndo();
-    const redo = this.peekRedo();
-    const deletes = deletesOf(undo);
-    return {
-      canUndo: undo !== null,
-      canRedo: redo !== null,
-      ...undo ? { undoLabel: undo.label } : {},
-      ...redo ? { redoLabel: redo.label } : {},
-      ...deletes ? { undoDeletes: deletes } : {}
-    };
-  }
-  depth() {
-    return { undo: this.undos.length, redo: this.redos.length };
-  }
+function describeJsonProblem(p) {
+  return `line ${p.line}, column ${p.column}: ${p.problem}`;
 }
 
 // src/kit/workspace/images.ts
@@ -22320,6 +21959,598 @@ function pruneThumbs(sessionDir, keep, now = Date.now()) {
   return gone;
 }
 
+// src/kit/workspace/daemon/watching.ts
+function createWatching(n) {
+  const { core, session, opts, app, refreshAppView, line, announce, docName } = n;
+  const { send, emit, broadcastState } = core;
+  const watchers = new Map;
+  const pending = new Map;
+  let contextChanged = null;
+  let contextChangedSince = 0;
+  const cueContextChanged = () => {
+    if (contextChanged)
+      clearTimeout(contextChanged);
+    else
+      contextChangedSince = performance.now();
+    const capLeft = contextChangedSince + CONTEXT_CHANGED_MAX_WAIT_MS - performance.now();
+    contextChanged = setTimeout(() => {
+      contextChanged = null;
+      if (core.closed())
+        return;
+      send({ op: "context.changed" });
+      pruneImageThumbs();
+      refreshAppView();
+    }, Math.max(0, Math.min(CONTEXT_CHANGED_SETTLE_MS, capLeft)));
+    contextChanged.unref?.();
+  };
+  const pruneImageThumbs = () => {
+    try {
+      pruneThumbs(session.dir, session.media.imageStamps());
+    } catch {}
+  };
+  const onFs = (abs, inContext = true) => {
+    if (inContext)
+      cueContextChanged();
+    const t = pending.get(abs);
+    if (t)
+      clearTimeout(t);
+    pending.set(abs, setTimeout(() => {
+      pending.delete(abs);
+      let evs = [];
+      try {
+        evs = session.reconcile.onFileEvents(abs);
+      } catch (e) {
+        process.stderr.write(`${app.name}: watcher: ${e}
+`);
+      }
+      for (const ev of evs)
+        handleFileEvent(ev);
+      const prev = rechecks.get(abs);
+      if (prev)
+        clearTimeout(prev);
+      rechecks.set(abs, setTimeout(() => {
+        rechecks.delete(abs);
+        if (core.closed())
+          return;
+        try {
+          for (const gone of session.reconcile.originalsUnder(abs))
+            handleFileEvent(gone);
+        } catch (e) {
+          process.stderr.write(`${app.name}: watcher: ${e}
+`);
+        }
+      }, MISSING_RECHECK_MS));
+    }, WATCH_SETTLE_MS));
+  };
+  const rechecks = new Map;
+  let resync = null;
+  const resyncSoon = () => {
+    if (resync)
+      clearTimeout(resync);
+    resync = setTimeout(() => {
+      resync = null;
+      if (!core.closed())
+        syncWatchers();
+    }, CONTEXT_CHANGED_SETTLE_MS);
+    resync.unref();
+  };
+  const syncWatchers = () => {
+    const want = new Map(session.contextPart.watchRoots().map((r) => [`${r.recursive ? "R" : "F"}:${r.watch}>${r.path}`, r]));
+    for (const [key, w] of watchers)
+      if (!want.has(key)) {
+        w.close();
+        watchers.delete(key);
+      }
+    for (const [key, r] of want) {
+      if (watchers.has(key))
+        continue;
+      try {
+        const inContext = r.path !== session.docsDir;
+        const w = (opts.watch ?? watch)(r.watch, { recursive: r.recursive }, (_event, name) => {
+          if (name && !r.recursive && r.entryId && name.toString() === "_meta")
+            resyncSoon();
+          if (name)
+            onFs(join9(r.path, name.toString()), inContext && !isDotPath(name.toString()));
+          else if (r.entryId)
+            onFs(r.path, inContext);
+        });
+        w.on("error", () => {});
+        watchers.set(key, w);
+      } catch {}
+    }
+  };
+  const announceOutside = (doc, version, path, preservedAs, preservedPath) => {
+    emit("version.created", {
+      doc,
+      version: preservedAs,
+      fromVersion: version,
+      by: "agent",
+      path: preservedPath,
+      preserved: true
+    });
+    announce(`v${version} of ${docName(doc)} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`, { fact: "active.outside", doc, version, path, preservedAs, preservedPath }, `v${version} of ${doc} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`);
+  };
+  const tellInvalidJson = (doc, version) => {
+    let p;
+    let view;
+    try {
+      p = session.documents.jsonProblemOf(doc, version);
+      view = session.views.doc(doc);
+    } catch {
+      return;
+    }
+    if (!p)
+      return;
+    const { name } = view;
+    const path = view.versions.find((v) => v.n === version)?.path ?? "";
+    emit("system", {
+      text: `v${version} of ${name} is not valid JSON (${describeJsonProblem(p)}). Save, and your activate and merge, refuse it until it parses: fix ${path}.`,
+      fact: "json.invalid",
+      doc,
+      version,
+      path,
+      line: p.line,
+      column: p.column,
+      problem: p.problem
+    });
+  };
+  const handleFileEvent = (ev) => {
+    switch (ev.kind) {
+      case "version.changed":
+        send({
+          op: "version.text",
+          doc: ev.doc,
+          version: ev.version,
+          text: ev.text,
+          origin: "remote"
+        });
+        broadcastState();
+        tellInvalidJson(ev.doc, ev.version);
+        return;
+      case "version.created":
+        emit("version.created", {
+          doc: ev.doc,
+          version: ev.version,
+          by: "agent",
+          path: ev.path,
+          adopted: true,
+          ...ev.renamedFrom !== undefined ? { renamedFrom: ev.renamedFrom } : {}
+        });
+        line(ev.renamedFrom !== undefined ? `A file written directly as v${ev.renamedFrom} of ${docName(ev.doc)} reused a number that was already taken, so it is kept as v${ev.version} (${ev.path}).` : `v${ev.version} of ${docName(ev.doc)} appeared (written directly to ${ev.path})`);
+        tellInvalidJson(ev.doc, ev.version);
+        return;
+      case "active.outside": {
+        announceOutside(ev.doc, ev.version, ev.path, ev.preservedAs, ev.preservedPath);
+        tellInvalidJson(ev.doc, ev.preservedAs);
+        return;
+      }
+      case "original.reloaded":
+        send({
+          op: "version.text",
+          doc: ev.doc,
+          version: ev.version,
+          text: ev.text,
+          origin: "remote"
+        });
+        announce(`${session.places.display(ev.original)} changed on disk: reloaded (you had no unsaved edits).`, {
+          fact: "original.reloaded",
+          doc: ev.doc
+        }, `${ev.original} changed on disk: reloaded (you had no unsaved edits).`);
+        return;
+      case "original.conflict":
+        announce(`${session.places.display(ev.original)} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`, { fact: "original.conflict", doc: ev.doc }, `${ev.original} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`);
+        return;
+      case "original.missing":
+        announce(ev.folder ? `${session.places.display(ev.original)} is gone from disk, and so is its folder (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save makes the folder and the file again only when asked.` : `${session.places.display(ev.original)} is gone from disk (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save recreates the file only when asked.`, { fact: "original.missing", doc: ev.doc, original: ev.original, folder: ev.folder });
+        return;
+      case "original.back":
+        announce(`${session.places.display(ev.original)} is back on disk, as it was.`, {
+          fact: "original.back",
+          doc: ev.doc,
+          original: ev.original
+        });
+        return;
+      case "tree":
+        broadcastState();
+        return;
+      case "bundle": {
+        send({ op: "bundle.changed", path: ev.path, file: ev.file });
+        emit("system", {
+          text: `${session.places.display(ev.file)} changed on disk, in ${session.places.display(ev.path)}.`,
+          fact: "bundle.changed",
+          path: ev.path,
+          file: ev.file
+        }, { wake: false });
+        broadcastState();
+        return;
+      }
+    }
+  };
+  return {
+    syncWatchers,
+    pruneImageThumbs,
+    handleFileEvent,
+    announceOutside,
+    tellInvalidJson,
+    closeWatchers() {
+      for (const w of watchers.values())
+        w.close();
+      watchers.clear();
+    },
+    stop() {
+      for (const w of watchers.values())
+        w.close();
+      watchers.clear();
+      for (const t of pending.values())
+        clearTimeout(t);
+      for (const t of rechecks.values())
+        clearTimeout(t);
+      if (contextChanged)
+        clearTimeout(contextChanged);
+      if (resync)
+        clearTimeout(resync);
+    }
+  };
+}
+
+// src/kit/workspace/doctor.ts
+var LINK_CHECK_VERB = "link-check";
+var PROFILE_CHECK_VERB = "profile-check";
+var RELATIONS_VERB = "relations";
+function parentOf(p) {
+  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  return i <= 0 ? p.slice(0, 1) : p.slice(0, i);
+}
+function overlapMessage(o) {
+  return `The workspace folder (${o.workspace}) is ${o.same ? "the folder of" : "inside"} the set ${o.label}, so a file there belongs to both, and a drop on the list lands in the set. Set the workspace to a folder outside ${o.label}, such as ${parentOf(o.root)}, with the pencil in the sidebar or \`workspace <dir>\`, or remove ${o.label} from the context.`;
+}
+var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function findings(c) {
+  const out = [];
+  for (const d of c.docs) {
+    if (d.exists)
+      continue;
+    out.push({
+      kind: "original.missing",
+      subject: d.original,
+      message: `${d.name} is in this session but its file is gone from disk. ${d.versions === 1 ? "1 version is" : `${d.versions} versions are`} still held here, and saving would recreate the file, once the human chooses to.`,
+      fix: "ask the human: Save in the document's banner would recreate the file, and Close puts it away",
+      count: d.versions
+    });
+  }
+  const o = c.overlap;
+  if (o)
+    out.push({
+      kind: "workspace.overlap",
+      subject: o.workspace,
+      message: overlapMessage(o),
+      fix: `ask the human to set the workspace to a folder outside ${o.label} (the pencil in the sidebar, or \`workspace <dir>\`), or to remove ${o.label} from the context`
+    });
+  for (const n of c.nodes) {
+    if (n.exists)
+      continue;
+    out.push({
+      kind: "context.ghost",
+      subject: n.path,
+      message: `${n.shown} is in the context but not on disk.`,
+      fix: "remove its entry from the context pane, or restore the file"
+    });
+  }
+  const l = c.links;
+  if (l && l.duplicates > 0) {
+    out.push({
+      kind: "names.shared",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.duplicates, "shared file name:", "shared file names:")} more than one document has it, so a link to that name may open the wrong one.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for the files and a suggested name for each; rename with \`rename\` only if the human agrees, then offer to update the links to the old name`,
+      count: l.duplicates
+    });
+  }
+  if (l && l.dangling > 0)
+    out.push({
+      kind: "links.dangling",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.dangling, "broken link:", "broken links:")} ${l.dangling === 1 ? "it points" : "they point"} at nothing in this session.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line, target as written and where it looked; a broken link is not an error, so fix or keep each one as the human prefers`,
+      count: l.dangling
+    });
+  if (l && l.unsupported > 0) {
+    const schemes = l.schemes.map((s) => `${s}:`).join(", ");
+    out.push({
+      kind: "links.unsupported",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.unsupported, "unsupported link:", "unsupported links:")} ${l.unsupported === 1 ? "it uses" : "they use"} a scheme nothing here opens${schemes ? ` (${schemes})` : ""}.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each link's file, line and target as written; such a link names no file here, so it may need rewriting as a path, or keeping as it is`,
+      count: l.unsupported
+    });
+  }
+  if (l?.headings) {
+    out.push({
+      kind: "links.heading",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.headings, "link to a heading that is not there:", "links to a heading that is not there:")} ${l.headings === 1 ? "its document opens" : "their documents open"}, but no heading has that name.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each link and the nearest remaining heading (often the heading reworded); offer to update the anchor in a new version the human saves`,
+      count: l.headings
+    });
+  }
+  if (l?.proposed) {
+    out.push({
+      kind: "links.proposed",
+      subject: LINK_CHECK_VERB,
+      message: `${plural(l.proposed, "broken link in a version you proposed:", "broken links in versions you proposed:")} activated as ${l.proposed === 1 ? "it is, it points" : "they are, they point"} at nothing, often because a move updated only the active version.`,
+      fix: `run \`${LINK_CHECK_VERB}\` for each one's \`proposed\` entry and its \`act\`: propose that version again with the link fixed (\`version-new --from vN\`), then delete the old proposal (\`version-delete vN\`)`,
+      count: l.proposed
+    });
+  }
+  const p = c.profiles;
+  if (p && p.broken > 0)
+    out.push({
+      kind: "profiles.broken",
+      subject: PROFILE_CHECK_VERB,
+      message: `${plural(p.broken, "broken profile file:", "broken profile files:")} ${p.broken === 1 ? "it does" : "they do"} not parse or ${p.broken === 1 ? "is" : "are"} not a usable schema, so documents of ${p.broken === 1 ? "its kind match" : "their kinds match"} no profile.`,
+      fix: `run \`${PROFILE_CHECK_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
+      count: p.broken
+    });
+  if (p && p.warnings > 0)
+    out.push({
+      kind: "profiles.warnings",
+      subject: PROFILE_CHECK_VERB,
+      message: `${plural(p.warnings, "profile warning", "profile warnings")} in ${plural(p.documents, "document", "documents")}: frontmatter that does not match its kind's profile.`,
+      fix: `run \`${PROFILE_CHECK_VERB}\` for each document, field and fix; offer to fix them in new versions, or to change the profile if the convention changed, as the human prefers`,
+      count: p.warnings
+    });
+  const r = c.relations;
+  if (r && r.broken > 0)
+    out.push({
+      kind: "relations.broken",
+      subject: RELATIONS_VERB,
+      message: `${plural(r.broken, "broken relation vocabulary file", "broken relation vocabulary files")} (_relations.json): until fixed, ${r.broken === 1 ? "it defines" : "they define"} no relation, and the relations declared above ${r.broken === 1 ? "it" : "them"} apply instead.`,
+      fix: `run \`${RELATIONS_VERB}\` for each file and the reason; offer to fix the file in a new version the human saves`,
+      count: r.broken
+    });
+  const folded = r?.folded ?? [];
+  const unread = (r?.warnings ?? 0) - folded.length;
+  if (r && unread > 0)
+    out.push({
+      kind: "relations.warnings",
+      subject: RELATIONS_VERB,
+      message: r.folded === undefined ? `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} ignored: one a relation does not read (perhaps a typo of label, means, symmetric, inverse or color), or a relation repeated in another case.` : `${plural(unread, "key", "keys")} in the relation vocabulary (_relations.json) ${unread === 1 ? "is" : "are"} not read and ignored, perhaps a typo of label, means, symmetric, inverse or color.`,
+      fix: `run \`${RELATIONS_VERB}\` for each file's warnings; offer to fix the key in a new version the human saves`,
+      count: unread
+    });
+  if (folded.length > 0)
+    out.push({
+      kind: "relations.folded",
+      subject: RELATIONS_VERB,
+      message: `${plural(folded.length, "key", "keys")} in the relation vocabulary (_relations.json) ${folded.length === 1 ? "repeats" : "repeat"} an earlier key in another case, and ${folded.length === 1 ? "is" : "are"} ignored (a relation is read case-insensitively): ${folded.map((f) => `${f.key} in ${f.file}, after ${f.earlier}`).join("; ")}.`,
+      fix: "offer to merge each into the key that stands, or remove it, in a new version the human saves",
+      count: folded.length
+    });
+  return out;
+}
+var SUMMARY_LEAVES_OUT = [
+  "links.dangling",
+  "links.unsupported",
+  "links.proposed",
+  "names.shared",
+  "profiles.warnings",
+  "relations.warnings",
+  "relations.folded",
+  "workspace.overlap"
+];
+function summary(list) {
+  const said = list.filter((f) => !SUMMARY_LEAVES_OUT.includes(f.kind));
+  if (said.length === 0)
+    return null;
+  const byKind = new Map;
+  for (const f of said)
+    byKind.set(f.kind, (byKind.get(f.kind) ?? 0) + 1);
+  const label = {
+    "original.missing": ["missing file", "missing files"],
+    "context.ghost": ["ghost in the context", "ghosts in the context"],
+    "profiles.broken": ["broken profile file", "broken profile files"],
+    "relations.broken": ["broken relation vocabulary file", "broken relation vocabulary files"]
+  };
+  const parts = [...byKind].map(([kind, n]) => `${n} ${label[kind]?.[n === 1 ? 0 : 1] ?? kind}`);
+  return `Startup check: ${parts.join(", ")}. Run \`doctor\` for the detail.`;
+}
+
+// src/kit/workspace/events.ts
+var KIT_EVENT_TAIL = {
+  ready: "wake",
+  message: "wake",
+  waiting: "wake",
+  "doc.opened": "quiet",
+  "version.created": "wake",
+  "version.deleted": "wake",
+  activated: "wake",
+  saved: "quiet",
+  reverted: "wake",
+  merged: "wake",
+  "note.added": "wake",
+  "note.resolved": "wake",
+  "task.created": "wake",
+  "task.started": "wake",
+  "task.progress": "wake",
+  "task.done": "wake",
+  "task.failed": "wake",
+  "task.cancelled": "wake",
+  system: "wake",
+  doctor: "wake",
+  closed: "wake"
+};
+
+// src/kit/wire/heartbeat.ts
+var MAX_IDLE_TIMEOUT_SEC = 255;
+var DEFAULT_HEARTBEAT_MS = 15000;
+var MISSED_BEATS = 3;
+function tailIdleMs(beatMs) {
+  return beatMs * MISSED_BEATS;
+}
+
+// src/kit/workspace/heartbeat.ts
+var IDLE_TIMEOUT_SEC = MAX_IDLE_TIMEOUT_SEC;
+var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
+var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
+var AGENT_TAIL_PARAM = "agent";
+var AGENT_ONCE_PARAM = "once";
+var AGENT_ALL_PARAM = "all";
+var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
+
+// src/kit/workspace/history.ts
+class FollowError extends Error {
+  follow;
+  constructor(message, follow) {
+    super(message);
+    this.follow = follow;
+    this.name = "FollowError";
+  }
+}
+function reverseLinkEdits(edits) {
+  return edits.map((e) => ({
+    at: e.was,
+    was: e.at,
+    swaps: e.swaps.map(([a, b]) => [b, a])
+  }));
+}
+var base = (p) => p.split("/").pop() ?? p;
+var parent = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || "/";
+function planInverse(op, after) {
+  const fromName = (p) => after.names?.from ?? base(p ?? "");
+  const toName = (p) => after.names?.to ?? base(p ?? "");
+  switch (op.op) {
+    case "doc.create":
+      return {
+        label: `created ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: false }
+      };
+    case "folder.create":
+      return {
+        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true }
+      };
+    case "folder.add":
+      return {
+        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true }
+      };
+    case "set.make":
+      return after.inverse ? { label: after.inverse.label, inverse: after.inverse } : null;
+    case "import":
+      return {
+        label: `copied in ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: false }
+      };
+    case "bundle.create":
+      if (after.hash === undefined)
+        return null;
+      return {
+        label: `created ${toName(after.path)}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true, unchanged: after.hash }
+      };
+    case "duplicate":
+      if (after.hash === undefined)
+        return null;
+      return {
+        label: `duplicated ${fromName(after.from)} as ${toName(after.path)}`,
+        inverse: {
+          kind: "delete",
+          path: after.path ?? "",
+          dir: after.dir === true,
+          unchanged: after.hash
+        }
+      };
+    case "workspace.set":
+      return null;
+    case "move": {
+      if (after.path === undefined || after.from === undefined)
+        return null;
+      return {
+        label: `moved ${fromName(after.from)} into ${base(parent(after.path))}`,
+        inverse: { kind: "move", path: after.path, into: parent(after.from) }
+      };
+    }
+    case "rename": {
+      if (after.path === undefined || after.from === undefined)
+        return null;
+      return {
+        label: `renamed ${fromName(after.from)} to ${toName(after.path)}`,
+        inverse: {
+          kind: "rename",
+          path: after.path,
+          name: base(after.from),
+          ...after.title ? { title: { ...after.title.from !== undefined ? { to: after.title.from } : {} } } : {}
+        }
+      };
+    }
+  }
+}
+function deletesOf(act) {
+  const inv = act?.inverse;
+  if (inv?.kind === "delete")
+    return { path: inv.path, dir: inv.dir };
+  if (inv?.kind !== "app" || !inv.creates || inv.creates.length === 0)
+    return;
+  const [first, ...rest] = inv.creates;
+  return {
+    path: first.path,
+    dir: first.dir,
+    ...rest.length > 0 ? { also: rest.map((c) => c.path) } : {}
+  };
+}
+
+class History {
+  undos = [];
+  redos = [];
+  did(act) {
+    if (!act)
+      return;
+    this.undos.push(act);
+    this.redos = [];
+  }
+  peekUndo() {
+    return this.undos[this.undos.length - 1] ?? null;
+  }
+  peekRedo() {
+    return this.redos[this.redos.length - 1] ?? null;
+  }
+  tookUndo(redo) {
+    const act = this.undos.pop();
+    if (!act)
+      return;
+    if (redo)
+      this.redos.push(redo);
+  }
+  tookRedo(undo) {
+    const act = this.redos.pop();
+    if (!act)
+      return;
+    if (undo)
+      this.undos.push(undo);
+  }
+  dropUndo() {
+    return this.undos.pop() ?? null;
+  }
+  dropRedo() {
+    return this.redos.pop() ?? null;
+  }
+  view() {
+    const undo = this.peekUndo();
+    const redo = this.peekRedo();
+    const deletes = deletesOf(undo);
+    return {
+      canUndo: undo !== null,
+      canRedo: redo !== null,
+      ...undo ? { undoLabel: undo.label } : {},
+      ...redo ? { redoLabel: redo.label } : {},
+      ...deletes ? { undoDeletes: deletes } : {}
+    };
+  }
+  depth() {
+    return { undo: this.undos.length, redo: this.redos.length };
+  }
+}
+
 // src/kit/workspace/picker.ts
 function appleScript(kind, prompt, defaultName) {
   const quoted = prompt.replace(/["\\]/g, "");
@@ -22384,10 +22615,10 @@ var PICK_WANTS = [
 ];
 // src/kit/workspace/session.ts
 import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync19 } from "fs";
-import { basename as basename22, isAbsolute as isAbsolute15, join as join26, resolve as resolve16, sep as sep25 } from "path";
+import { basename as basename22, isAbsolute as isAbsolute15, join as join27, resolve as resolve16, sep as sep25 } from "path";
 
 // src/kit/workspace/manifestMigrate.ts
-import { join as join9 } from "path";
+import { join as join10 } from "path";
 var PRE_MIGRATE_FILE = "manifest.pre-migrate.json";
 function migrateRefusal(app, sessionId, reason) {
   return `session ${sessionId} could not be converted for ${app}: ${reason}. Nothing was changed`;
@@ -22409,14 +22640,14 @@ function runManifestMigrate(hook, raw, at, refuse) {
   return { raw: m, migration: out };
 }
 function keepPreMigrate(dir, originalText, disk = sessionDiskAt(dir)) {
-  const kept = join9(dir, PRE_MIGRATE_FILE);
+  const kept = join10(dir, PRE_MIGRATE_FILE);
   disk.writeAtomic(kept, originalText);
   return kept;
 }
 
 // src/kit/workspace/session/names.ts
 import { lstatSync as lstatSync5, statSync as statSync5 } from "fs";
-import { basename as basename4, dirname as dirname6, join as join10, sep as sep4 } from "path";
+import { basename as basename4, dirname as dirname6, join as join11, sep as sep4 } from "path";
 function caseInsensitiveAt(path) {
   const flip = (s) => {
     const up = s.toUpperCase();
@@ -22429,7 +22660,7 @@ function caseInsensitiveAt(path) {
       continue;
     try {
       const a = statSync5(p);
-      const b = statSync5(join10(dirname6(p), other));
+      const b = statSync5(join11(dirname6(p), other));
       return a.ino === b.ino && a.dev === b.dev;
     } catch {
       return false;
@@ -22478,7 +22709,7 @@ function copyName(dir, name, ext) {
   for (let i = 1;i < 1 + COPY_NAME_TRIES; i++) {
     const suffix = i === 1 ? " copy" : ` copy ${i}`;
     const n = fitName(stem, `${suffix}${ext}`);
-    if (!entryAt(join10(dir, n)))
+    if (!entryAt(join11(dir, n)))
       return { name: n, suffix };
   }
   throw new SessionError(`no free name for a copy of ${name} is left in ${tilde(dir)}`, 409);
@@ -22601,14 +22832,14 @@ class Compare {
 }
 
 // src/kit/workspace/session/context.ts
-import { basename as basename6, dirname as dirname8, isAbsolute as isAbsolute5, join as join13, relative as relative5, resolve as resolve6, sep as sep7 } from "path";
+import { basename as basename6, dirname as dirname8, isAbsolute as isAbsolute5, join as join14, relative as relative5, resolve as resolve6, sep as sep7 } from "path";
 
 // src/kit/workspace/profiles.ts
 import { readdirSync as readdirSync5, readFileSync as readFileSync6, statSync as statSync6 } from "fs";
-import { basename as basename5, dirname as dirname7, isAbsolute as isAbsolute4, join as join11, relative as relative4, resolve as resolve5, sep as sep5 } from "path";
+import { basename as basename5, dirname as dirname7, isAbsolute as isAbsolute4, join as join12, relative as relative4, resolve as resolve5, sep as sep5 } from "path";
 var META_DIR = "_meta";
 var PROFILES_NAME = "profiles";
-var PROFILES_DIR = join11(META_DIR, PROFILES_NAME);
+var PROFILES_DIR = join12(META_DIR, PROFILES_NAME);
 function listOf(dir) {
   try {
     return readdirSync5(dir);
@@ -22620,7 +22851,7 @@ function hasFolder(dir, name) {
   if (!listOf(dir).includes(name))
     return false;
   try {
-    return statSync6(join11(dir, name)).isDirectory();
+    return statSync6(join12(dir, name)).isDirectory();
   } catch {
     return false;
   }
@@ -23002,13 +23233,13 @@ class ProfileLookup {
     if (known)
       return known;
     const kinds = new Map;
-    const at = join11(dir, PROFILES_DIR);
-    const names = hasFolder(dir, META_DIR) && hasFolder(join11(dir, META_DIR), PROFILES_NAME) ? listOf(at) : [];
+    const at = join12(dir, PROFILES_DIR);
+    const names = hasFolder(dir, META_DIR) && hasFolder(join12(dir, META_DIR), PROFILES_NAME) ? listOf(at) : [];
     for (const name of names.sort()) {
       const kind = kindOfFile(name);
       if (kind === null)
         continue;
-      const load = this.load(join11(at, name), kind, root);
+      const load = this.load(join12(at, name), kind, root);
       if (load)
         kinds.set(kind, load);
     }
@@ -23113,7 +23344,7 @@ class ProfileLookup {
 
 // src/kit/workspace/session/paths.ts
 import { lstatSync as lstatSync6, readdirSync as readdirSync6, readFileSync as readFileSync7, realpathSync as realpathSync4, statSync as statSync7 } from "fs";
-import { join as join12, sep as sep6 } from "path";
+import { join as join13, sep as sep6 } from "path";
 function isFolder(p) {
   try {
     return statSync7(p).isDirectory();
@@ -23155,7 +23386,7 @@ function treeHash(abs) {
   const parts = [];
   const walk = (dir, rel) => {
     for (const name of readdirSync6(dir).sort()) {
-      const p = join12(dir, name);
+      const p = join13(dir, name);
       const r = rel === "" ? name : `${rel}/${name}`;
       const st = lstatSync6(p);
       if (st.isDirectory()) {
@@ -23223,7 +23454,7 @@ class Context {
       const only = listedFile(e);
       if (only?.kind === "bundle")
         roots.push({ path: only.abs, watch: realOr3(only.abs), recursive: true, entryId: e.id });
-      const profiles = join13(e.root, PROFILES_DIR);
+      const profiles = join14(e.root, PROFILES_DIR);
       if (e.membership !== "mirrored" && isFolder(profiles))
         roots.push({ path: profiles, watch: realOr3(profiles), recursive: false });
     }
@@ -23269,7 +23500,7 @@ class Context {
     if (this.core.m.context.some((e) => e.id === entry.id))
       throw new GoneError(`${entry.label} (${entry.id}) is in the context already`, 409);
     const only = entry.membership === "listed" ? entry.nodes[0] : undefined;
-    const path = entry.membership === "mirrored" ? entry.root : only ? join13(entry.root, only.rel) : null;
+    const path = entry.membership === "mirrored" ? entry.root : only ? join14(entry.root, only.rel) : null;
     if (path === null)
       throw new GoneError(`${entry.label} (${entry.id}) shows nothing to put back`, 409);
     this.places.mayBeASetOrDie(path, true);
@@ -23411,7 +23642,7 @@ class Context {
 
 // src/kit/workspace/session/documents.ts
 import { readFileSync as readFileSync8, statSync as statSync8 } from "fs";
-import { basename as basename7, extname as extname2, isAbsolute as isAbsolute6, join as join14, relative as relative6, resolve as resolve7 } from "path";
+import { basename as basename7, extname as extname2, isAbsolute as isAbsolute6, join as join15, relative as relative6, resolve as resolve7 } from "path";
 class Documents {
   core;
   places;
@@ -23530,7 +23761,7 @@ class Documents {
   }
   mainOf(abs) {
     const b = bundleOf(abs);
-    return b && b.inner === "" ? join14(abs, b.type.main) : abs;
+    return b && b.inner === "" ? join15(abs, b.type.main) : abs;
   }
   docName(d) {
     const b = isBundleMain(d.original) ? bundleOf(d.original) : null;
@@ -23890,7 +24121,7 @@ var IMPORT_NAMES_MAX = 500;
 
 // src/kit/workspace/session/follow.ts
 import { existsSync as existsSync3 } from "fs";
-import { basename as basename8, dirname as dirname9, join as join15, relative as relative7, sep as sep8 } from "path";
+import { basename as basename8, dirname as dirname9, join as join16, relative as relative7, sep as sep8 } from "path";
 class Follow {
   core;
   places;
@@ -23995,7 +24226,7 @@ class Follow {
     const looked = [...tried];
     if (wasAt !== src && !raw.startsWith("/"))
       for (const t of tried)
-        looked.push(join15(dirname9(wasAt), relative7(dirname9(src), t)));
+        looked.push(join16(dirname9(wasAt), relative7(dirname9(src), t)));
     for (const at of looked) {
       const now = this.movedTo(at);
       if (!existsSync3(now))
@@ -24012,7 +24243,7 @@ class Follow {
 
 // src/kit/workspace/session/imageImport.ts
 import { closeSync as closeSync4, existsSync as existsSync4, lstatSync as lstatSync7, readFileSync as readFileSync9, statSync as statSync9 } from "fs";
-import { basename as basename9, dirname as dirname10, extname as extname3, isAbsolute as isAbsolute7, join as join16, relative as relative8, resolve as resolve8, sep as sep9 } from "path";
+import { basename as basename9, dirname as dirname10, extname as extname3, isAbsolute as isAbsolute7, join as join17, relative as relative8, resolve as resolve8, sep as sep9 } from "path";
 class ImageImport {
   core;
   places;
@@ -24150,14 +24381,14 @@ class ImageImport {
     this.imageBytesOrDie(name, bytes);
     const dir = this.imageDestinationOrDie(opts.dir);
     let file = name;
-    if (existsSync4(join16(dir, file))) {
+    if (existsSync4(join17(dir, file))) {
       if (opts.onTaken === "ask")
         throw new SessionError(`${file} is already in ${this.places.display(dir)}`, 409, ["replace", "keep-both"], "replace it (the old file goes to the Trash), or keep both under a new name");
       file = this.placing.freeImageName(dir, file);
-    } else if (existsSync4(sidecarOf(join16(dir, file)))) {
+    } else if (existsSync4(sidecarOf(join17(dir, file)))) {
       file = this.placing.freeImageName(dir, file);
     }
-    const abs = join16(dir, file);
+    const abs = join17(dir, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     this.placing.adoptNew(abs);
     this.hooks.persist();
@@ -24175,7 +24406,7 @@ class ImageImport {
       throw new SessionError(`${this.places.display(abs)} is not a bundle a set shows`, 404);
     this.places.realInsideOrDie(abs, entry, "not written into");
     this.places.notOwnPlaceOrDie(abs);
-    const assets = join16(abs, "assets");
+    const assets = join17(abs, "assets");
     let st = null;
     try {
       st = lstatSync7(assets);
@@ -24195,7 +24426,7 @@ class ImageImport {
       given = `${given.slice(0, given.length - extname3(given).length)}${EXTENSION_OF[type]}`;
     }
     const file = this.placing.freeImageName(assets, given);
-    const abs = join16(assets, file);
+    const abs = join17(assets, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     return { path: abs, card: `./assets/${file}` };
   }
@@ -24211,7 +24442,7 @@ class ImageImport {
     if (f.abs.startsWith(assets + sep9))
       throw new SessionError(`${basename9(f.abs)} is already this board's own`, 400);
     const file = this.placing.freeImageName(assets, basename9(f.abs));
-    const abs = join16(assets, file);
+    const abs = join17(assets, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     const from = sidecarOf(f.abs);
     const to = sidecarOf(abs);
@@ -24237,7 +24468,7 @@ class ImageImport {
     }
     const dir = this.imagesDirBeside(doc);
     file = this.placing.freeImageName(dir, file);
-    const abs = join16(dir, file);
+    const abs = join17(dir, file);
     this.places.world.writeFile(abs, bytes, { flag: "wx" });
     const set = this.places.coveringEntry(abs);
     if (set)
@@ -24250,7 +24481,7 @@ class ImageImport {
   imagesDirBeside(doc) {
     const docDir = dirname10(doc);
     this.places.notOwnPlaceOrDie(docDir);
-    const dir = join16(docDir, IMAGES_DIR);
+    const dir = join17(docDir, IMAGES_DIR);
     const set = this.places.coveringEntry(docDir);
     if (!set && !this.places.isWorkspace(docDir))
       throw new SessionError(`${this.places.display(doc)} is not in a set${this.core.hasHome ? " or in the workspace folder" : ""}, so an image has nowhere of the session's to go beside it: move the document into one first`, 400);
@@ -24293,14 +24524,14 @@ class ImageImport {
   }
   replaceTargetOrDie(name, rawDir) {
     const dir = this.imageDestinationOrDie(rawDir);
-    const abs = join16(dir, name);
+    const abs = join17(dir, name);
     if (!this.media.imageNodeAt(abs)) {
       if (!this.places.coveringEntry(dir) && !this.places.itemAt(abs) && isImageName(abs)) {
         let st = null;
         try {
           st = lstatSync7(abs);
         } catch {}
-        if (st?.isFile() && realOr3(abs) === join16(realOr3(dir), name)) {
+        if (st?.isFile() && realOr3(abs) === join17(realOr3(dir), name)) {
           const fd = openNoFollow(abs);
           if (fd !== null) {
             let type = null;
@@ -24324,7 +24555,7 @@ class ImageImport {
   stageImage(target, name, bytes) {
     this.imageBytesOrDie(name, bytes);
     this.places.notOwnPlaceOrDie(dirname10(target));
-    const staged = join16(dirname10(target), `.${basename9(target)}.incoming-${randHex(4)}`);
+    const staged = join17(dirname10(target), `.${basename9(target)}.incoming-${randHex(4)}`);
     this.places.world.writeFile(staged, bytes, { flag: "wx" });
     return staged;
   }
@@ -24351,7 +24582,7 @@ import { basename as basename10, dirname as dirname11, relative as relative9, se
 
 // src/kit/workspace/relations.ts
 import { readdirSync as readdirSync7, readFileSync as readFileSync10, statSync as statSync10 } from "fs";
-import { join as join17 } from "path";
+import { join as join18 } from "path";
 var RELATIONS_FILE = "_relations.json";
 var COLOR = /^(?:[1-6]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})$/;
 var RELATION_WORD = RELATION;
@@ -24452,10 +24683,10 @@ function fileIn(dir) {
   const [meta, profiles] = PROFILES_DIR.split(/[\\/]/);
   if (!listOf2(dir).includes(meta))
     return null;
-  if (!listOf2(join17(dir, meta)).includes(profiles))
+  if (!listOf2(join18(dir, meta)).includes(profiles))
     return null;
-  const at = join17(dir, meta, profiles);
-  return listOf2(at).includes(RELATIONS_FILE) ? join17(at, RELATIONS_FILE) : null;
+  const at = join18(dir, meta, profiles);
+  return listOf2(at).includes(RELATIONS_FILE) ? join18(at, RELATIONS_FILE) : null;
 }
 
 class RelationsReader {
@@ -25884,7 +26115,7 @@ class Media {
 
 // src/kit/workspace/session/movePlan.ts
 import { statSync as statSync13 } from "fs";
-import { basename as basename14, dirname as dirname14, join as join18, relative as relative13, sep as sep15 } from "path";
+import { basename as basename14, dirname as dirname14, join as join19, relative as relative13, sep as sep15 } from "path";
 
 // src/kit/workspace/movePlan.ts
 import { sep as sep14 } from "path";
@@ -25974,7 +26205,7 @@ class MovePlanner {
       throw new SessionError(`cannot move ${this.places.display(item.abs)} into itself`, 400);
     if (dirname14(item.abs) === into)
       throw new SessionError(`${this.places.display(item.abs)} is already in that folder`, 400);
-    const to = join18(into, basename14(item.abs));
+    const to = join19(into, basename14(item.abs));
     this.placing.refuseExisting(to);
     const sidecar = item.dir ? null : this.sidecars.sidecarFileOf(item.abs);
     const sidecarTo = sidecar ? sidecarOf(to) : null;
@@ -26273,11 +26504,11 @@ function placeNote(text, note) {
 
 // src/kit/workspace/session/places.ts
 import { existsSync as existsSync6, lstatSync as lstatSync8, realpathSync as realpathSync6, statSync as statSync14 } from "fs";
-import { basename as basename15, dirname as dirname15, isAbsolute as isAbsolute12, join as join20, relative as relative14, resolve as resolve11, sep as sep16 } from "path";
+import { basename as basename15, dirname as dirname15, isAbsolute as isAbsolute12, join as join21, relative as relative14, resolve as resolve11, sep as sep16 } from "path";
 
 // src/kit/workspace/session/state.ts
 import { realpathSync as realpathSync5 } from "fs";
-import { join as join19 } from "path";
+import { join as join20 } from "path";
 var refuseWrite = (message) => new SessionError(message, 409);
 
 class State {
@@ -26290,7 +26521,7 @@ class State {
     this.sessionsRoot = sessionsRoot;
     this.app = app;
     this.m = manifest;
-    this.dir = join19(sessionsRoot, manifest.sessionId);
+    this.dir = join20(sessionsRoot, manifest.sessionId);
   }
   addToRecord(add) {
     this.additions.push(add);
@@ -26299,13 +26530,13 @@ class State {
     return this.m.sessionId;
   }
   get docsDir() {
-    return join19(this.dir, "docs");
+    return join20(this.dir, "docs");
   }
   get hasHome() {
     return hasHomeWorkspace(this.app);
   }
   get workspace() {
-    return this.m.workspace ?? join19(this.dir, IMPORTED_DIR);
+    return this.m.workspace ?? join20(this.dir, IMPORTED_DIR);
   }
   markEnded(by) {
     this.m.ended = { by, at: nowIso() };
@@ -26315,7 +26546,7 @@ class State {
     this.dirStillOrDie();
     for (const add of this.additions)
       add();
-    this.own.writeAtomic(join19(this.dir, "manifest.json"), `${JSON.stringify(this.m, null, 2)}
+    this.own.writeAtomic(join20(this.dir, "manifest.json"), `${JSON.stringify(this.m, null, 2)}
 `);
   }
   realDir;
@@ -26335,7 +26566,7 @@ class State {
   versionPath(d, n) {
     if (safeSlug(d.slug) !== null || safeExt(d.ext) !== null)
       throw new SessionError(`${JSON.stringify(d.slug)} (${JSON.stringify(d.ext)}) does not name a version file inside this session`, 409);
-    return join19(this.docsDir, d.slug, `v${n}${d.ext}`);
+    return join20(this.docsDir, d.slug, `v${n}${d.ext}`);
   }
 }
 
@@ -26355,7 +26586,7 @@ class Places {
     this.notOwnPlaceOrDie(dir);
     if (existsSync6(dir))
       return dir;
-    if (dir === join20(this.core.dir, IMPORTED_DIR)) {
+    if (dir === join21(this.core.dir, IMPORTED_DIR)) {
       this.core.own.mkdir(dir, { recursive: true });
       return dir;
     }
@@ -26371,8 +26602,8 @@ class Places {
       sessionsRoot: this.core.sessionsRoot,
       ...this.core.appHome !== undefined ? { appHome: this.core.appHome } : {},
       ...this.core.hasHome ? {
-        except: join20(this.core.dir, IMPORTED_DIR),
-        ...this.core.realDir !== undefined ? { exceptReal: join20(this.core.realDir, IMPORTED_DIR) } : {}
+        except: join21(this.core.dir, IMPORTED_DIR),
+        ...this.core.realDir !== undefined ? { exceptReal: join21(this.core.realDir, IMPORTED_DIR) } : {}
       } : {}
     };
   }
@@ -26400,7 +26631,7 @@ class Places {
   ownFileOrDie(path) {
     this.core.dirStillOrDie();
     const docs = this.core.docsDir;
-    const real = this.core.realDir !== undefined ? join20(this.core.realDir, "docs") : onDisk(docs);
+    const real = this.core.realDir !== undefined ? join21(this.core.realDir, "docs") : onDisk(docs);
     if (!within(resolve11(path), docs) || resolve11(path) === docs || !within(onDisk(path), real))
       throw new SessionError(`${path} is not inside this session's docs folder (${docs}): nothing was written`, 409);
     return path;
@@ -26433,7 +26664,7 @@ class Places {
     for (const { root, real: realRoot } of index.realRoots) {
       if (!real.startsWith(realRoot + sep16))
         continue;
-      const named = join20(root, relative14(realRoot, real));
+      const named = join21(root, relative14(realRoot, real));
       if (known(named))
         return named;
     }
@@ -26477,7 +26708,7 @@ class Places {
     if (set)
       return abs === set.root ? set.label : `${set.label}/${toPosix(relative14(set.root, abs))}`;
     for (const e of this.core.m.context)
-      if (e.membership !== "mirrored" && e.nodes.some((n) => join20(e.root, n.rel) === abs))
+      if (e.membership !== "mirrored" && e.nodes.some((n) => join21(e.root, n.rel) === abs))
         return e.label;
     if (abs.startsWith(this.core.dir + sep16))
       return toPosix(relative14(this.core.dir, abs));
@@ -26501,7 +26732,7 @@ class Places {
       if (real === realRoot)
         return e.root;
       if (real.startsWith(realRoot + sep16))
-        return join20(e.root, relative14(realRoot, real));
+        return join21(e.root, relative14(realRoot, real));
     }
     return abs;
   }
@@ -26616,7 +26847,7 @@ class Places {
         else
           for (const n of e.nodes)
             if (n.kind !== "group")
-              roots.push({ root: join20(e.root, n.rel), only: join20(e.root, n.rel) });
+              roots.push({ root: join21(e.root, n.rel), only: join21(e.root, n.rel) });
       }
       return roots.some(({ root }) => {
         const lexical = within(abs, root) || within(abs, realOr3(root));
@@ -26640,7 +26871,7 @@ class Places {
 }
 
 // src/kit/workspace/session/placing.ts
-import { extname as extname4, join as join21, sep as sep17 } from "path";
+import { extname as extname4, join as join22, sep as sep17 } from "path";
 class Placing {
   core;
   places;
@@ -26669,13 +26900,13 @@ class Placing {
     this.context.relink();
   }
   freeName(dir, name, isDir, taken = (abs) => !!entryAt(abs)) {
-    if (!taken(join21(dir, name)))
+    if (!taken(join22(dir, name)))
       return name;
     const ext = isDir ? "" : bundleTypeOf(name)?.extension ?? extname4(name);
     const stem = ext ? name.slice(0, -ext.length) : name;
     for (let i = 2;i < 2 + FREE_NAME_TRIES; i++) {
       const n = fitName(stem, ` ${i}${ext}`);
-      if (!taken(join21(dir, n)))
+      if (!taken(join22(dir, n)))
         return n;
     }
     throw new SessionError(`no free name like "${fitName(stem, ` 2${ext}`)}" is left in ${tilde(dir)}`, 409);
@@ -27599,7 +27830,7 @@ class Relations {
 
 // src/kit/workspace/session/relinkOnMove.ts
 import { readdirSync as readdirSync8, readFileSync as readFileSync15, statSync as statSync16 } from "fs";
-import { join as join22, resolve as resolve12, sep as sep21 } from "path";
+import { join as join23, resolve as resolve12, sep as sep21 } from "path";
 class RelinkOnMove {
   core;
   places;
@@ -27884,7 +28115,7 @@ class RelinkOnMove {
         this.context.rescan(e.id);
         continue;
       }
-      const prune = (nodes) => nodes.filter((n) => !inside(join22(e.root, n.rel))).map((n) => n.kind === "group" ? { ...n, children: prune(n.children) } : n);
+      const prune = (nodes) => nodes.filter((n) => !inside(join23(e.root, n.rel))).map((n) => n.kind === "group" ? { ...n, children: prune(n.children) } : n);
       e.nodes = prune(e.nodes);
       if (e.nodes.length === 0 || inside(e.root))
         this.context.removeContext(e.id);
@@ -28162,7 +28393,7 @@ class Search {
 
 // src/kit/workspace/session/sets.ts
 import { readdirSync as readdirSync9, statSync as statSync17 } from "fs";
-import { basename as basename19, dirname as dirname21, extname as extname5, join as join23, resolve as resolve13, sep as sep22 } from "path";
+import { basename as basename19, dirname as dirname21, extname as extname5, join as join24, resolve as resolve13, sep as sep22 } from "path";
 class Sets {
   core;
   places;
@@ -28191,8 +28422,8 @@ class Sets {
     const stem = basename19(item.abs, extname5(item.abs)) || "Untitled";
     const name = this.placing.freeName(parent, stem, true);
     this.structure.refuseBundleName(name, "the set's folder");
-    const folder = join23(parent, name);
-    const to = join23(folder, basename19(item.abs));
+    const folder = join24(parent, name);
+    const to = join24(folder, basename19(item.abs));
     this.places.notOwnSourceOrDie(item.abs);
     this.places.mayBeASetOrDie(folder);
     const pins = opts.links ? this.relinkOnMove.pinLinks([item.abs]) : null;
@@ -28242,7 +28473,7 @@ class Sets {
       throw new GoneError(`${tilde(abs)} is no longer a document in a set of its own: it cannot be turned back`, 409);
     if (left.length !== 1)
       throw new SessionError(`${this.places.display(folder)} holds more than ${basename19(abs)} now (${left.length} items): move the rest out first`, 409, left.slice(0, 10));
-    const to = join23(dirname21(folder), basename19(abs));
+    const to = join24(dirname21(folder), basename19(abs));
     this.places.mayBeASetOrDie(to, true);
     this.placing.refuseExisting(to);
     this.relinkOnMove.renameOrDie(abs, to);
@@ -28262,7 +28493,7 @@ class Sets {
   addFolder(rawPath) {
     const raw = resolve13(rawPath);
     const name = basename19(raw);
-    const abs = join23(this.places.contextForm(dirname21(raw)), name);
+    const abs = join24(this.places.contextForm(dirname21(raw)), name);
     this.places.notOwnPlaceOrDie(raw, 400);
     this.places.notOwnPlaceOrDie(abs, 400);
     if (this.places.nameOrDie(name) !== name)
@@ -28278,7 +28509,7 @@ class Sets {
         throw err;
     }
     if (!shown) {
-      const real = join23(realOr3(parent), name);
+      const real = join24(realOr3(parent), name);
       const inBundle = bundleOf(abs) ?? bundleOf(real);
       if (inBundle)
         throw new SessionError(`${tilde(abs)} is inside the ${inBundle.type.label} ${bundleNameAt(inBundle.root)}: ${outsideMembers(inBundle.type)}`, 409);
@@ -28364,7 +28595,7 @@ class Sidecars {
 
 // src/kit/workspace/session/structure.ts
 import { constants as constants3, existsSync as existsSync9, lstatSync as lstatSync9, readdirSync as readdirSync10, statSync as statSync18 } from "fs";
-import { basename as basename20, dirname as dirname22, extname as extname6, join as join24, resolve as resolve14, sep as sep23 } from "path";
+import { basename as basename20, dirname as dirname22, extname as extname6, join as join25, resolve as resolve14, sep as sep23 } from "path";
 class Structure {
   core;
   places;
@@ -28398,7 +28629,7 @@ class Structure {
     const dir = this.places.destinationOrDie(rawDir);
     const wanted = name === undefined ? "Untitled.md" : this.places.docNameOrDie(name);
     const file = name === undefined || opts.free === true ? this.placing.freeName(dir, wanted, false) : wanted;
-    const abs = join24(dir, file);
+    const abs = join25(dir, file);
     this.placing.refuseExisting(abs);
     if (opts.text !== undefined && Buffer.byteLength(opts.text) > Structure.IMPORT_MAX_BYTES)
       throw new SessionError(`a new document's text is larger than ${Structure.IMPORT_MAX_BYTES / 1024 / 1024} MB: not created`, 400);
@@ -28414,7 +28645,7 @@ class Structure {
     const makesSet = !this.places.coveringEntry(dir) && this.places.isWorkspace(dir);
     const folder = name === undefined ? this.placing.freeName(dir, makesSet ? "New set" : "New folder", true) : this.places.nameOrDie(name);
     this.refuseBundleName(folder, "a new folder");
-    const abs = join24(dir, folder);
+    const abs = join25(dir, folder);
     this.placing.refuseExisting(abs);
     this.places.world.mkdir(abs);
     this.placing.adoptNew(abs);
@@ -28431,14 +28662,14 @@ class Structure {
       throw new SessionError(`a ${type.label} is not made inside the ${holder.type.label} ${bundleNameAt(holder.root)}: make it beside it`, 409);
     const given = name === undefined ? null : this.places.nameOrDie(name);
     const folder = given === null ? this.placing.freeName(dir, `Untitled${type.extension}`, false) : bundleTypeOf(given) === type ? given : fitName(given, type.extension);
-    const abs = join24(dir, folder);
+    const abs = join25(dir, folder);
     this.placing.refuseExisting(abs);
     this.writes.wroteBundle(abs);
     this.places.world.mkdir(abs);
-    this.places.world.writeFile(join24(abs, BUNDLE_INFO), newBundleInfo(type, bundleStem(folder)), {
+    this.places.world.writeFile(join25(abs, BUNDLE_INFO), newBundleInfo(type, bundleStem(folder)), {
       flag: "wx"
     });
-    this.places.world.writeFile(join24(abs, type.main), type.mainTemplate, { flag: "wx" });
+    this.places.world.writeFile(join25(abs, type.main), type.mainTemplate, { flag: "wx" });
     this.placing.adoptNew(abs);
     this.hooks.persist();
     return { path: abs, hash: treeHash(abs) };
@@ -28454,7 +28685,7 @@ class Structure {
     const dir = dirname22(item.abs);
     const ext = item.bundle ? item.bundle.extension : extname6(item.abs);
     const { name, suffix } = copyName(dir, basename20(item.abs), ext);
-    const to = join24(dir, name);
+    const to = join25(dir, name);
     const refused = (e) => new SessionError(`cannot copy ${this.places.display(item.abs)}: ${e.code ?? String(e)}`, 409);
     if (item.bundle) {
       this.writes.wroteBundle(to);
@@ -28467,7 +28698,7 @@ class Structure {
       }
       try {
         for (const name of readdirSync10(item.abs))
-          this.places.world.cp(join24(item.abs, name), join24(to, name), {
+          this.places.world.cp(join25(item.abs, name), join25(to, name), {
             recursive: true,
             errorOnExist: true,
             force: false,
@@ -28482,7 +28713,7 @@ class Structure {
       const info = readBundleInfo(to);
       const title = typeof info?.title === "string" ? info.title : bundleStem(basename20(item.abs));
       if (info !== null)
-        this.places.world.writeFile(join24(to, BUNDLE_INFO), writeBundleInfo(info, item.bundle, { title: `${uncopied(title)}${suffix}` }));
+        this.places.world.writeFile(join25(to, BUNDLE_INFO), writeBundleInfo(info, item.bundle, { title: `${uncopied(title)}${suffix}` }));
     } else {
       this.placing.refuseExisting(to);
       try {
@@ -28508,7 +28739,7 @@ class Structure {
       throw new SessionError(`cannot move ${this.places.display(item.abs)} into itself`, 400);
     if (dirname22(item.abs) === into)
       throw new SessionError(`${this.places.display(item.abs)} is already in that folder`, 400);
-    const to = join24(into, basename20(item.abs));
+    const to = join25(into, basename20(item.abs));
     this.placing.refuseExisting(to);
     const sidecar = item.dir ? null : this.sidecars.sidecarFileOf(item.abs);
     const sidecarTo = sidecar ? sidecarOf(to) : null;
@@ -28553,7 +28784,7 @@ class Structure {
         next += extname6(item.abs);
     } else if (!item.dir && !isDocName(next))
       next += extname6(item.abs) || ".md";
-    const to = join24(dirname22(item.abs), next);
+    const to = join25(dirname22(item.abs), next);
     if (to === item.abs)
       return { path: to, from: item.abs };
     const caseOnly = to.toLowerCase() === item.abs.toLowerCase();
@@ -28590,7 +28821,7 @@ class Structure {
     const before = readBundleInfo(from);
     const titleFrom = typeof before?.title === "string" ? before.title : undefined;
     const titleTo = before === null ? titleFrom : opts.title === null ? undefined : opts.title ?? (exact ? bundleStem(given) : given);
-    const to = join24(dirname22(from), folder);
+    const to = join25(dirname22(from), folder);
     const caseOnly = to !== from && to.toLowerCase() === from.toLowerCase();
     if (to !== from && !caseOnly)
       this.placing.refuseExisting(to);
@@ -28602,7 +28833,7 @@ class Structure {
     }
     if (titleTo !== titleFrom) {
       this.writes.wroteBundle(to);
-      this.places.world.writeFile(join24(to, BUNDLE_INFO), writeBundleInfo(before, type, { title: titleTo }));
+      this.places.world.writeFile(join25(to, BUNDLE_INFO), writeBundleInfo(before, type, { title: titleTo }));
       this.context.rescanAround(to);
       this.context.refreshListed(to);
     }
@@ -28656,7 +28887,7 @@ class Structure {
     if (Buffer.byteLength(text) > Structure.IMPORT_MAX_BYTES)
       throw new SessionError(`${file} is larger than ${Structure.IMPORT_MAX_BYTES / 1024 / 1024} MB: not imported`, 400);
     const dir = into ? this.places.destinationOrDie(into) : this.places.workspaceOrDie();
-    const abs = join24(dir, this.placing.freeName(dir, file, false));
+    const abs = join25(dir, this.placing.freeName(dir, file, false));
     this.places.world.writeFile(abs, text, { flag: "wx" });
     this.placing.adoptNew(abs);
     this.hooks.persist();
@@ -28771,7 +29002,7 @@ class Tasks {
 
 // src/kit/workspace/session/trash.ts
 import { lstatSync as lstatSync10, readdirSync as readdirSync11 } from "fs";
-import { basename as basename21, dirname as dirname23, isAbsolute as isAbsolute14, join as join25, sep as sep24 } from "path";
+import { basename as basename21, dirname as dirname23, isAbsolute as isAbsolute14, join as join26, sep as sep24 } from "path";
 class Trash {
   core;
   places;
@@ -28805,7 +29036,7 @@ class Trash {
       throw new SessionError(`${item.abs} is not on disk`, 404);
     }
     const within = (p, root) => p === root || p.startsWith(root + sep24);
-    const real = join25(realOr3(dirname23(item.abs)), basename21(item.abs));
+    const real = join26(realOr3(dirname23(item.abs)), basename21(item.abs));
     if (!within(real, rootReal(item.entry)))
       throw new SessionError(`${shown} leads outside ${item.entry.label} through a link: delete it in your file manager if you mean to`, 409);
     const holds = (p) => within(p, item.abs) || within(realOr3(p), real);
@@ -28845,7 +29076,7 @@ class Trash {
               truncated = true;
               break walk;
             }
-            const p = join25(at, name);
+            const p = join26(at, name);
             let isDir = false;
             try {
               isDir = lstatSync10(p).isDirectory();
@@ -29298,7 +29529,7 @@ class WorkspaceSession {
   static create(sessionsRoot, app, sessionId = newSessionId(), workspace) {
     checkApp(app);
     checkSessionId(sessionId);
-    if (existsSync11(join26(sessionsRoot, sessionId, "manifest.json")))
+    if (existsSync11(join27(sessionsRoot, sessionId, "manifest.json")))
       throw new SessionError(`session ${sessionId} already exists: restore it instead`, 409);
     const s = new WorkspaceSession(sessionsRoot, app, {
       format: MANIFEST_FORMAT,
@@ -29306,7 +29537,7 @@ class WorkspaceSession {
       appName: app.name,
       createdAt: nowIso(),
       ...hasHomeWorkspace(app) ? {
-        workspace: workspace ? resolve16(workspace) : join26(sessionsRoot, sessionId, IMPORTED_DIR)
+        workspace: workspace ? resolve16(workspace) : join27(sessionsRoot, sessionId, IMPORTED_DIR)
       } : {},
       context: [],
       docs: [],
@@ -29315,7 +29546,7 @@ class WorkspaceSession {
       tasks: [],
       app: { ...app.slot.migrate({}, 0), version: app.slot.version }
     });
-    s.own.mkdir(join26(s.dir, "docs"), { recursive: true });
+    s.own.mkdir(join27(s.dir, "docs"), { recursive: true });
     s.core.pinDir();
     s.persist();
     return s;
@@ -29323,7 +29554,7 @@ class WorkspaceSession {
   static restore(sessionsRoot, app, sessionId, opts = {}) {
     checkApp(app);
     checkSessionId(sessionId);
-    const path = join26(sessionsRoot, sessionId, "manifest.json");
+    const path = join27(sessionsRoot, sessionId, "manifest.json");
     if (!existsSync11(path))
       throw new SessionError(`no saved session ${sessionId}`, 404);
     let raw;
@@ -29335,7 +29566,7 @@ class WorkspaceSession {
     }
     if (raw === null || typeof raw !== "object" || Array.isArray(raw))
       throw new SessionError(`session ${sessionId} has a manifest that is not a JSON object`, 409);
-    const migrateAt = { sessionId, dir: join26(sessionsRoot, sessionId), sessionsRoot };
+    const migrateAt = { sessionId, dir: join27(sessionsRoot, sessionId), sessionsRoot };
     const migrated = runManifestMigrate(app.migrateManifest, raw, migrateAt, (reason) => {
       throw new SessionError(migrateRefusal(app.name, sessionId, reason), 409);
     });
@@ -29360,7 +29591,7 @@ class WorkspaceSession {
     if (migrated.migration)
       report.manifestMigrated = {
         ...migrated.migration.note !== undefined ? { note: migrated.migration.note } : {},
-        kept: join26(sessionsRoot, sessionId, PRE_MIGRATE_FILE)
+        kept: join27(sessionsRoot, sessionId, PRE_MIGRATE_FILE)
       };
     m.app = migrateSlot(app, m.app, sessionId, report);
     let droppedWorkspace = false;
@@ -29374,13 +29605,13 @@ class WorkspaceSession {
       }
     } else if (typeof m.workspace !== "string" || m.workspace === "") {
       const first = m.context[0]?.root;
-      m.workspace = first !== undefined && overlapOf(first, m.context) === null ? first : join26(sessionsRoot, sessionId, IMPORTED_DIR);
+      m.workspace = first !== undefined && overlapOf(first, m.context) === null ? first : join27(sessionsRoot, sessionId, IMPORTED_DIR);
       report.workspaceDefaulted = m.workspace;
     }
     const s = new WorkspaceSession(sessionsRoot, app, m);
     s.restoreReport = report;
     s.setAppHome(opts.appHome);
-    s.own.mkdir(join26(s.dir, "docs"), { recursive: true });
+    s.own.mkdir(join27(s.dir, "docs"), { recursive: true });
     s.core.pinDir();
     s.settleOwnPlaceSets(report);
     for (const e of s.core.m.context)
@@ -29443,13 +29674,13 @@ class WorkspaceSession {
   }
   static listSaved(sessionsRoot) {
     try {
-      return readdirSync12(sessionsRoot).filter((id) => existsSync11(join26(sessionsRoot, id, "manifest.json")));
+      return readdirSync12(sessionsRoot).filter((id) => existsSync11(join27(sessionsRoot, id, "manifest.json")));
     } catch {
       return [];
     }
   }
   keepDroppedWorkspace(folder) {
-    if (realOr3(folder) === realOr3(join26(this.dir, IMPORTED_DIR)))
+    if (realOr3(folder) === realOr3(join27(this.dir, IMPORTED_DIR)))
       return;
     if (notAddedWhole(folder, this.sessionsRoot) !== null)
       return;
@@ -29548,7 +29779,7 @@ class WorkspaceSession {
     const own = this.places.ownPlaces;
     const out = [];
     this.core.m.context = this.core.m.context.filter((e) => {
-      const paths = e.membership === "mirrored" ? [e.root] : [e.root, ...e.nodes.map((n) => join26(e.root, n.rel))];
+      const paths = e.membership === "mirrored" ? [e.root] : [e.root, ...e.nodes.map((n) => join27(e.root, n.rel))];
       const inside = paths.map((p) => inOwnPlaces(p, own)).find((w) => w !== null);
       if (inside) {
         out.push({ label: e.label, root: e.root, outcome: "dropped", why: inside });
@@ -30259,7 +30490,7 @@ function createWorkspaceDaemon(opts) {
   const platform = opts.platform ?? process.platform;
   const timeoutS = opts.timeoutS ?? 1800;
   const sessionId = opts.restore ?? newSessionId();
-  const dir = join27(opts.sessionsRoot, sessionId);
+  const dir = join28(opts.sessionsRoot, sessionId);
   const mode = opts.surface?.distDir ? resolveMode(opts.surface.distDir) : "dev";
   let resolveDone;
   const done = new Promise((r) => {
@@ -30329,7 +30560,7 @@ function createWorkspaceDaemon(opts) {
   async function boot() {
     const devIndex = mode === "dev" ? await opts.surface?.devIndex?.() : undefined;
     const routes = devIndex ? { "/": devIndex } : {};
-    if (opts.restore && existsSync13(join27(opts.sessionsRoot, checkSessionId(opts.restore))))
+    if (opts.restore && existsSync13(join28(opts.sessionsRoot, checkSessionId(opts.restore))))
       lockOrRefuse();
     const session = opts.restore ? WorkspaceSession.restore(opts.sessionsRoot, app, opts.restore, {
       ...opts.appHome !== undefined ? { appHome: opts.appHome } : {}
@@ -30342,7 +30573,7 @@ function createWorkspaceDaemon(opts) {
       session.setLinkCheck(opts.linkCheck);
     if (opts.appHome !== undefined)
       session.setAppHome(opts.appHome);
-    const prefsFile = join27(dirname27(opts.sessionsRoot), "prefs.json");
+    const prefsFile = join28(dirname27(opts.sessionsRoot), "prefs.json");
     const userHome = homeDir();
     const zenity = platform === "linux" ? Bun.which("zenity") : null;
     const hasPicker = opts.pick !== undefined || pickerCommand(platform, "folder", "", zenity) !== null;
@@ -30474,102 +30705,17 @@ function createWorkspaceDaemon(opts) {
       reveal: revealPath,
       pick: (kind, prompt, defaultName) => pickGuarded(kind, prompt, defaultName)
     };
-    const watchers = new Map;
-    const pending = new Map;
-    let contextChanged = null;
-    let contextChangedSince = 0;
-    const cueContextChanged = () => {
-      if (contextChanged)
-        clearTimeout(contextChanged);
-      else
-        contextChangedSince = performance.now();
-      const capLeft = contextChangedSince + CONTEXT_CHANGED_MAX_WAIT_MS - performance.now();
-      contextChanged = setTimeout(() => {
-        contextChanged = null;
-        if (core.closed())
-          return;
-        send({ op: "context.changed" });
-        pruneImageThumbs();
-        refreshAppView();
-      }, Math.max(0, Math.min(CONTEXT_CHANGED_SETTLE_MS, capLeft)));
-      contextChanged.unref?.();
-    };
-    const pruneImageThumbs = () => {
-      try {
-        pruneThumbs(session.dir, session.imageStamps());
-      } catch {}
-    };
-    const onFs = (abs, inContext = true) => {
-      if (inContext)
-        cueContextChanged();
-      const t = pending.get(abs);
-      if (t)
-        clearTimeout(t);
-      pending.set(abs, setTimeout(() => {
-        pending.delete(abs);
-        let evs = [];
-        try {
-          evs = session.onFileEvents(abs);
-        } catch (e) {
-          process.stderr.write(`${app.name}: watcher: ${e}
-`);
-        }
-        for (const ev of evs)
-          handleFileEvent(ev);
-        const prev = rechecks.get(abs);
-        if (prev)
-          clearTimeout(prev);
-        rechecks.set(abs, setTimeout(() => {
-          rechecks.delete(abs);
-          if (core.closed())
-            return;
-          try {
-            for (const gone of session.originalsUnder(abs))
-              handleFileEvent(gone);
-          } catch (e) {
-            process.stderr.write(`${app.name}: watcher: ${e}
-`);
-          }
-        }, MISSING_RECHECK_MS));
-      }, WATCH_SETTLE_MS));
-    };
-    const rechecks = new Map;
-    let resync = null;
-    const resyncSoon = () => {
-      if (resync)
-        clearTimeout(resync);
-      resync = setTimeout(() => {
-        resync = null;
-        if (!core.closed())
-          syncWatchers();
-      }, CONTEXT_CHANGED_SETTLE_MS);
-      resync.unref();
-    };
-    const syncWatchers = () => {
-      const want = new Map(session.watchRoots().map((r) => [`${r.recursive ? "R" : "F"}:${r.watch}>${r.path}`, r]));
-      for (const [key, w] of watchers)
-        if (!want.has(key)) {
-          w.close();
-          watchers.delete(key);
-        }
-      for (const [key, r] of want) {
-        if (watchers.has(key))
-          continue;
-        try {
-          const inContext = r.path !== session.docsDir;
-          const w = (opts.watch ?? watch)(r.watch, { recursive: r.recursive }, (_event, name) => {
-            if (name && !r.recursive && r.entryId && name.toString() === "_meta")
-              resyncSoon();
-            if (name)
-              onFs(join27(r.path, name.toString()), inContext && !isDotPath(name.toString()));
-            else if (r.entryId)
-              onFs(r.path, inContext);
-          });
-          w.on("error", () => {});
-          watchers.set(key, w);
-        } catch {}
-      }
-    };
+    const watching = createWatching({
+      core,
+      session,
+      opts,
+      app,
+      refreshAppView,
+      line,
+      announce,
+      docName
+    });
+    const { syncWatchers, pruneImageThumbs, handleFileEvent, announceOutside, tellInvalidJson } = watching;
     const activeOf = (doc) => {
       const slug = doc ?? session.openDocSlug;
       if (!slug)
@@ -30579,113 +30725,6 @@ function createWorkspaceDaemon(opts) {
         return { doc: v.slug, version: v.active, path: session.activePath(v.slug) };
       } catch {
         return null;
-      }
-    };
-    const announceOutside = (doc, version, path, preservedAs, preservedPath) => {
-      emit("version.created", {
-        doc,
-        version: preservedAs,
-        fromVersion: version,
-        by: "agent",
-        path: preservedPath,
-        preserved: true
-      });
-      announce(`v${version} of ${docName(doc)} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`, { fact: "active.outside", doc, version, path, preservedAs, preservedPath }, `v${version} of ${doc} is the active version and was written from outside the editor. That text is kept as v${preservedAs}; the active version keeps your text. Agent edits belong in a new version (version-new).`);
-    };
-    const tellInvalidJson = (doc, version) => {
-      let p;
-      let view;
-      try {
-        p = session.jsonProblemOf(doc, version);
-        view = session.doc(doc);
-      } catch {
-        return;
-      }
-      if (!p)
-        return;
-      const { name } = view;
-      const path = view.versions.find((v) => v.n === version)?.path ?? "";
-      emit("system", {
-        text: `v${version} of ${name} is not valid JSON (${describeJsonProblem(p)}). Save, and your activate and merge, refuse it until it parses: fix ${path}.`,
-        fact: "json.invalid",
-        doc,
-        version,
-        path,
-        line: p.line,
-        column: p.column,
-        problem: p.problem
-      });
-    };
-    const handleFileEvent = (ev) => {
-      switch (ev.kind) {
-        case "version.changed":
-          send({
-            op: "version.text",
-            doc: ev.doc,
-            version: ev.version,
-            text: ev.text,
-            origin: "remote"
-          });
-          broadcastState();
-          tellInvalidJson(ev.doc, ev.version);
-          return;
-        case "version.created":
-          emit("version.created", {
-            doc: ev.doc,
-            version: ev.version,
-            by: "agent",
-            path: ev.path,
-            adopted: true,
-            ...ev.renamedFrom !== undefined ? { renamedFrom: ev.renamedFrom } : {}
-          });
-          line(ev.renamedFrom !== undefined ? `A file written directly as v${ev.renamedFrom} of ${docName(ev.doc)} reused a number that was already taken, so it is kept as v${ev.version} (${ev.path}).` : `v${ev.version} of ${docName(ev.doc)} appeared (written directly to ${ev.path})`);
-          tellInvalidJson(ev.doc, ev.version);
-          return;
-        case "active.outside": {
-          announceOutside(ev.doc, ev.version, ev.path, ev.preservedAs, ev.preservedPath);
-          tellInvalidJson(ev.doc, ev.preservedAs);
-          return;
-        }
-        case "original.reloaded":
-          send({
-            op: "version.text",
-            doc: ev.doc,
-            version: ev.version,
-            text: ev.text,
-            origin: "remote"
-          });
-          announce(`${session.display(ev.original)} changed on disk: reloaded (you had no unsaved edits).`, {
-            fact: "original.reloaded",
-            doc: ev.doc
-          }, `${ev.original} changed on disk: reloaded (you had no unsaved edits).`);
-          return;
-        case "original.conflict":
-          announce(`${session.display(ev.original)} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`, { fact: "original.conflict", doc: ev.doc }, `${ev.original} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`);
-          return;
-        case "original.missing":
-          announce(ev.folder ? `${session.display(ev.original)} is gone from disk, and so is its folder (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save makes the folder and the file again only when asked.` : `${session.display(ev.original)} is gone from disk (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save recreates the file only when asked.`, { fact: "original.missing", doc: ev.doc, original: ev.original, folder: ev.folder });
-          return;
-        case "original.back":
-          announce(`${session.display(ev.original)} is back on disk, as it was.`, {
-            fact: "original.back",
-            doc: ev.doc,
-            original: ev.original
-          });
-          return;
-        case "tree":
-          broadcastState();
-          return;
-        case "bundle": {
-          send({ op: "bundle.changed", path: ev.path, file: ev.file });
-          emit("system", {
-            text: `${session.display(ev.file)} changed on disk, in ${session.display(ev.path)}.`,
-            fact: "bundle.changed",
-            path: ev.path,
-            file: ev.file
-          }, { wake: false });
-          broadcastState();
-          return;
-        }
       }
     };
     const trashFn = opts.trash ?? (underTest() ? async () => {
@@ -31428,7 +31467,7 @@ function createWorkspaceDaemon(opts) {
       }
       try {
         const at = session.shownFolderOrDie(surfacePath(dir));
-        reply({ op: "fs.same", dir, name, ...await sameFileAt(join27(at, name), size, sha256) });
+        reply({ op: "fs.same", dir, name, ...await sameFileAt(join28(at, name), size, sha256) });
       } catch (e) {
         reply({ op: "error", message: messageOf(e) });
       }
@@ -32788,9 +32827,7 @@ function createWorkspaceDaemon(opts) {
     });
     const boundPort = server.port;
     unwindBoot = () => {
-      for (const w of watchers.values())
-        w.close();
-      watchers.clear();
+      watching.closeWatchers();
       try {
         removePointer(app.name, sessionId, { tmp: opts.tmp });
       } catch {}
@@ -32924,17 +32961,7 @@ function createWorkspaceDaemon(opts) {
         if (a.timer)
           clearTimeout(a.timer);
       arrivals.clear();
-      for (const w of watchers.values())
-        w.close();
-      watchers.clear();
-      for (const t of pending.values())
-        clearTimeout(t);
-      for (const t of rechecks.values())
-        clearTimeout(t);
-      if (contextChanged)
-        clearTimeout(contextChanged);
-      if (resync)
-        clearTimeout(resync);
+      watching.stop();
       pruneImageThumbs();
       try {
         await engine.abortAll();
@@ -33022,7 +33049,7 @@ async function runWorkspaceDaemon(argv, build, name = "workspace") {
 
 // src/scriptorium/backend/kit/app.ts
 import { lstatSync as lstatSync11 } from "fs";
-import { join as join28, resolve as resolve17 } from "path";
+import { join as join29, resolve as resolve17 } from "path";
 function hiddenLists(slot) {
   const h = slot.hidden;
   if (h === null || typeof h !== "object" || Array.isArray(h))
@@ -33034,7 +33061,7 @@ function hiddenLists(slot) {
   return out;
 }
 function scriptoriumHome(env = process.env) {
-  return resolve17(env.SCRIPTORIUM_HOME ?? join28(homeDir(), ".scriptorium"));
+  return resolve17(env.SCRIPTORIUM_HOME ?? join29(homeDir(), ".scriptorium"));
 }
 function migrateWriteRefusal(at) {
   const dir = onDisk(at.dir);
@@ -33042,13 +33069,13 @@ function migrateWriteRefusal(at) {
   if (dir === root || !within(dir, root))
     return `its folder ${at.dir} leads outside the sessions folder (to ${dir}): it is converted only where it is`;
   try {
-    if (lstatSync11(join28(at.dir, "manifest.json")).nlink > 1)
+    if (lstatSync11(join29(at.dir, "manifest.json")).nlink > 1)
       return "its manifest is a hard link to a file elsewhere: copy the session folder, do not link it";
   } catch {}
   return null;
 }
 function sessionsRoot(env = process.env) {
-  return join28(scriptoriumHome(env), "sessions");
+  return join29(scriptoriumHome(env), "sessions");
 }
 var scriptoriumApp = {
   name: "scriptorium",
@@ -33067,7 +33094,7 @@ var scriptoriumApp = {
 
 // src/scriptorium/backend/kit/convert.ts
 import { readdirSync as readdirSync13, realpathSync as realpathSync7, statSync as statSync21 } from "fs";
-import { basename as basename24, dirname as dirname28, isAbsolute as isAbsolute18, join as join29, sep as sep27 } from "path";
+import { basename as basename24, dirname as dirname28, isAbsolute as isAbsolute18, join as join30, sep as sep27 } from "path";
 var isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 var WORKSPACE_ENTRY_ID = "c-workspace";
 function isShippedManifest(raw) {
@@ -33165,7 +33192,7 @@ function doc(d, at, sessionDir) {
   const versions = list2(d.versions, `${at}.versions`).map((v, j) => version(v, `${at}.versions[${j}]`));
   if (versions.length === 0)
     throw unconvertible(`\`${at}.versions\` is empty: the document has no text`);
-  const nextVersion = Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...versions.map((v) => v.n + 1), highestOnDisk(join29(sessionDir, "docs", slug)) + 1);
+  const nextVersion = Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...versions.map((v) => v.n + 1), highestOnDisk(join30(sessionDir, "docs", slug)) + 1);
   return {
     slug,
     name: str(d.name, `${at}.name`),
@@ -33183,7 +33210,7 @@ function doc(d, at, sessionDir) {
   };
 }
 function versionAt(path, sessionDir) {
-  const docsDir = join29(sessionDir, "docs") + sep27;
+  const docsDir = join30(sessionDir, "docs") + sep27;
   if (!path.startsWith(docsDir))
     return null;
   const m = /^([^/\\]+)[/\\]v(\d+)(?:\.[^/\\]*)?$/.exec(path.slice(docsDir.length));
@@ -33442,7 +33469,7 @@ function writtenBackDoc(d, at, sessionDir, count) {
   return {
     ...d,
     versions: vs,
-    nextVersion: Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...vs.map((v, j) => num(v.n, `${at}.versions[${j}].n`) + 1), highestOnDisk(join29(sessionDir, "docs", slug)) + 1),
+    nextVersion: Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...vs.map((v, j) => num(v.n, `${at}.versions[${j}].n`) + 1), highestOnDisk(join30(sessionDir, "docs", slug)) + 1),
     notes: notes.map((n, j) => {
       if (!shippedNote(n))
         return n;
@@ -33640,7 +33667,7 @@ var hideVerbs = {
 
 // src/scriptorium/backend/kit/links.ts
 import { existsSync as existsSync15 } from "fs";
-import { basename as basename26, dirname as dirname29, extname as extname8, join as join30, normalize as normalize2, sep as sep28 } from "path";
+import { basename as basename26, dirname as dirname29, extname as extname8, join as join31, normalize as normalize2, sep as sep28 } from "path";
 
 // src/scriptorium/backend/kit/fieldRefs.ts
 var EXTERNAL = /^[a-z][a-z0-9+.-]*:/i;
@@ -33701,7 +33728,7 @@ var stem2 = (p) => basename26(p, extname8(p));
 function gitRootOf(dir) {
   let at = dir;
   for (;; ) {
-    if (existsSync15(join30(at, ".git")))
+    if (existsSync15(join31(at, ".git")))
       return at;
     const up = dirname29(at);
     if (up === at)
@@ -33737,7 +33764,7 @@ function wikiFormsResolver(repoRoot = gitRootOf) {
       if (!roots.has(root))
         roots.set(root, repoRoot(root));
       const repo = roots.get(root) ?? null;
-      return repo === null ? undefined : [normalize2(join30(repo, target))];
+      return repo === null ? undefined : [normalize2(join31(repo, target))];
     }
     const inSet = (d) => d.path.startsWith(root + sep28);
     const m = named(documents());
@@ -33951,11 +33978,11 @@ function setKey(text, key, value) {
 
 // src/scriptorium/backend/kit/gitRoot.ts
 import { existsSync as existsSync16 } from "fs";
-import { dirname as dirname30, join as join31 } from "path";
+import { dirname as dirname30, join as join32 } from "path";
 function gitRootOf2(dir) {
   let at = dir;
   for (;; ) {
-    if (existsSync16(join31(at, ".git")))
+    if (existsSync16(join32(at, ".git")))
       return at;
     const up = dirname30(at);
     if (up === at)
@@ -34322,7 +34349,7 @@ var daemonApp = {
 };
 var HERE = import.meta.dir;
 function kitLauncher(here = HERE, env = process.env) {
-  const cli = join32(here, "..", "scripts", "cli.ts");
+  const cli = join33(here, "..", "scripts", "cli.ts");
   if (!existsSync17(cli))
     return;
   const home = env.SCRIPTORIUM_HOME ? [`SCRIPTORIUM_HOME=${scriptoriumHome(env)}`] : [];
@@ -34332,8 +34359,8 @@ function withLauncher(app) {
   const launcher = kitLauncher();
   return launcher ? { ...app, launcher } : app;
 }
-var DIST_DIR = join32(HERE, "..", "dist");
-var FROM_SOURCE = HERE.endsWith(join32("src", "scriptorium", "backend", "kit"));
+var DIST_DIR = join33(HERE, "..", "dist");
+var FROM_SOURCE = HERE.endsWith(join33("src", "scriptorium", "backend", "kit"));
 function frameSurface() {
   return {
     distDir: DIST_DIR,
