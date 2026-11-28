@@ -50,7 +50,6 @@ import { type At, NoteAtSelection } from "../chat/NoteAtSelection.tsx";
 import { badgeFor } from "../chat/WaitingBadge.tsx";
 import { CentreDock } from "../context/centreDock.tsx";
 import { textKey } from "../context/daemonClient.ts";
-import { carriesRows, readRowDrag } from "../context/rowDrag.ts";
 import { useWorkspace } from "../context/workspace.ts";
 import { bundleOf } from "../lib/bundles.ts";
 import { cn } from "../lib/cn.ts";
@@ -87,11 +86,7 @@ import type {
   DiffSide,
   DocumentProfile,
   DocView,
-  DroppedLink,
   EmbedView,
-  HeadingOffer,
-  LinkHeadings,
-  LinkTargets,
   ShowTarget,
 } from "../workspace/protocol";
 import { ActiveVersionToast } from "./ActiveVersionToast.tsx";
@@ -104,36 +99,12 @@ import {
   NothingToCompare,
   nothingToCompare,
 } from "./CompareView.tsx";
-import {
-  DocumentView,
-  type EditorHandle,
-  editorOffset,
-  type ImageArrival,
-  type RowArrival,
-  type SelectionReport,
-} from "./DocumentView.tsx";
+import { DocumentView, type EditorHandle, type SelectionReport } from "./DocumentView.tsx";
 import type { EmbedSource } from "./embeds.tsx";
 import type { FrontmatterChips } from "./FrontmatterHeader.tsx";
-import {
-  clipboardImages,
-  droppedEmbed,
-  embedFor,
-  embedsText,
-  isImageLike,
-  pastedImageName,
-} from "./imagePaste.ts";
 import { LinkPicker } from "./LinkPicker.tsx";
 import { rawLinkAct } from "./linkClick.ts";
-import {
-  insertionGuard,
-  insideLinkProblem,
-  type LinkKind,
-  type LinkRequest,
-  type LinkTracker,
-  linkInsertion,
-  linkTextProblem,
-  typedFrom,
-} from "./linkInsert.ts";
+import { type LinkRequest, linkInsertion } from "./linkInsert.ts";
 import { MarkdownView } from "./MarkdownView.tsx";
 import type { InlineToken } from "./markdownMode.ts";
 import { NewVersionDialog, type VersionIntent } from "./NewVersionDialog.tsx";
@@ -164,23 +135,14 @@ import { profileFor } from "./profileHeader.ts";
 import { lineAt } from "./projection.ts";
 import { isReader, readerAct, readerStaysLoud } from "./reader.ts";
 import type { InlineWidget } from "./rendered.ts";
-import { applyChanges, minimalChange, type TextChange } from "./text.ts";
+import { applyChanges } from "./text.ts";
+import { useDocumentDrops } from "./useDocumentDrops.ts";
 import { useDocumentMenu } from "./useDocumentMenu.ts";
 import { useFocusMode } from "./useFocusMode.ts";
+import { type LinkVia, useLinkWriting } from "./useLinkWriting.ts";
+import { useSaveRevert } from "./useSaveRevert.ts";
 import { VersionMenu, versionSummary } from "./VersionMenu.tsx";
 import { ViewBoundary } from "./ViewBoundary.tsx";
-
-/** Which view a link picker writes through. */
-type LinkVia = "editor" | "rendered";
-/** A rendered view's tracked range. */
-type RenderedTracked = { from: number; to: number };
-
-/** `pos` after `c`, leaning right (1) or left (-1) when the change touches it. */
-function mapThrough(pos: number, c: TextChange, assoc: 1 | -1): number {
-  if (pos < c.from) return pos;
-  if (pos > c.to) return pos + c.insert.length - (c.to - c.from);
-  return assoc < 0 ? c.from : c.from + c.insert.length;
-}
 
 /** A problem's words as a sentence: ended with a full stop unless they end already. */
 const sentence = (s: string) => (/[.?!]$/.test(s) ? s : `${s}.`);
@@ -556,8 +518,6 @@ export function DocumentPane({
   const [linking, setLinking] = useState<
     (LinkRequest & { initialQuery: string; via: LinkVia }) | null
   >(null);
-  const [linkTargets, setLinkTargets] = useState<LinkTargets | null>(null);
-  const [linkFailure, setLinkFailure] = useState<string | null>(null);
   /**
    * The JSON document whose problem is shown: its Save was just refused, or a
    * version that does not parse was just made active (opened or activated).
@@ -703,65 +663,17 @@ export function DocumentPane({
   const onFlush = () => {
     if (slug) flushText(slug);
   };
-  /**
-   * JSON that does not parse is not saved. Checked here, against the editor's
-   * own text (ahead of the daemon's while typing), so the problem is shown
-   * beside the editor rather than as a refusal; the daemon checks again and
-   * refuses on its own. The unsaved text stays where it is, to be fixed.
-   */
-  const refuseJson = (): boolean => {
-    if (!doc || !isJson) return false;
-    const now = editorHandle.current?.text() ?? shown;
-    const problem = now === undefined ? null : jsonProblem(now);
-    if (!problem) return false;
-    setJsonRefused({ slug: doc.slug, why: "save", problem, seen: shown });
-    return true;
-  };
-  const onSave = () => {
-    // A missing file is saved only from its banner, which says what Save would make.
-    if (!doc || doc.missing) return;
-    if (formatView) prepareSave.current?.();
-    flushText(doc.slug);
-    if (refuseJson()) return;
-    send({ op: "save", doc: doc.slug });
-  };
-  const onRevert = () => {
-    if (!doc) return;
-    // Revert discards unsaved work: a write still in its pause is dropped, not
-    // sent after the revert to land on top of the file's text. Pressing Revert
-    // takes focus from whatever had it, and a view that writes when focus
-    // leaves (a board's note card being typed in) queues one just now. The
-    // client drops it as it sends the revert.
-    send({ op: "revert", doc: doc.slug });
-  };
-  /** Save over a missing original: the human's explicit choice, the folder included. */
-  const onRecreate = () => {
-    if (!doc?.missing) return;
-    flushText(doc.slug);
-    if (refuseJson()) return;
-    send({ op: "save", doc: doc.slug, recreate: doc.missing });
-  };
-  // ⌘S belongs to the pane, not to the editor's focus: in the rendered view, and
-  // with focus anywhere else on the page, no editor is there to claim it, and the
-  // browser's own Save Page dialog opened. The raw editor keeps its own binding
-  // (it flushes its buffer first) and marks the key as taken, so one press is
-  // one save. Here it saves what the Save button would: a document with
-  // unsaved changes, while the session is live.
-  const saveKey = useRef(onSave);
-  saveKey.current = onSave;
-  const dirtyNow = useRef(false);
-  dirtyNow.current = !!doc?.dirty && daemon.connection !== "ended";
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "s" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)
-        return;
-      if (e.defaultPrevented) return;
-      e.preventDefault();
-      if (dirtyNow.current) saveKey.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  // ── Save and Revert (`useSaveRevert.ts`) ──────────────────────────────
+  const { onSave, onRevert, onRecreate } = useSaveRevert({
+    daemon,
+    doc,
+    isJson,
+    shown,
+    editorHandle,
+    formatView,
+    prepareSave,
+    setJsonRefused,
+  });
   const onClose = () => doc && send({ op: "doc.close", doc: doc.slug });
   const onSelect = (s: SelectionReport) => {
     if (!doc) return;
@@ -777,100 +689,30 @@ export function DocumentPane({
   const canLink = !!doc && !isJson && daemon.connection !== "ended" && showing !== "compare";
   const editorMounted = showing === "raw" || showing === "split";
 
-  // The rendered view's own tracking: with no editor to map a range through,
-  // the pane maps it through each change to the text it shows.
-  const renderedTrackers = useRef(new Set<RenderedTracked>());
-  const shownBefore = useRef(shown);
-  useEffect(() => {
-    const prev = shownBefore.current;
-    shownBefore.current = shown;
-    if (prev === undefined || shown === undefined) return;
-    const c = minimalChange(prev, shown);
-    if (!c) return;
-    for (const t of renderedTrackers.current) {
-      t.from = mapThrough(t.from, c, 1);
-      t.to = mapThrough(t.to, c, -1);
-    }
-  }, [shown]);
-  const trackRendered = (from: number, to: number): LinkTracker => {
-    const t: RenderedTracked = { from, to };
-    renderedTrackers.current.add(t);
-    return {
-      range: () => ({ from: t.from, to: Math.max(t.from, t.to) }),
-      release: () => {
-        renderedTrackers.current.delete(t);
-      },
-    };
-  };
-  /** Links written in the rendered view since the raw editor last mounted, for its undo. */
-  const replay = useRef<{ slug: string; base: string; changes: TextChange[] } | null>(null);
-
-  /** An existing link in the way of one written at `from`..`to`: see `insideLinkProblem`. */
-  const linkPlaceProblem = (via: LinkVia, from: number, to: number): string | null => {
-    const t = via === "rendered" ? shown : editorHandle.current?.text();
-    return t === undefined ? null : insideLinkProblem(t, from, to);
-  };
-  const askLink = (r: LinkRequest, via: LinkVia = "editor") => {
-    if (!canLink) {
-      r.track.release();
-      return;
-    }
-    // A selection that cannot be one link is refused before the picker opens,
-    // rather than written as markdown that does not render as a link; so is a
-    // caret or a selection inside an existing link, which would nest one link
-    // in another.
-    const problem =
-      r.kind === "wrap" ? (linkTextProblem(r.quote) ?? linkPlaceProblem(via, r.from, r.to)) : null;
-    if (problem) {
-      r.track.release();
-      w.announce(r.from === r.to ? "Can't link here" : "Can't link this selection", problem);
-      return;
-    }
-    // Keys typed after `](` or `[[` before the picker opened are its first query.
-    const range = r.track.range();
-    const initialQuery =
-      r.kind !== "wrap" && range
-        ? (editorHandle.current?.text() ?? "").slice(typedFrom(r.kind, range), range.to)
-        : "";
-    setNoteAt(null);
-    setLinking({ ...r, initialQuery, via });
-  };
-  /**
-   * Add link from the right-click menu. With the editor mounted, offsets and
-   * quote are read from it, as the shortcut does; in the rendered view alone,
-   * from the text it shows, which is what its selection was mapped onto.
-   */
-  const askLinkAt = (at: { from: number; to: number; x: number; y: number }) => {
-    const ed = editorMounted ? editorHandle.current : null;
-    if (ed) {
-      // Both views' right-clicks say the daemon's count; the editor holds each
-      // CRLF once.
-      const from = shown === undefined ? at.from : editorOffset(shown, at.from);
-      const to = shown === undefined ? at.to : editorOffset(shown, at.to);
-      askLink({
-        kind: "wrap",
-        ...at,
-        from,
-        to,
-        quote: ed.text().slice(from, to),
-        track: ed.track("wrap", from, to),
-      });
-      return;
-    }
-    if (shown === undefined) return;
-    askLink(
-      {
-        kind: "wrap",
-        ...at,
-        quote: shown.slice(at.from, at.to),
-        track: trackRendered(at.from, at.to),
-      },
-      "rendered",
-    );
-  };
-  // Whatever ends the picker (a choice, a close, another document, the session
-  // ending) stops its range being tracked.
-  useEffect(() => () => linking?.track.release(), [linking]);
+  // The rest of the section (`useLinkWriting.ts`).
+  const {
+    shownBefore,
+    replay,
+    askLink,
+    askLinkAt,
+    linkTargets,
+    linkFailure,
+    headingsFor,
+    closeLink,
+    chooseLink,
+  } = useLinkWriting({
+    w,
+    daemon,
+    doc,
+    slug,
+    shown,
+    editorHandle,
+    canLink,
+    editorMounted,
+    linking,
+    setLinking,
+    setNoteAt,
+  });
 
   // ── the right-click menu (`useDocumentMenu.ts`) ─────────────────────────
   const { openMenu, noteRefusalAt, menuLinkRefusal, menuEdits } = useDocumentMenu({
@@ -883,26 +725,7 @@ export function DocumentPane({
     canLink,
   });
 
-  // The targets are asked for each time the picker opens, so a document added a
-  // moment ago is there and the relations are the ones in use now.
   const { request } = daemon;
-  const linkingOpen = linking !== null;
-  useEffect(() => {
-    if (!linkingOpen || slug === undefined) return;
-    let current = true;
-    setLinkTargets(null);
-    setLinkFailure(null);
-    request({ op: "link.targets", doc: slug })
-      .then((frame) => {
-        if (current) setLinkTargets(frame as unknown as LinkTargets);
-      })
-      .catch((e: unknown) => {
-        if (current) setLinkFailure(e instanceof Error ? e.message : String(e));
-      });
-    return () => {
-      current = false;
-    };
-  }, [linkingOpen, slug, request]);
   // What links here, for the foot of the rendered view. Asked for when the
   // document changes and again whenever the snapshot does (an edit or a save in
   // another document can add or remove one), a beat later so a burst of
@@ -1079,112 +902,10 @@ export function DocumentPane({
       heading: line,
     });
   };
-  /** The link picker's second step: one document's headings, asked for when wanted. */
-  const headingsFor = async (path: string): Promise<HeadingOffer[]> => {
-    if (slug === undefined) return [];
-    const frame = (await daemon.request({
-      op: "link.headings",
-      doc: slug,
-      path,
-    })) as unknown as LinkHeadings;
-    return frame.headings;
-  };
   const openBacklink = (b: BacklinkView) => {
     const at = { from: b.from, to: b.to };
     if (w.openAt) w.openAt(b.source, at);
     else send({ op: "open", path: b.source });
-  };
-  // The session ending, or the view the picker writes through going, closes it:
-  // nothing could be written.
-  const linkVia = linking?.via;
-  useEffect(() => {
-    if (
-      !canLink ||
-      (linkVia === "editor" && !editorMounted) ||
-      (linkVia === "rendered" && editorMounted)
-    )
-      setLinking(null);
-  }, [canLink, linkVia, editorMounted]);
-  /**
-   * Closing without a choice. In `complete` and `wiki` the picker took the
-   * keystrokes that followed the trigger, so what is in its search box goes
-   * into the text where they would have landed: `[link](http`, Escape, keeps
-   * `http`.
-   */
-  const closeLink = (query: string) => {
-    const l = linking;
-    setLinking(null);
-    const ed = editorHandle.current;
-    const range = l?.track.range();
-    if (l && ed && range && l.kind !== "wrap") {
-      const start = typedFrom(l.kind, range);
-      if (ed.text().slice(start, range.to) !== query)
-        ed.replaceRange(start, range.to, query, insertionGuard(l.kind, range, ""));
-    }
-    ed?.focus();
-  };
-  const chooseLink = (
-    kind: LinkKind,
-    quote: string,
-    insert: string,
-    l: LinkRequest & { via: LinkVia },
-  ) => {
-    setLinking(null);
-    if (l.via === "rendered") {
-      chooseRendered(quote, insert, l);
-      return;
-    }
-    const ed = editorHandle.current;
-    const range = l.track.range();
-    // Through the editor, as the human's own edit: the daemon client writes it
-    // to the active version like any keystroke.
-    const ok =
-      !!ed &&
-      !!range &&
-      (kind !== "wrap" || range.to - range.from === quote.length) &&
-      ed.replaceRange(range.from, range.to, insert, insertionGuard(kind, range, quote));
-    if (!ok) {
-      ed?.focus();
-      w.announce(
-        "Link not added",
-        "The text changed while the picker was open. Select it and try again.",
-      );
-    }
-  };
-
-  /**
-   * The rendered view's write: the same guard (the selection must still stand
-   * at its mapped range), then the whole text through `writeText`, sent at once.
-   * The change is kept for the raw editor's undo history.
-   */
-  const chooseRendered = (quote: string, insert: string, l: LinkRequest) => {
-    const range = l.track.range();
-    const now = shownBefore.current;
-    if (
-      !doc ||
-      !range ||
-      now === undefined ||
-      range.to - range.from !== quote.length ||
-      now.slice(range.from, range.to) !== quote
-    ) {
-      w.announce(
-        "Link not added",
-        "The text changed while the picker was open. Select it and try again.",
-      );
-      return;
-    }
-    const change = { from: range.from, to: range.to, insert };
-    const next = applyChanges(now, [change]);
-    if (!writeText(doc, doc.active, next)) {
-      w.announce("Link not added", "Only the active version can be edited.");
-      return;
-    }
-    flushText(doc.slug);
-    const r = replay.current;
-    replay.current =
-      r && r.slug === doc.slug && applyChanges(r.base, r.changes) === now
-        ? { ...r, changes: [...r.changes, change] }
-        : { slug: doc.slug, base: now, changes: [change] };
   };
 
   // ── an app's offer of text for the top (`textOffer`) ─────────────────────
@@ -1231,153 +952,15 @@ export function DocumentPane({
     })();
   };
 
-  // ── images pasted or dropped in (kit-image-paste) ────────────────────────
-  // Each file is sent to the daemon, which writes it into `images/` beside the
-  // document and answers with the path to embed. The embeds then go in at the
-  // tracked range as ONE edit through the editor, so one Undo takes them all
-  // back; the files stay, and the link check lists any nothing links to or embeds. A
-  // refusal (too large, SVG, not an image inside) is a quiet notice, and no
-  // embed is written for it.
-  const { importImage } = daemon;
-  const takeImages = (r: ImageArrival) => {
-    if (!doc || isJson || daemon.connection === "ended") {
-      r.track.release();
-      return;
-    }
-    const docPath = doc.original;
-    const at = new Date();
-    void (async () => {
-      const embeds: string[] = [];
-      const refused: string[] = [];
-      /** Images the import settings would have converted, but left as they came, and why. */
-      const left: string[] = [];
-      for (const f of r.files) {
-        const name = r.how === "paste" ? pastedImageName(at, f.type) : f.name;
-        const got = await importImage(f, { doc: docPath, how: r.how, name });
-        if (got.ok && got.href) {
-          embeds.push(embedFor(got.path, got.href));
-          if (got.kept && got.note)
-            left.push(`${r.how === "paste" ? "The pasted image" : f.name} was ${got.note}.`);
-        } else
-          refused.push(
-            `${r.how === "paste" ? "The pasted image" : f.name} was not added: ${got.ok ? "the workspace gave no path for it" : got.error}`,
-          );
-      }
-      const range = r.track.range();
-      r.track.release();
-      if (embeds.length > 0) {
-        const ed = editorHandle.current;
-        const insert = embedsText(embeds);
-        // The selection a paste replaces must still be there; when it is not,
-        // the embeds go in after where it was, replacing nothing.
-        const ok =
-          !!ed &&
-          !!range &&
-          (ed.replaceRange(range.from, range.to, insert, { at: range.from, text: r.quote }) ||
-            ed.replaceRange(range.to, range.to, insert));
-        if (!ok)
-          w.announce(
-            embeds.length === 1 ? "Image saved, not embedded" : "Images saved, not embedded",
-            "The editor closed while they were sent. They are in the images folder beside the document; embed them from the link picker.",
-          );
-      }
-      if (refused.length > 0)
-        w.announce(
-          refused.length === r.files.length
-            ? r.files.length === 1
-              ? "Image not added"
-              : "Images not added"
-            : "Some images not added",
-          refused.join(" "),
-        );
-      if (left.length > 0)
-        w.announce(
-          left.length === 1 ? "Image not converted" : "Images not converted",
-          left.join(" "),
-        );
-    })();
-  };
-  // ── rows dragged in from the sidebar (kit-tree-drag-into-document) ────────
-  // The daemon says what each row writes: an image in reach is embedded,
-  // relative to the document, its sidecar title as the alt; one in another
-  // part of the context is refused in words. Nothing is copied or moved. The
-  // embeds go in at the drop point as ONE edit, so one Undo takes them back.
-  // A document row writes a link to it, its title as the text (the user's
-  // choice, 2026-10-06), by the same rules. A folder or a set writes nothing.
-  const takeRows = (r: RowArrival) => {
-    const paths = r.rows
-      .filter((row) => row.kind === "image" || row.kind === "document")
-      .map((row) => row.path);
-    if (!doc || isJson || daemon.connection === "ended" || paths.length === 0) {
-      r.track.release();
-      return;
-    }
-    const onlyImages = r.rows.every((row) => row.kind !== "document");
-    const notEmbedded = (n: number) =>
-      onlyImages ? (n === 1 ? "Image not embedded" : "Images not embedded") : "Not inserted";
-    request({ op: "link.drop", doc: doc.slug, paths })
-      .then((frame) => {
-        const { links } = frame as unknown as { links: DroppedLink[] };
-        const range = r.track.range();
-        r.track.release();
-        const embeds: string[] = [];
-        const refused: string[] = [];
-        for (const l of links) {
-          if ("refused" in l) refused.push(l.refused);
-          else embeds.push(droppedEmbed(l));
-        }
-        if (embeds.length > 0) {
-          const ed = editorHandle.current;
-          if (!ed || !range || !ed.replaceRange(range.from, range.to, embedsText(embeds)))
-            w.announce(
-              notEmbedded(embeds.length),
-              onlyImages
-                ? "The editor closed before the embed could go in. Drop the image again."
-                : "The editor closed before the text could go in. Drop it again.",
-            );
-        }
-        if (refused.length > 0) w.announce(notEmbedded(refused.length), refused.join(" "));
-      })
-      .catch((e: unknown) => {
-        r.track.release();
-        w.announce(notEmbedded(paths.length), e instanceof Error ? e.message : String(e));
-      });
-  };
-  /**
-   * An image pasted or dropped on the rendered view: refused with a hint. It is
-   * for reading, and pastes no text either; the caret that says where an embed
-   * goes is the raw editor's. Taking the drop also keeps the browser from
-   * leaving the app to show the file.
-   */
-  const hintRaw = () =>
-    w.announce(
-      "Paste images in the raw view",
-      "The rendered view is for reading. Put the caret in the raw text (Raw, or the left half of Split) where the image belongs, and paste or drop it there.",
-    );
-  const renderedImageEvents = canLink
-    ? {
-        onPaste: (e: React.ClipboardEvent) => {
-          if (clipboardImages(e.clipboardData).length === 0) return;
-          e.preventDefault();
-          hintRaw();
-        },
-        onDragOver: (e: React.DragEvent) => {
-          if (Array.from(e.dataTransfer.types).includes("Files") || carriesRows(e.dataTransfer))
-            e.preventDefault();
-        },
-        onDrop: (e: React.DragEvent) => {
-          // An image row from the sidebar is hinted at as a dropped image file is.
-          if (carriesRows(e.dataTransfer)) {
-            e.preventDefault();
-            if (readRowDrag(e.dataTransfer)?.some((r) => r.kind === "image")) hintRaw();
-            return;
-          }
-          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-          e.preventDefault();
-          if (Array.from(e.dataTransfer.files).some(isImageLike)) hintRaw();
-        },
-      }
-    : {};
+  // ── images pasted or dropped in, rows dragged in (`useDocumentDrops.ts`) ──
+  const { takeImages, takeRows, renderedImageEvents } = useDocumentDrops({
+    w,
+    daemon,
+    doc,
+    isJson,
+    editorHandle,
+    canLink,
+  });
 
   const stats = useDebouncedStats(shown);
   const now = useNow();
