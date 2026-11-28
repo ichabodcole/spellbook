@@ -94,7 +94,7 @@ export function createWatching(n: WatchingNeeds) {
    */
   const pruneImageThumbs = () => {
     try {
-      pruneThumbs(session.dir, session.imageStamps());
+      pruneThumbs(session.dir, session.media.imageStamps());
     } catch {
       /* a cache: the next prune tries again */
     }
@@ -109,7 +109,7 @@ export function createWatching(n: WatchingNeeds) {
         pending.delete(abs);
         let evs: FileEvent[] = [];
         try {
-          evs = session.onFileEvents(abs);
+          evs = session.reconcile.onFileEvents(abs);
         } catch (e) {
           process.stderr.write(`${app.name}: watcher: ${e}\n`);
         }
@@ -125,7 +125,7 @@ export function createWatching(n: WatchingNeeds) {
             rechecks.delete(abs);
             if (core.closed()) return;
             try {
-              for (const gone of session.originalsUnder(abs)) handleFileEvent(gone);
+              for (const gone of session.reconcile.originalsUnder(abs)) handleFileEvent(gone);
             } catch (e) {
               process.stderr.write(`${app.name}: watcher: ${e}\n`);
             }
@@ -148,7 +148,9 @@ export function createWatching(n: WatchingNeeds) {
   };
   const syncWatchers = () => {
     const want = new Map(
-      session.watchRoots().map((r) => [`${r.recursive ? "R" : "F"}:${r.watch}>${r.path}`, r]),
+      session.contextPart
+        .watchRoots()
+        .map((r) => [`${r.recursive ? "R" : "F"}:${r.watch}>${r.path}`, r]),
     );
     for (const [key, w] of watchers)
       if (!want.has(key)) {
@@ -207,11 +209,11 @@ export function createWatching(n: WatchingNeeds) {
    * chat: the human has not asked for it and may never activate it.
    */
   const tellInvalidJson = (doc: string, version: number) => {
-    let p: ReturnType<typeof session.jsonProblemOf>;
+    let p: ReturnType<typeof session.documents.jsonProblemOf>;
     let view: DocView;
     try {
-      p = session.jsonProblemOf(doc, version);
-      view = session.doc(doc);
+      p = session.documents.jsonProblemOf(doc, version);
+      view = session.views.doc(doc);
     } catch {
       return;
     }
@@ -276,7 +278,7 @@ export function createWatching(n: WatchingNeeds) {
           origin: "remote",
         });
         announce(
-          `${session.display(ev.original)} changed on disk: reloaded (you had no unsaved edits).`,
+          `${session.places.display(ev.original)} changed on disk: reloaded (you had no unsaved edits).`,
           {
             fact: "original.reloaded",
             doc: ev.doc,
@@ -286,7 +288,7 @@ export function createWatching(n: WatchingNeeds) {
         return;
       case "original.conflict":
         announce(
-          `${session.display(ev.original)} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`,
+          `${session.places.display(ev.original)} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`,
           { fact: "original.conflict", doc: ev.doc },
           `${ev.original} changed on disk while you have unsaved edits. Save overwrites it with yours; Revert takes the file's version.`,
         );
@@ -294,13 +296,13 @@ export function createWatching(n: WatchingNeeds) {
       case "original.missing":
         announce(
           ev.folder
-            ? `${session.display(ev.original)} is gone from disk, and so is its folder (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save makes the folder and the file again only when asked.`
-            : `${session.display(ev.original)} is gone from disk (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save recreates the file only when asked.`,
+            ? `${session.places.display(ev.original)} is gone from disk, and so is its folder (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save makes the folder and the file again only when asked.`
+            : `${session.places.display(ev.original)} is gone from disk (deleted or moved outside the app). The text and its versions are still here: Close puts it away, and Save recreates the file only when asked.`,
           { fact: "original.missing", doc: ev.doc, original: ev.original, folder: ev.folder },
         );
         return;
       case "original.back":
-        announce(`${session.display(ev.original)} is back on disk, as it was.`, {
+        announce(`${session.places.display(ev.original)} is back on disk, as it was.`, {
           fact: "original.back",
           doc: ev.doc,
           original: ev.original,
@@ -316,7 +318,7 @@ export function createWatching(n: WatchingNeeds) {
         emit(
           "system",
           {
-            text: `${session.display(ev.file)} changed on disk, in ${session.display(ev.path)}.`,
+            text: `${session.places.display(ev.file)} changed on disk, in ${session.places.display(ev.path)}.`,
             fact: "bundle.changed",
             path: ev.path,
             file: ev.file,
