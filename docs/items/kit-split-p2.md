@@ -5,7 +5,7 @@ description:
   "The document menu moves to useDocumentMenu.ts, the menu only: the link
   picker's state stays with the link section."
 status: stable
-lifecycle: backlog
+lifecycle: active
 id: 01a20f86-9ca3-744e-8fe9-41bc09ef7b2d
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
