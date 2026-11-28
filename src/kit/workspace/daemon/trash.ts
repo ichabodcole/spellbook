@@ -52,10 +52,10 @@ export function createTrash(n: TrashNeeds) {
   let trashing = false;
   /** Move one path to the Trash for the human, and say so in the chat and on the log. */
   const trashForHuman = async (raw: string): Promise<string> => {
-    const pre = session.trashPreview(surfacePath(raw));
+    const pre = session.trash.trashPreview(surfacePath(raw));
     // Named before anything moves: once gone, a loose file's entry is too,
     // and it would be named by its whole path.
-    const sidecarShown = pre.sidecar ? session.display(pre.sidecar) : null;
+    const sidecarShown = pre.sidecar ? session.places.display(pre.sidecar) : null;
     // One at a time: a second click while the first runs is refused, not queued.
     if (trashing) throw new SessionError("a move to the Trash is already running", 409);
     trashing = true;
@@ -76,8 +76,9 @@ export function createTrash(n: TrashNeeds) {
     } finally {
       trashing = false;
     }
-    const r = session.trashed(pre.path);
-    if (pre.sidecar && sidecarLeft === null) r.docs.push(...session.trashed(pre.sidecar).docs);
+    const r = session.trash.trashed(pre.path);
+    if (pre.sidecar && sidecarLeft === null)
+      r.docs.push(...session.trash.trashed(pre.sidecar).docs);
     syncWatchers();
     const described = sidecarShown
       ? sidecarLeft === null
@@ -117,7 +118,7 @@ export function createTrash(n: TrashNeeds) {
     } finally {
       trashing = false;
     }
-    session.trashed(path);
+    session.trash.trashed(path);
   };
 
   return {

@@ -62,18 +62,22 @@ export function createSaving(n: SavingNeeds) {
   const activate = (doc: string | undefined, version: number, by: "human" | "agent") => {
     // Another version active: a rewrite of the old one is nothing its edits rebase onto.
     if (doc !== undefined) forgetRewrite(doc);
-    const r = session.activate({ doc, version, ...(by === "agent" ? { json: "refuse" } : {}) });
+    const r = session.documents.activate({
+      doc,
+      version,
+      ...(by === "agent" ? { json: "refuse" } : {}),
+    });
     recordSwitch(r.slug, r.previous, by);
-    const view = session.doc(r.slug);
+    const view = session.views.doc(r.slug);
     const path = view.versions.find((v) => v.n === version)?.path ?? null;
     send({
       op: "version.text",
       doc: r.slug,
       version,
-      text: session.readVersion(r.slug, version).text,
+      text: session.documents.readVersion(r.slug, version).text,
       origin: "load",
     });
-    const m = session.addMessage({
+    const m = session.chats.addMessage({
       from: "system",
       type: "info",
       text: `${by === "agent" ? "Agent" : "You"} made v${version} of ${docName(r.slug)} active (was v${r.previous}).`,
@@ -86,7 +90,7 @@ export function createSaving(n: SavingNeeds) {
   /** The slug a version delete is about, resolved the way the session resolves it. */
   const slugOf = (doc: string | undefined): string => {
     const want = doc ?? session.openDocSlug ?? "";
-    return session.findDoc(want)?.slug ?? want;
+    return session.documents.findDoc(want)?.slug ?? want;
   };
   const mayDeleteVersion = async (
     doc: string | undefined,
@@ -96,7 +100,7 @@ export function createSaving(n: SavingNeeds) {
     // The kit's own checks first (the document and version exist, and the
     // version is not active): its message wins, and the app's hook is never
     // asked about a delete that could not happen anyway.
-    const slug = session.checkDeletable({ doc, version });
+    const slug = session.documents.checkDeletable({ doc, version });
     const check = opts.hooks?.beforeVersionDelete;
     if (!check) return;
     const r = await check(slug, version, ctx, { by });
@@ -172,16 +176,16 @@ export function createSaving(n: SavingNeeds) {
     rev?: number,
     from?: import("bun").ServerWebSocket<unknown>,
   ) => {
-    const r = session.edit(doc, version, text);
+    const r = session.documents.edit(doc, version, text);
     if (from) relayEdit(from, doc, version, text, rev);
     else if (rev !== undefined)
       send({ op: "version.text", doc, version, text, origin: "remote", rev });
     if (r.preserved) {
-      const d = session.doc(doc);
+      const d = session.views.doc(doc);
       announceOutside(
         d.slug,
         version,
-        session.activePath(d.slug) ?? "",
+        session.documents.activePath(d.slug) ?? "",
         r.preserved.n,
         r.preserved.path,
       );
@@ -193,15 +197,15 @@ export function createSaving(n: SavingNeeds) {
    * The human's edit to a version that is no longer active: the switch
    * overtook it in the client's pause, which only the human's own switch can
    * prevent (its client sends the edit first). The edit is saved where it was
-   * typed, or kept as a version of its own (`session.editLeft`), and the
-   * human is told in the chat. The agent is not: nothing on its tail asks it
-   * to act, and the version it moved to is untouched.
+   * typed, or kept as a version of its own (`session.documents.editLeft`),
+   * and the human is told in the chat. The agent is not: nothing on its tail
+   * asks it to act, and the version it moved to is untouched.
    */
   const editLeft = (doc: string, version: number, text: string, by: "human" | "agent") => {
-    const r = session.editLeft(doc, version, text);
-    const d = session.findDoc(doc);
+    const r = session.documents.editLeft(doc, version, text);
+    const d = session.documents.findDoc(doc);
     if (!d) return;
-    const name = `v${version} of ${session.display(d.original)}`;
+    const name = `v${version} of ${session.places.display(d.original)}`;
     const why = r.kept === "changed" ? "changed" : "was deleted";
     // The human's own switch (a key typed after the click, before the switch
     // was seen) is said as theirs; the agent's names the agent.
@@ -213,7 +217,7 @@ export function createSaving(n: SavingNeeds) {
         : r.kept === null
           ? `Your last edit was saved to ${name} before you switched to v${d.active}.`
           : `Your last edit to ${name} was kept as v${r.saved}, because v${version} ${why} after you switched to v${d.active}.`;
-    session.addMessage({ from: "system", type: "info", text: said });
+    session.chats.addMessage({ from: "system", type: "info", text: said });
     broadcastState();
   };
 

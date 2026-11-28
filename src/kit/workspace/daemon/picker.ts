@@ -126,7 +126,7 @@ export function createPicker(n: PickerNeeds) {
           });
           return;
         }
-        const named = kept.map((p) => session.namedAsContext(p));
+        const named = kept.map((p) => session.places.namedAsContext(p));
         reply(ws, { op: "chosen", paths: named, cancelled: named.length === 0 });
         return;
       }
