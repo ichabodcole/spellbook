@@ -6,7 +6,7 @@ description:
   useAgentPointing.ts and useTextOffer.ts, leaving DocumentPane under 1,200
   lines.
 status: stable
-lifecycle: backlog
+lifecycle: active
 id: 01a20f86-9eeb-768a-9a3b-a930a5770fbe
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }

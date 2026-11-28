@@ -112,3 +112,4 @@ _Written at close._
 - chore/kit-split-p5 (landed 2026-11-28)
 - chore/kit-split-d4 (landed 2026-11-28)
 - chore/kit-split-d5 (open)
+- chore/kit-split-p6 (open)
