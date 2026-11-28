@@ -5,7 +5,7 @@ description:
   Switching versions and the edit relay, trash for the human, and the native
   picker move to daemon/saving.ts, trash.ts and picker.ts.
 status: stable
-lifecycle: backlog
+lifecycle: active
 id: 01a20f86-9403-76cd-89dc-719d7a681d99
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
