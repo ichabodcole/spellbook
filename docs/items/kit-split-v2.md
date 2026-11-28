@@ -4,7 +4,7 @@ title: Move verbs.ts's daemon client out
 description:
   Finding and calling the daemon moves to verbs/client.ts, importing nothing
   verbs.ts doesn't import today.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9762-74d4-84d2-19ea1beab608
 kind: chore

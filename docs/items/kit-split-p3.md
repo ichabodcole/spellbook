@@ -4,7 +4,7 @@ title: Move DocumentPane's link writing, save and revert, and drops out
 description:
   Link writing, save and revert, and images pasted and rows dragged in move to
   useLinkWriting.ts, useSaveRevert.ts and useDocumentDrops.ts.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9d34-7505-8584-99229c1dac75
 kind: chore

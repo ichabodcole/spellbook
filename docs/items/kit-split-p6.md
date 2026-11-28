@@ -5,7 +5,7 @@ description:
   Compare, the agent's pointing and the text offer move to useCompare.ts,
   useAgentPointing.ts and useTextOffer.ts, leaving DocumentPane under 1,200
   lines.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9eeb-768a-9a3b-a930a5770fbe
 kind: chore

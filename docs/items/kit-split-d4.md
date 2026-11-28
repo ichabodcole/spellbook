@@ -4,7 +4,7 @@ title: Move the daemon's watching out
 description:
   The watchers, settle and recheck timers and file-event handling move to
   daemon/watching.ts, with the order of rescans and catch-up unchanged.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9375-710c-b28b-4829dedf0d82
 kind: chore

@@ -5,7 +5,7 @@ description:
   The daemon's sockets, event log, emit and state broadcast move to
   daemon/core.ts and its view state to daemon/views.ts, and their session calls
   move onto the session's parts.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9259-7734-ab81-7e643acba754
 kind: chore

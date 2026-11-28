@@ -4,7 +4,7 @@ title: Take yaml off the CLI's start path
 description:
   verbs.ts imports docExtensions and isDocName from lib/docFormat.ts instead of
   tree.ts, so no CLI verb loads yaml, and the start-path test locks that in.
-status: draft
+status: stable
 lifecycle: ready
 id: 01a20f86-9f7d-76f4-b901-2c5fdc2e76a6
 kind: chore

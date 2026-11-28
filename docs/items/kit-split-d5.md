@@ -4,7 +4,7 @@ title: Move the daemon's saving, trash and picker out
 description:
   Switching versions and the edit relay, trash for the human, and the native
   picker move to daemon/saving.ts, trash.ts and picker.ts.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9403-76cd-89dc-719d7a681d99
 kind: chore

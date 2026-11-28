@@ -4,7 +4,7 @@ title: Move the daemon's prefs, presence and messages out
 description:
   Prefs, the held selection and the agent's presence, and the chat on the tail
   move to daemon/prefs.ts, presence.ts and messages.ts.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-92e8-76b7-b412-f3139ad48ab3
 kind: chore

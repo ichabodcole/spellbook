@@ -4,7 +4,7 @@ title: Move the daemon's incoming images out
 description:
   Images coming in, arrivals and addPaths move to daemon/imagesIn.ts, with the
   arrival settle timer kept beside lastImport and the arrivals map.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9492-7558-a068-a13f044e77c7
 kind: chore

@@ -2,7 +2,7 @@
 type: item
 title: Move DocumentPane's reader mode out
 description: Reader mode's rendered reads move to useRenderedReads.ts.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9e5b-775d-b927-06e28f08bf78
 kind: chore

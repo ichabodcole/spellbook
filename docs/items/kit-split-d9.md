@@ -5,7 +5,7 @@ description:
   handleClientOp's cases by topic, the agent commands and the HTTP server move
   to daemon/surfaceOps/*, agentOps.ts and http.ts, and server.ts is left as the
   shell under 1,200 lines.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-95ae-7357-8026-a46b53bb5192
 kind: chore

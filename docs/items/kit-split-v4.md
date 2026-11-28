@@ -5,7 +5,7 @@ description:
   The 39 rows of ROWS move to verbs/rows/session.ts, chat.ts, notes.ts,
   structure.ts and reading.ts, split at the same verbs as Story Studio's, with
   every verb's help unchanged.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9891-71c1-ad6c-33ddf2b2261e
 kind: chore

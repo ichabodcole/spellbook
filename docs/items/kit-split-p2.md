@@ -4,7 +4,7 @@ title: Move DocumentPane's document menu out
 description:
   "The document menu moves to useDocumentMenu.ts, the menu only: the link
   picker's state stays with the link section."
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9ca3-744e-8fe9-41bc09ef7b2d
 kind: chore

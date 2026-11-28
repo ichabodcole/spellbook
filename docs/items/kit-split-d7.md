@@ -5,7 +5,7 @@ description:
   Structure, following links after a move and pushAppAct move to
   daemon/structure.ts, linkFollow.ts and appWork.ts, with move, relink and
   follow in today's order.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-951f-75e7-bfc1-38f3fd29845e
 kind: chore

@@ -4,7 +4,7 @@ title: Move DocumentPane's header into PaneHeader.tsx
 description:
   The pane's header and its controls move to PaneHeader.tsx, rendering exactly
   as today.
-status: draft
+status: stable
 lifecycle: backlog
 id: 01a20f86-9dc7-71e7-9c8f-bf60ff08a8ac
 kind: chore
