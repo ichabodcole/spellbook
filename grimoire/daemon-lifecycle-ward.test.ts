@@ -211,11 +211,20 @@ function daemons(): Backend[] {
   // population would lose a per-session daemon that holds sockets and writes
   // a pointer, and clause 1 (the one whose last violation was a real bug)
   // would stop looking at Scriptorium's daemon.
+  // Its code is `server.ts` and the parts the kit split moved out of it
+  // (`daemon/*.ts`): the prefs write this clause counted moved to
+  // `daemon/prefs.ts` at D3.
   const kitDaemon = join(srcRoot, "kit", "workspace", "server.ts");
+  const kitParts = join(srcRoot, "kit", "workspace", "daemon");
+  const partFiles = [...new Glob("*.ts").scanSync(kitParts)]
+    .filter((f) => !f.endsWith(".test.ts"))
+    .sort();
   out.push({
     spell: "kit-workspace",
     file: "src/kit/workspace/server.ts",
-    code: stripComments(readFileSync(kitDaemon, "utf8")),
+    code: [kitDaemon, ...partFiles.map((f) => join(kitParts, f))]
+      .map((f) => stripComments(readFileSync(f, "utf8")))
+      .join("\n"),
   });
   return out.sort((a, b) => a.file.localeCompare(b.file));
 }

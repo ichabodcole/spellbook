@@ -494,6 +494,10 @@ export const DAEMON_TIERS: Record<string, number> = {
   // Tier 1: the kernel and the views (D2).
   core: 1,
   views: 1,
+  // Tier 2: the prefs, presence and the chat on the tail (D3).
+  prefs: 2,
+  presence: 2,
+  messages: 2,
 };
 
 /** The kernel: it imports no part, only tier 0. */

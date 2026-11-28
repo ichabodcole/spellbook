@@ -191,10 +191,6 @@ const GLOBALS = new Set(["globalThis", "global", "self", "window"]);
  * a manifest or a set names.
  */
 const ALLOWED: Record<string, { uses: number; why: string }> = {
-  "src/kit/workspace/server.ts::writeFileAtomic": {
-    uses: 1,
-    why: "the daemon's prefs file, `<sessions root>/../prefs.json`: a path fixed at boot, never from a request; its keys are capped",
-  },
   "src/kit/workspace/server.ts::unlinkSync": {
     uses: 1,
     why: "the daemon's own empty log at a clean close, the `--log` path its own `open` gave it",
@@ -222,6 +218,10 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   "src/kit/workspace/server.ts::Bun…spawn": {
     uses: 1,
     why: "the native file picker (`pickerCommand`, an argv with no shell): it only chooses a path; it writes none",
+  },
+  "src/kit/workspace/daemon/prefs.ts::writeFileAtomic": {
+    uses: 1,
+    why: "the daemon's prefs file, `<sessions root>/../prefs.json`: a path fixed at boot, never from a request; its keys are capped (moved from server.ts at D3)",
   },
   "src/kit/workspace/daemon/views.ts::Bun…spawn": {
     uses: 1,
