@@ -1,15 +1,15 @@
 // @bun
 // src/scriptorium/backend/cli.ts
-import { existsSync as existsSync4, readFileSync as readFileSync6 } from "fs";
-import { dirname as dirname5, join as join7 } from "path";
+import { existsSync as existsSync5, readFileSync as readFileSync7 } from "fs";
+import { dirname as dirname6, join as join8 } from "path";
 
 // src/scriptorium/backend/kit/cli.ts
 import { resolve as resolve6 } from "path";
 
 // src/kit/workspace/verbs.ts
 import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3, unlinkSync as unlinkSync3 } from "fs";
-import { basename as basename2, dirname as dirname4, join as join5, resolve as resolve3 } from "path";
+import { existsSync as existsSync4, mkdirSync as mkdirSync2, readdirSync as readdirSync4, readFileSync as readFileSync6, statSync as statSync4, unlinkSync as unlinkSync3 } from "fs";
+import { basename as basename2, dirname as dirname5, join as join6, resolve as resolve3 } from "path";
 
 // src/kit/cli/registry.ts
 import { parseArgs } from "util";
@@ -1500,9 +1500,194 @@ function notAddedWhole(path, sessionsRoot, appHome) {
   return null;
 }
 
+// src/kit/workspace/verbs/client.ts
+import { existsSync as existsSync2, readdirSync as readdirSync3, readFileSync as readFileSync4, statSync as statSync2 } from "fs";
+import { dirname as dirname3, join as join4 } from "path";
+var READ_OPS = new Set([
+  "diff",
+  "notes",
+  "search",
+  "backlinks",
+  "link.check",
+  "graph",
+  "profiles",
+  "profile",
+  "profile.check",
+  "relations",
+  "doctor"
+]);
+function writesSession(msg, appReads = []) {
+  if (msg.op === "image.settings")
+    return ["format", "quality", "maxSide"].some((k) => msg[k] !== undefined);
+  return !READ_OPS.has(msg.op) && !appReads.includes(msg.op);
+}
+function daemonRefused(what, status, data) {
+  const kind = status === 400 ? "usage" : status === 404 ? "not_found" : status === 409 ? "conflict" : "internal";
+  const body = data ?? {};
+  const choices = Array.isArray(body.choices) ? body.choices.map(String) : undefined;
+  const hint = typeof body.hint === "string" ? body.hint : undefined;
+  die(typeof body.error === "string" ? body.error : `${what} failed (HTTP ${status})`, kind, {
+    ...hint ? { hint } : {},
+    ...choices ? { choices } : {},
+    ...data !== null && data !== undefined ? { server: data } : {}
+  });
+}
+function createCliClient(opts) {
+  const app = opts.app.name;
+  function restorable() {
+    const dir = opts.sessionsRoot();
+    try {
+      return readdirSync3(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync2(join4(dir, e.name, "manifest.json"))).map((e) => ({ id: e.name, at: statSync2(join4(dir, e.name, "manifest.json")).mtimeMs })).sort((a, b) => b.at - a.at).map((e) => e.id);
+    } catch {
+      return [];
+    }
+  }
+  function endedBy(id) {
+    try {
+      const m = JSON.parse(readFileSync4(join4(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
+      return typeof m.ended?.by === "string" ? m.ended.by : undefined;
+    } catch {
+      return;
+    }
+  }
+  function newestSession() {
+    const r = readLastOpened(dirname3(opts.sessionsRoot()));
+    if (r.kind === "none")
+      return restorable()[0];
+    const why = r.kind === "untrusted" ? r.why : existsSync2(join4(opts.sessionsRoot(), r.id, "manifest.json")) ? null : `it names session ${r.id}, which is no longer saved here`;
+    if (why === null && r.kind === "ok")
+      return r.id;
+    const ids = restorable();
+    return die(`the newest ${app} session is unknown: the record of the last one started (${join4(dirname3(opts.sessionsRoot()), LAST_OPENED)}) cannot be trusted: ${why}`, "not_found", {
+      hint: ids.length === 0 ? "no session is saved here: run `open <path>`" : "name one with --session (the saved sessions are the choices); opening or restoring a session records it again",
+      choices: ids.slice(0, 10)
+    });
+  }
+  function readSession(session) {
+    if (session !== undefined && !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(session))
+      die(`"${session}" is not a session id`, "usage", {
+        hint: "a session id is the session_id that `open` printed"
+      });
+    const id = session ?? newestSession();
+    if (id === undefined)
+      return null;
+    try {
+      return readPointer(app, id, opts.discovery);
+    } catch (e) {
+      return die(e instanceof Error ? e.message : String(e), "internal");
+    }
+  }
+  function noSession(session) {
+    const ids = restorable();
+    const id = session ?? newestSession();
+    if (id === undefined)
+      return {
+        message: `no running ${app} session`,
+        extra: { hint: "no session has been opened yet: run `open <path>`" }
+      };
+    if (!ids.includes(id))
+      return {
+        message: `no ${app} session ${id} is saved here (${opts.sessionsRoot()})`,
+        extra: {
+          hint: ids.length === 0 ? "no session has been saved here yet: run `open <path>`" : "pass --session one of the saved sessions, or drop it for the most recent",
+          choices: ids.slice(0, 10)
+        }
+      };
+    if (endedBy(id) === "human")
+      return {
+        message: `the human ended session ${id}`,
+        extra: {
+          hint: `the human ended this session on purpose; do not reopen it unless they ask. If they ask: \`open --restore ${id}\``
+        }
+      };
+    return {
+      message: `no running ${app} session ${id}`,
+      extra: {
+        hint: `no daemon is running for session ${id}, but its work is on disk: bring it back with \`open --restore ${id}\``,
+        choices: [id]
+      }
+    };
+  }
+  function requireSession(session) {
+    const found = readSession(session);
+    const s = found !== null && pidAlive(found.pid) ? found : null;
+    if (!s) {
+      const { message, extra } = noSession(session);
+      die(message, "not_found", extra);
+    }
+    return s;
+  }
+  async function api(port, method, path, body, extraHeaders = {}) {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: body !== undefined ? { "content-type": "application/json", ...extraHeaders } : extraHeaders,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {}
+    return { status: res.status, data };
+  }
+  function foldersOf(id) {
+    try {
+      const m = JSON.parse(readFileSync4(join4(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
+      return (m.context ?? []).flatMap((e) => typeof e.root === "string" ? [e.root] : []);
+    } catch {
+      return [];
+    }
+  }
+  function refuseAmbiguousWrite() {
+    const root = opts.sessionsRoot();
+    const live = livePointers(app, opts.discovery).filter((p) => existsSync2(join4(root, p.session_id, "manifest.json")));
+    if (live.length < 2)
+      return;
+    const ids = live.map((p) => p.session_id);
+    const which = ids.map((id) => {
+      const folders = foldersOf(id);
+      return `${id} (${folders.length > 0 ? folders.join(", ") : "no folders"})`;
+    }).join("; ");
+    die(`${live.length} ${app} sessions are running, so a write with no --session could land in another one: name yours`, "usage", {
+      token: "ambiguous_session",
+      hint: `pass --session <id> with your session's id (the session_id \`open\` printed, and your tail's grounding line), on every write. Live, newest first: ${which}`,
+      choices: ids
+    });
+  }
+  async function postCmd(session, msg, o = {}) {
+    const writes = writesSession(msg, opts.readOps);
+    if (session === undefined && writes)
+      refuseAmbiguousWrite();
+    const s = requireSession(session);
+    const named = (data) => writes ? { ...data, session: s.session_id } : data;
+    let status;
+    let data;
+    try {
+      ({ status, data } = await api(s.port, "POST", "/cmd", msg, o.presence === false ? { [NOT_PRESENCE_HEADER]: "1" } : {}));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+      if (msg.op === "close" && (code === "ECONNRESET" || message.includes("ECONNRESET")))
+        return named({ ok: true });
+      throw err;
+    }
+    if (status !== 200)
+      daemonRefused(msg.op, status, data);
+    return data !== null && typeof data === "object" && !Array.isArray(data) ? named(data) : data;
+  }
+  return {
+    restorable,
+    endedBy,
+    newestSession,
+    readSession,
+    requireSession,
+    api,
+    postCmd
+  };
+}
+
 // src/kit/workspace/verbs/parse.ts
-import { existsSync as existsSync2, readFileSync as readFileSync4, realpathSync as realpathSync2, statSync as statSync2 } from "fs";
-import { dirname as dirname3, join as join4, resolve as resolve2, sep as sep2 } from "path";
+import { existsSync as existsSync3, readFileSync as readFileSync5, realpathSync as realpathSync2, statSync as statSync3 } from "fs";
+import { dirname as dirname4, join as join5, resolve as resolve2, sep as sep2 } from "path";
 
 // src/kit/wire/stdinPeek.ts
 import { fstatSync } from "fs";
@@ -1635,7 +1820,7 @@ async function versionBody(flags) {
           hint: "drop the pipe, or pass --stdin instead of --body-file to use the piped text"
         });
       try {
-        text = readFileSync4(file, "utf8");
+        text = readFileSync5(file, "utf8");
       } catch (e) {
         const code = e && typeof e === "object" && "code" in e ? String(e.code) : "unreadable";
         return die(`${verb}: --body-file ${file} cannot be read (${code})`, "not_found");
@@ -1718,14 +1903,14 @@ function callerNamed(argv, e) {
   return false;
 }
 function docArg(token) {
-  if (token.includes("/") || existsSync2(resolve2(token)))
+  if (token.includes("/") || existsSync3(resolve2(token)))
     return resolve2(token);
   return token;
 }
 function pathArg(token, verb) {
   if (token === "~" || token.startsWith("~/")) {
-    const meant = token === "~" ? homeDir() : join4(homeDir(), token.slice(2));
-    const here = existsSync2(resolve2(token)) ? `; for the ${resolve2(token)} here, write ./${token}` : "";
+    const meant = token === "~" ? homeDir() : join5(homeDir(), token.slice(2));
+    const here = existsSync3(resolve2(token)) ? `; for the ${resolve2(token)} here, write ./${token}` : "";
     die(`${verb}: "${token}" arrived with its ~ unexpanded (quoted, or from a script): nothing was done`, "usage", {
       hint: `write the full path (${meant}), or leave the ~ unquoted for the shell to expand${here}`
     });
@@ -1737,7 +1922,7 @@ function contextPaths(pos, verb = "add") {
   for (const p of paths) {
     let st;
     try {
-      st = statSync2(p);
+      st = statSync3(p);
     } catch {
       die(`no such file or folder: ${p}`, "not_found");
     }
@@ -1761,7 +1946,7 @@ function defaultWorkspace(paths, cwd) {
       return p;
     }
   };
-  const folders = paths.filter((p) => statSync2(p).isDirectory()).map(real);
+  const folders = paths.filter((p) => statSync3(p).isDirectory()).map(real);
   const only = paths.length === 1 ? folders[0] : undefined;
   let ws = only !== undefined ? only : real(cwd);
   let stepped = false;
@@ -1769,13 +1954,13 @@ function defaultWorkspace(paths, cwd) {
     const holder = folders.find((f) => ws === f || ws.startsWith(f + sep2));
     if (holder === undefined)
       break;
-    if (dirname3(holder) === holder)
+    if (dirname4(holder) === holder)
       return;
-    ws = dirname3(holder);
+    ws = dirname4(holder);
     stepped = true;
   }
   const home = real(homeDir());
-  if (stepped && (ws === home || home.startsWith(ws + sep2) || ws === dirname3(ws)))
+  if (stepped && (ws === home || home.startsWith(ws + sep2) || ws === dirname4(ws)))
     return;
   return ws;
 }
@@ -1789,45 +1974,16 @@ var LOG_KEEP = 10;
 function pruneLogs(logDir) {
   let names = [];
   try {
-    names = readdirSync3(logDir).filter((n) => /^daemon-\d+-\d+\.log$/.test(n));
+    names = readdirSync4(logDir).filter((n) => /^daemon-\d+-\d+\.log$/.test(n));
   } catch {
     return;
   }
   const byAge = names.sort((a, b) => Number(a.split("-")[1]) - Number(b.split("-")[1]));
   for (const n of byAge.slice(0, Math.max(0, byAge.length - (LOG_KEEP - 1)))) {
     try {
-      unlinkSync3(join5(logDir, n));
+      unlinkSync3(join6(logDir, n));
     } catch {}
   }
-}
-var READ_OPS = new Set([
-  "diff",
-  "notes",
-  "search",
-  "backlinks",
-  "link.check",
-  "graph",
-  "profiles",
-  "profile",
-  "profile.check",
-  "relations",
-  "doctor"
-]);
-function writesSession(msg, appReads = []) {
-  if (msg.op === "image.settings")
-    return ["format", "quality", "maxSide"].some((k) => msg[k] !== undefined);
-  return !READ_OPS.has(msg.op) && !appReads.includes(msg.op);
-}
-function daemonRefused(what, status, data) {
-  const kind = status === 400 ? "usage" : status === 404 ? "not_found" : status === 409 ? "conflict" : "internal";
-  const body = data ?? {};
-  const choices = Array.isArray(body.choices) ? body.choices.map(String) : undefined;
-  const hint = typeof body.hint === "string" ? body.hint : undefined;
-  die(typeof body.error === "string" ? body.error : `${what} failed (HTTP ${status})`, kind, {
-    ...hint ? { hint } : {},
-    ...choices ? { choices } : {},
-    ...data !== null && data !== undefined ? { server: data } : {}
-  });
 }
 var DASH_HINT = "for free text containing dashes, put it after a bare --";
 var DEFAULT_START_TIMEOUT_MS = 45000;
@@ -1842,146 +1998,7 @@ function createWorkspaceCli(opts) {
     ...noHome ? NO_HOME_OPTIONS : {},
     ...opts.options ?? {}
   };
-  function restorable() {
-    const dir = opts.sessionsRoot();
-    try {
-      return readdirSync3(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync3(join5(dir, e.name, "manifest.json"))).map((e) => ({ id: e.name, at: statSync3(join5(dir, e.name, "manifest.json")).mtimeMs })).sort((a, b) => b.at - a.at).map((e) => e.id);
-    } catch {
-      return [];
-    }
-  }
-  function endedBy(id) {
-    try {
-      const m = JSON.parse(readFileSync5(join5(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
-      return typeof m.ended?.by === "string" ? m.ended.by : undefined;
-    } catch {
-      return;
-    }
-  }
-  function newestSession() {
-    const r = readLastOpened(dirname4(opts.sessionsRoot()));
-    if (r.kind === "none")
-      return restorable()[0];
-    const why = r.kind === "untrusted" ? r.why : existsSync3(join5(opts.sessionsRoot(), r.id, "manifest.json")) ? null : `it names session ${r.id}, which is no longer saved here`;
-    if (why === null && r.kind === "ok")
-      return r.id;
-    const ids = restorable();
-    return die(`the newest ${app} session is unknown: the record of the last one started (${join5(dirname4(opts.sessionsRoot()), LAST_OPENED)}) cannot be trusted: ${why}`, "not_found", {
-      hint: ids.length === 0 ? "no session is saved here: run `open <path>`" : "name one with --session (the saved sessions are the choices); opening or restoring a session records it again",
-      choices: ids.slice(0, 10)
-    });
-  }
-  function readSession(session) {
-    if (session !== undefined && !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(session))
-      die(`"${session}" is not a session id`, "usage", {
-        hint: "a session id is the session_id that `open` printed"
-      });
-    const id = session ?? newestSession();
-    if (id === undefined)
-      return null;
-    try {
-      return readPointer(app, id, opts.discovery);
-    } catch (e) {
-      return die(e instanceof Error ? e.message : String(e), "internal");
-    }
-  }
-  function noSession(session) {
-    const ids = restorable();
-    const id = session ?? newestSession();
-    if (id === undefined)
-      return {
-        message: `no running ${app} session`,
-        extra: { hint: "no session has been opened yet: run `open <path>`" }
-      };
-    if (!ids.includes(id))
-      return {
-        message: `no ${app} session ${id} is saved here (${opts.sessionsRoot()})`,
-        extra: {
-          hint: ids.length === 0 ? "no session has been saved here yet: run `open <path>`" : "pass --session one of the saved sessions, or drop it for the most recent",
-          choices: ids.slice(0, 10)
-        }
-      };
-    if (endedBy(id) === "human")
-      return {
-        message: `the human ended session ${id}`,
-        extra: {
-          hint: `the human ended this session on purpose; do not reopen it unless they ask. If they ask: \`open --restore ${id}\``
-        }
-      };
-    return {
-      message: `no running ${app} session ${id}`,
-      extra: {
-        hint: `no daemon is running for session ${id}, but its work is on disk: bring it back with \`open --restore ${id}\``,
-        choices: [id]
-      }
-    };
-  }
-  function requireSession(session) {
-    const found = readSession(session);
-    const s = found !== null && pidAlive(found.pid) ? found : null;
-    if (!s) {
-      const { message, extra } = noSession(session);
-      die(message, "not_found", extra);
-    }
-    return s;
-  }
-  async function api(port, method, path, body, extraHeaders = {}) {
-    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method,
-      headers: body !== undefined ? { "content-type": "application/json", ...extraHeaders } : extraHeaders,
-      body: body !== undefined ? JSON.stringify(body) : undefined
-    });
-    let data = null;
-    try {
-      data = await res.json();
-    } catch {}
-    return { status: res.status, data };
-  }
-  function foldersOf(id) {
-    try {
-      const m = JSON.parse(readFileSync5(join5(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
-      return (m.context ?? []).flatMap((e) => typeof e.root === "string" ? [e.root] : []);
-    } catch {
-      return [];
-    }
-  }
-  function refuseAmbiguousWrite() {
-    const root = opts.sessionsRoot();
-    const live = livePointers(app, opts.discovery).filter((p) => existsSync3(join5(root, p.session_id, "manifest.json")));
-    if (live.length < 2)
-      return;
-    const ids = live.map((p) => p.session_id);
-    const which = ids.map((id) => {
-      const folders = foldersOf(id);
-      return `${id} (${folders.length > 0 ? folders.join(", ") : "no folders"})`;
-    }).join("; ");
-    die(`${live.length} ${app} sessions are running, so a write with no --session could land in another one: name yours`, "usage", {
-      token: "ambiguous_session",
-      hint: `pass --session <id> with your session's id (the session_id \`open\` printed, and your tail's grounding line), on every write. Live, newest first: ${which}`,
-      choices: ids
-    });
-  }
-  async function postCmd(session, msg, o = {}) {
-    const writes = writesSession(msg, opts.readOps);
-    if (session === undefined && writes)
-      refuseAmbiguousWrite();
-    const s = requireSession(session);
-    const named = (data) => writes ? { ...data, session: s.session_id } : data;
-    let status;
-    let data;
-    try {
-      ({ status, data } = await api(s.port, "POST", "/cmd", msg, o.presence === false ? { [NOT_PRESENCE_HEADER]: "1" } : {}));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-      if (msg.op === "close" && (code === "ECONNRESET" || message.includes("ECONNRESET")))
-        return named({ ok: true });
-      throw err;
-    }
-    if (status !== 200)
-      daemonRefused(msg.op, status, data);
-    return data !== null && typeof data === "object" && !Array.isArray(data) ? named(data) : data;
-  }
+  const { restorable, endedBy, newestSession, readSession, requireSession, api, postCmd } = createCliClient(opts);
   async function readBody(pos, flags, verb) {
     const sources = [
       pos.length > 0,
@@ -1997,7 +2014,7 @@ function createWorkspaceCli(opts) {
     if (flags.stdin === true)
       text = await new Response(Bun.stdin.stream()).text();
     else if (typeof flags["body-file"] === "string")
-      text = readFileSync5(flags["body-file"], "utf8");
+      text = readFileSync6(flags["body-file"], "utf8");
     else
       text = pos.join(" ");
     if (!text.trim())
@@ -2011,7 +2028,7 @@ function createWorkspaceCli(opts) {
     });
   }
   async function refuseLockedRestore(id, pid, waitMs) {
-    const dir = join5(opts.sessionsRoot(), id);
+    const dir = join6(opts.sessionsRoot(), id);
     const rec = readDaemonLock(dir);
     const since = rec !== null && rec.pid === pid ? rec.at : Date.now();
     const deadline = Math.max(since + waitMs, Date.now() + POINTER_HEAL_MS);
@@ -2024,7 +2041,7 @@ function createWorkspaceCli(opts) {
     if (!pidAlive(pid))
       return die(`session ${id} was held by another daemon (pid ${pid}), which stopped before it answered`, "conflict", { hint: `bring it back: open --restore ${id}` });
     const held = Math.round((Date.now() - since) / 1000);
-    const lockPath = join5(dir, DAEMON_LOCK);
+    const lockPath = join6(dir, DAEMON_LOCK);
     const confirmed = confirmHolder(id, pid, rec);
     if (confirmed === true)
       return die(`session ${id} is held by another daemon (pid ${pid}, for ${held}s), which does not answer (lock: ${lockPath})`, "conflict", {
@@ -2067,7 +2084,7 @@ function createWorkspaceCli(opts) {
         die(`"${id}" is not a session id`, "usage", {
           hint: "a session id is the session_id that `open` printed"
         });
-      if (!existsSync3(join5(root, id, "manifest.json"))) {
+      if (!existsSync4(join6(root, id, "manifest.json"))) {
         const saved = restorable();
         die(`no saved session "${id}" under ${root}`, "not_found", {
           choices: saved.sort(),
@@ -2088,12 +2105,12 @@ function createWorkspaceCli(opts) {
       if (ws !== undefined)
         daemonArgs.push("--workspace", ws);
     }
-    if (opts.daemon.cwd !== undefined && !existsSync3(opts.daemon.cwd))
+    if (opts.daemon.cwd !== undefined && !existsSync4(opts.daemon.cwd))
       die(`${app} cannot start its daemon: the working directory it needs is missing: ${opts.daemon.cwd}`, "internal");
-    const logDir = join5(dirname4(root), "logs");
+    const logDir = join6(dirname5(root), "logs");
     mkdirSync2(logDir, { recursive: true });
     pruneLogs(logDir);
-    const logFile = join5(logDir, `daemon-${Date.now()}-${process.pid}.log`);
+    const logFile = join6(logDir, `daemon-${Date.now()}-${process.pid}.log`);
     daemonArgs.push("--log", logFile);
     const startTimeoutMs = startTimeoutS !== undefined ? Math.max(5000, Math.round(startTimeoutS * 1000)) : DEFAULT_START_TIMEOUT_MS;
     let hs;
@@ -2150,7 +2167,7 @@ function createWorkspaceCli(opts) {
     const abs = resolve3(dir);
     let st;
     try {
-      st = statSync3(abs);
+      st = statSync4(abs);
     } catch {
       die(`no such folder: ${abs}`, "not_found");
     }
@@ -2164,7 +2181,7 @@ function createWorkspaceCli(opts) {
     const abs = resolve3(file);
     let st;
     try {
-      st = statSync3(abs);
+      st = statSync4(abs);
     } catch {
       die(`no such file: ${abs}`, "not_found");
     }
@@ -2177,7 +2194,7 @@ function createWorkspaceCli(opts) {
     printJson(await postCmd(session, {
       op: "import",
       name: basename2(abs),
-      text: readFileSync5(abs, "utf8"),
+      text: readFileSync6(abs, "utf8"),
       ...into !== undefined ? { dir: resolve3(into) } : {}
     }));
   }
@@ -2628,7 +2645,7 @@ function createWorkspaceCli(opts) {
       describe: noHome ? "create an empty document at <path> (its folder must be a set or a folder in one)" : "create an empty document (its folder must be a set, a folder in one, or the workspace)",
       run: async (pos, _flags, session) => {
         const abs = pathArg(pos[0], "new-doc");
-        printJson(await postCmd(session, { op: "doc.create", dir: dirname4(abs), name: basename2(abs) }));
+        printJson(await postCmd(session, { op: "doc.create", dir: dirname5(abs), name: basename2(abs) }));
       }
     },
     {
@@ -2638,7 +2655,7 @@ function createWorkspaceCli(opts) {
       describe: noHome ? "create a folder at <path> inside a set or a folder in one" : "create a folder inside a set, or in the workspace as a new set",
       run: async (pos, _flags, session) => {
         const abs = pathArg(pos[0], "new-folder");
-        printJson(await postCmd(session, { op: "folder.create", dir: dirname4(abs), name: basename2(abs) }));
+        printJson(await postCmd(session, { op: "folder.create", dir: dirname5(abs), name: basename2(abs) }));
       }
     },
     {
@@ -2924,7 +2941,7 @@ ${opts.helpFooter}` : ""}`
 }
 
 // src/scriptorium/backend/kit/app.ts
-import { join as join6, resolve as resolve4 } from "path";
+import { join as join7, resolve as resolve4 } from "path";
 function hiddenLists(slot) {
   const h = slot.hidden;
   if (h === null || typeof h !== "object" || Array.isArray(h))
@@ -2936,10 +2953,10 @@ function hiddenLists(slot) {
   return out;
 }
 function scriptoriumHome(env = process.env) {
-  return resolve4(env.SCRIPTORIUM_HOME ?? join6(homeDir(), ".scriptorium"));
+  return resolve4(env.SCRIPTORIUM_HOME ?? join7(homeDir(), ".scriptorium"));
 }
 function sessionsRoot(env = process.env) {
-  return join6(scriptoriumHome(env), "sessions");
+  return join7(scriptoriumHome(env), "sessions");
 }
 var scriptoriumApp = {
   name: "scriptorium",
@@ -3205,21 +3222,21 @@ async function runKitCli(argv, deps) {
 }
 
 // src/scriptorium/backend/cli.ts
-var SCRIPT_DIR = dirname5(Bun.fileURLToPath(import.meta.url));
-var SKILL_ROOT = join7(SCRIPT_DIR, "..");
-var DIST_DIR = join7(SKILL_ROOT, "dist");
-var SERVER_SCRIPT = join7(SCRIPT_DIR, "..", "scripts", "server.ts");
-var SURFACE_CWD = join7(SCRIPT_DIR, "..", "..", "..", "..", "..", "src", "scriptorium");
+var SCRIPT_DIR = dirname6(Bun.fileURLToPath(import.meta.url));
+var SKILL_ROOT = join8(SCRIPT_DIR, "..");
+var DIST_DIR = join8(SKILL_ROOT, "dist");
+var SERVER_SCRIPT = join8(SCRIPT_DIR, "..", "scripts", "server.ts");
+var SURFACE_CWD = join8(SCRIPT_DIR, "..", "..", "..", "..", "..", "src", "scriptorium");
 function daemonCwd() {
   if (process.env.SPELLBOOK_SURFACE_MODE === "release")
     return SKILL_ROOT;
   if (process.env.SPELLBOOK_SURFACE_MODE === "dev")
     return SURFACE_CWD;
-  return existsSync4(join7(DIST_DIR, "index.html")) ? SKILL_ROOT : SURFACE_CWD;
+  return existsSync5(join8(DIST_DIR, "index.html")) ? SKILL_ROOT : SURFACE_CWD;
 }
 function versionInfo() {
   try {
-    const raw = readFileSync6(join7(SKILL_ROOT, "..", "..", ".claude-plugin", "plugin.json"), "utf8");
+    const raw = readFileSync7(join8(SKILL_ROOT, "..", "..", ".claude-plugin", "plugin.json"), "utf8");
     const pkg = JSON.parse(raw);
     if (typeof pkg.version === "string")
       return { name: "scriptorium", version: pkg.version };
