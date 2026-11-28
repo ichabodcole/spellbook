@@ -48,8 +48,10 @@ and notes them"). **S8 built the tree**: `workspace` and `context` (tier 2)
 side**: `reconcile` (tier 4) (below, "The watcher's question: reconcile"). **S10
 built the changes that span the tree**: `trash` (tier 4), `relinkOnMove`,
 `imageImport`, `movePlan`, `structure` and `sets` (tier 5) (below, "The changes
-that span the tree"). The other parts are still planned. When a step builds a
-part, it adds the part's row here and in the tier test, in the same change.
+that span the tree"). **S11 built the whole view**: `views` (tier 5), and made
+the parts public `readonly` fields on the session (below, "The whole view, and
+the facade"). The other parts are still planned. When a step builds a part, it
+adds the part's row here and in the tier test, in the same change.
 
 ## Why parts, and why tiers
 
@@ -65,23 +67,24 @@ order the parts can be lifted in follows the tiers.
 A part owns the fields and manifest keys its row lists, and only that part
 writes them. Other parts may read them. `session.ts` stays at its path as the
 **facade**: `create`, `restore`, `listSaved`, building the parts, and every
-public member as a delegate while callers still use it. Where a pure sibling
-module of `workspace/` has the same topic (`movePlan.ts` is the pure planner;
-`session/movePlan.ts` holds the session's move preview; `tasks.ts` is the
-daemon's task engine, `session/tasks.ts` the task list and its verbs), the
-folder says which is which.
+public member as a delegate while callers still use it. Since S11 each part is
+also a public `readonly` field on the session (`session.documents`), under the
+name the facade gives it. Where a pure sibling module of `workspace/` has the
+same topic (`movePlan.ts` is the pure planner; `session/movePlan.ts` holds the
+session's move preview; `tasks.ts` is the daemon's task engine,
+`session/tasks.ts` the task list and its verbs), the folder says which is which.
 
 The planned parts. A name in _italics_ is ours and not Story Studio's; their
 parts we don't have are in the last column.
 
-| Tier | Holds                                          | Parts (tier 0 built at S2, tier 1 at S3, `chats` and `tasks` at S4, the read side at S5, `media`, `sidecars`, `placing` and `viewer` at S6, `documents`, `follow`, `compare`, `saving` and `notes` at S7, `workspace` and `context` at S8, `reconcile` at S9, `trash`, `relinkOnMove`, `structure`, `imageImport`, `movePlan` and `sets` at S10; the rest planned) | Story Studio's, not ours                 |
-| ---- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
-| 0    | Pure code, no session state                    | `errors`, `names`, `paths`, `facts`, `types`, _`manifest`_                                                                                                                                                                                                                                                                                                         |                                          |
-| 1    | The core, which every part takes               | `state` (the manifest `m`, `persist`), `places` (display, the path guards, _our own-places guards_), `writes`                                                                                                                                                                                                                                                      |                                          |
-| 2    | The tree, what is on screen, the conversation  | `context` (with _the scan filter_), `placing`, `viewer`, `media`, `sidecars`, `chats`, _`workspace`_                                                                                                                                                                                                                                                               | `bundleStamps`, `top`, `copyIn`          |
-| 3    | Documents                                      | `documents`, `follow`, `tasks`, `images`                                                                                                                                                                                                                                                                                                                           | `unseen`, `audio`, `orders`              |
-| 4    | What reacts, saves and reads across documents  | `reconcile`, `saving`, `compare`, `notes`, `readIndex` (with _the app's link slot_), `linkResolve`, `profiles`, `relations`, `search`, `trash`                                                                                                                                                                                                                     | `markers`, `copyRecords`, `libraryLinks` |
-| 5    | Changes that span the tree, and the whole view | `linkCheck`, `linkReports`, `relinkOnMove`, `structure`, `imageImport`, _`movePlan`_, _`sets`_, `views`                                                                                                                                                                                                                                                            | `copySource`, `projectMeta`              |
+| Tier | Holds                                          | Parts (tier 0 built at S2, tier 1 at S3, `chats` and `tasks` at S4, the read side at S5, `media`, `sidecars`, `placing` and `viewer` at S6, `documents`, `follow`, `compare`, `saving` and `notes` at S7, `workspace` and `context` at S8, `reconcile` at S9, `trash`, `relinkOnMove`, `structure`, `imageImport`, `movePlan` and `sets` at S10, `views` at S11; the rest planned) | Story Studio's, not ours                 |
+| ---- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| 0    | Pure code, no session state                    | `errors`, `names`, `paths`, `facts`, `types`, _`manifest`_                                                                                                                                                                                                                                                                                                                         |                                          |
+| 1    | The core, which every part takes               | `state` (the manifest `m`, `persist`), `places` (display, the path guards, _our own-places guards_), `writes`                                                                                                                                                                                                                                                                      |                                          |
+| 2    | The tree, what is on screen, the conversation  | `context` (with _the scan filter_), `placing`, `viewer`, `media`, `sidecars`, `chats`, _`workspace`_                                                                                                                                                                                                                                                                               | `bundleStamps`, `top`, `copyIn`          |
+| 3    | Documents                                      | `documents`, `follow`, `tasks`, `images`                                                                                                                                                                                                                                                                                                                                           | `unseen`, `audio`, `orders`              |
+| 4    | What reacts, saves and reads across documents  | `reconcile`, `saving`, `compare`, `notes`, `readIndex` (with _the app's link slot_), `linkResolve`, `profiles`, `relations`, `search`, `trash`                                                                                                                                                                                                                                     | `markers`, `copyRecords`, `libraryLinks` |
+| 5    | Changes that span the tree, and the whole view | `linkCheck`, `linkReports`, `relinkOnMove`, `structure`, `imageImport`, _`movePlan`_, _`sets`_, `views`                                                                                                                                                                                                                                                                            | `copySource`, `projectMeta`              |
 
 What each part owns, member by member, is in the write-up's
 [module map](../items/kit-split-oversized-modules/write-up.md#the-proposed-module-map-sessionts).
@@ -116,11 +119,11 @@ this.writes = new Writes(this.core, this.places);
 
 A part receives the core as `core` (`constructor(private readonly core: State)`)
 and reads and changes the record as `this.core.m`; `writes` also takes `places`.
-The facade keeps the three as private fields (`this.core`, `this.places`,
-`this.writes`) and calls them directly; each public member that moved (`id`,
-`docsDir`, `hasHome`, `workspace`, `own`, `markEnded`, `persist`, `display`,
-`isWorkspace`, `shownFolderOrDie`, `namedAsContext`, `revealTarget`,
-`isOwnWrite`, `OWN_BUNDLE_ECHO_MS`) is a one-line delegate.
+The facade keeps the three as fields (`this.core`, `this.places`, `this.writes`,
+private until S11 made every part public) and calls them directly; each public
+member that moved (`id`, `docsDir`, `hasHome`, `workspace`, `own`, `markEnded`,
+`persist`, `display`, `isWorkspace`, `shownFolderOrDie`, `namedAsContext`,
+`revealTarget`, `isOwnWrite`, `OWN_BUNDLE_ECHO_MS`) is a one-line delegate.
 
 | Part        | Owns                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -759,6 +762,87 @@ Where S10 left the write-up's map, by dependency direction:
 - **No test repointed.** No test reaches a moved private member; the only member
   a test replaces on a session is `persist`.
 
+### The whole view, and the facade (tier 5, built at S11)
+
+The facade builds `views` last, after `sets`:
+
+```ts
+this.views = new Views(
+  this.core,
+  this.places,
+  this.workspacePart,
+  this.documents,
+  this.taskList,
+  this.notes,
+  this.profilesPart,
+  this.relationsPart,
+  this.linkCheckPart,
+  { imageView: () => this.imageView() }
+);
+```
+
+| Part       | Tier | Owns                                                                                                                                                      |
+| ---------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `views.ts` | 5    | `docView` (one document as the snapshot carries it), `doc`, `reportedFindings`, `checkup` and `view` (the session's half of the snapshot). It only reads. |
+
+It moved verbatim, in its old order. The only changes are the receivers: a call
+to a public verb went to the part behind it (`this.profileCheck()` to
+`profiles.profileCheck()`, `this.linkCheck()` to `linkCheck.linkCheck()`,
+`this.workspaceOverlap()` to `workspace.workspaceOverlap()`, `this.tasks()` to
+`tasks.tasks()`, `this.display` to `places.display`), `this.dir` and
+`this.workspace` to the core's, and `this.relationsPart` to `relations`. The
+open image's view (`imageView`) stays with the images on the facade, so `views`
+reaches it through a hook. Within tier 5, `views` takes `linkCheck`, one way.
+The other members under the views banner (`search`, the link reports, the
+profiles and the rest) were already one-line delegates and stay on the facade.
+`failAfterBind.ts` replaces `checkup` on the facade's prototype; the daemon
+calls the facade's `checkup`, so it still sees the planted failure. No test was
+repointed.
+
+**The parts are public, except the core and `writes`.** Every other part field
+on the session is a public `readonly` field: `session.documents`,
+`session.notes`, `session.views`, so daemon code can call the part directly. The
+fields keep their names. `contextPart`, `workspacePart`, `movePlanPart`,
+`comparePart`, `profilesPart`, `relationsPart`, `searchPart`, `linkCheckPart`
+and `taskList` exist because the plain name is a public member (`context`,
+`workspace`, `movePlan()`, …). `readonly` stops a caller replacing a part, not
+changing what the part holds, so the two whose contents carry the session's
+rules stay private: the core (`State`), whose `m` is the manifest and whose
+`persist()` would skip the facade's `persist` hook, and `writes`, the own-write
+record the watcher reads to tell our writes from someone else's. The tests that
+need `core.m` cast past `private` (`ownPlaces.test.ts`,
+`viewer.session.test.ts`). Story Studio keeps more private (the core, `writes`,
+`viewer`, `placing`, the read index, search and others); ours opens the rest
+because nothing in them lets a caller forge state another part trusts. Ruled by
+Cole, 2026-11-27, at S11's review. The delegates stay while callers use them;
+dropping them is its own item
+([session-drop-delegates](../items/session-drop-delegates.md)).
+
+**The facade's comments.** A comment on `session.ts` stays when it states a
+contract or a reason the code cannot show, and is cut when it restates the
+signature. A delegate keeps a one-line summary and a `{@link}` to the part's
+method, which carries the full text:
+
+```ts
+/** Save: the active version's text over the original, the only write to it ({@link Saving.save}). */
+save(…) {
+  return this.saving.save(slug, opts);
+}
+```
+
+So a change to what a verb does is written once, on the part. What stays whole
+on the facade: the tier comments on the fields, the lifecycle's reasons
+(`create`, `restore` and their helpers), the members with bodies of their own
+(`writeShown`, `openImage`, `imageView`), the section banners whose rules live
+nowhere else (images, the sidecar, the Trash, structure's two rules), and the
+doc comments inside a signature (`move`'s and `rename`'s options and results).
+At S11, before each comment was shortened, its part's method was checked to
+carry the same text. Two blocks that sat above the wrong member, on the facade
+and in `documents.ts` (`findDoc`'s above `heldPaths`, `deleteVersion`'s above
+`checkDeletable`), moved to the member they describe. Biome does not count the
+lines inside a JSDoc block, so the trim took `wc -l` from 2,283 to 1,691 and
+left Biome's count, 1,628, where the views move had put it.
+
 ```text
 tier 5  linkCheck  linkReports  relinkOnMove  structure  imageImport  movePlan  sets  views
           │
@@ -783,8 +867,9 @@ tier 0  errors  names  paths  facts  types  manifest   (and the existing pure si
   `linkResolve` and `profiles`; within tier 2, `context` takes `viewer`,
   `media`, `sidecars` and `workspace`, and `placing` takes `context`; within
   tier 5, `movePlan` takes `relinkOnMove` and `imageImport`, `structure` takes
-  those three, and `sets` takes `relinkOnMove` and `structure`; the other
-  one-way edges within a tier are recorded here as each step finds them).
+  those three, `sets` takes `relinkOnMove` and `structure`, and `views` takes
+  `linkCheck`; the other one-way edges within a tier are recorded here as each
+  step finds them).
 - **Tiers 0 and 1 import no part above them.** Tier 0 imports no part outside
   tier 0.
 - **Nothing in `session/` imports the facade (`session.ts`) or `server.ts`**, or
@@ -826,8 +911,8 @@ The playbook that applies these when adding behaviour or splitting a file is
   Biome count, which the step splitting the file lowers, and removes once the
   file is under 1,200. `session.ts` was frozen at 7,848, S2 lowered it to 7,210,
   S3 to 6,768, S4 to 6,700, S5 to 4,649, S6 to 4,462, S7 to 3,671, S8 to 3,386,
-  S9 to 3,189 and S10 to 1,690; `server.ts` was frozen at 4,876, and D1 lowered
-  it to 4,367.
+  S9 to 3,189, S10 to 1,690 and S11 to 1,628 (still over 1,200 while the
+  delegates stay); `server.ts` was frozen at 4,876, and D1 lowered it to 4,367.
 - **The start path** (`src/kit/workspace/noteGuard.lazy.test.ts`, ours): the CLI
   entry loads neither `session.ts` nor `server.ts`, nor micromark or mdast; the
   daemon entry loads no `document/projection` or mdast until `loadNoteGuard`
@@ -1042,3 +1127,8 @@ that finds the same in our code records our instance under it.
   builds them, `move` and `rename` in their order, the hook between the move
   plan and the relink, and where S10 left the write-up's map; the tier test
   lists them, and `session.ts`'s override went from 3,189 to 1,690.
+- **2026-11-27**: S11 built `views` (tier 5) and made the parts public
+  `readonly` fields, the core with them: what `views` owns, how the facade
+  builds it, its `imageView` hook, and the rule for the facade's comments (a
+  delegate keeps a one-line summary and a `{@link}` to the part). The tier test
+  lists it, and `session.ts`'s override went from 1,690 to 1,628.

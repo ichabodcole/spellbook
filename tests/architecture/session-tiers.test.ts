@@ -101,6 +101,10 @@ export const TIERS: Record<string, number> = {
   movePlan: 5,
   structure: 5,
   sets: 5,
+  // The whole view (S11 built `views`), in tier 5 as on Story Studio's table.
+  // Within it, one way: `views` takes `linkCheck`. The open image's view
+  // (`imageView`, still the facade's) reaches it through a hook.
+  views: 5,
 };
 
 /**

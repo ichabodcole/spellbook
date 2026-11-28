@@ -32,12 +32,12 @@
 // own files), which checks each path at the syscall. The ward
 // `grimoire/kit-disk-write-ward.test.ts` holds this file to it.
 import { closeSync, existsSync, fstatSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { isImageName, sniffImage } from "../lib/docFormat.ts";
 import type { JsonProblem } from "../lib/json.ts";
 import type { ImageDescription, ImageSource } from "../lib/sidecar.ts";
 import type { Disk } from "./disk";
-import { type Finding, findings, type Overlap } from "./doctor";
+import type { Finding, Overlap } from "./doctor";
 import type { ClosedBy } from "./events";
 import { openNoFollow, readHeadFd, stampOf } from "./images";
 import type { LinkSlot } from "./linkEdges";
@@ -104,7 +104,7 @@ import { Media } from "./session/media.ts";
 import { MovePlanner } from "./session/movePlan.ts";
 import { checkSessionId, contentHash, newSessionId, nowIso, randHex } from "./session/names.ts";
 import { Notes } from "./session/notes.ts";
-import { overlapOf, realOr, shownOverlap } from "./session/paths.ts";
+import { overlapOf, realOr } from "./session/paths.ts";
 import { Places } from "./session/places.ts";
 import { Placing } from "./session/placing.ts";
 import { Profiles } from "./session/profiles.ts";
@@ -129,9 +129,10 @@ import {
   type RestoreReport,
 } from "./session/types.ts";
 import { Viewer } from "./session/viewer.ts";
+import { Views } from "./session/views.ts";
 import { Workspace } from "./session/workspace.ts";
 import { Writes } from "./session/writes.ts";
-import { docPaths, entryForPath } from "./tree";
+import { entryForPath } from "./tree";
 
 // Tier 0 of the session parts (docs/architecture/workspace-session.md): every
 // name this module exported before the split, still exported from here.
@@ -181,60 +182,66 @@ export {
 
 export class WorkspaceSession {
   readonly dir: string;
-  /** Tier 1 (docs/architecture/workspace-session.md): the core every part takes, built first. */
+  /**
+   * Tier 1 (docs/architecture/workspace-session.md): the core every part takes,
+   * built first. `core` and `writes` stay private: the manifest and the
+   * own-write record are written only through the parts that own them.
+   */
   private readonly core: State;
-  private readonly places: Places;
+  readonly places: Places;
   private readonly writes: Writes;
   /** Tier 2: the chat. */
-  private readonly chats: Chats;
+  readonly chats: Chats;
   /** Tier 2: the context and its scan filter (`contextPart`, since `context` is a public getter). */
-  private readonly contextPart: Context;
+  readonly contextPart: Context;
   /** Tier 2: our own workspace and no home (`workspacePart`, since `workspace` is a public getter). */
-  private readonly workspacePart: Workspace;
+  readonly workspacePart: Workspace;
   /** Tier 2: what is on screen, the only writer of `openDoc`, `openImage` and `docAside`. */
-  private readonly viewer: Viewer;
+  readonly viewer: Viewer;
   /** Tier 2: the images the session shows, as files. */
-  private readonly media: Media;
+  readonly media: Media;
   /** Tier 2: an image's description, its sidecar. */
-  private readonly sidecars: Sidecars;
+  readonly sidecars: Sidecars;
   /** Tier 2: placing a new thing on disk (free names, adopting what landed). */
-  private readonly placing: Placing;
+  readonly placing: Placing;
   /** Tier 3: the documents the session holds, and their versions. */
-  private readonly documents: Documents;
+  readonly documents: Documents;
   /** Tier 3: following a move, and the moves this daemon made. */
-  private readonly follow: Follow;
+  readonly follow: Follow;
   /** Tier 3: the task list (`taskList`, since `tasks()` is a public verb). */
-  private readonly taskList: Tasks;
+  readonly taskList: Tasks;
   /** Tier 4: comparing and merging (`comparePart`, since `compare()` is a public verb). */
-  private readonly comparePart: Compare;
+  readonly comparePart: Compare;
   /** Tier 4: the watcher's question, whose write was that (reconcile). */
-  private readonly reconcile: Reconcile;
+  readonly reconcile: Reconcile;
   /** Tier 4: saving, the one write to an original. */
-  private readonly saving: Saving;
+  readonly saving: Saving;
   /** Tier 4: the notes on a document. */
-  private readonly notes: Notes;
+  readonly notes: Notes;
   /** Tier 4: the read side (S5): the read index, resolving, profiles, relations, search. */
-  private readonly readIndex: ReadIndex;
-  private readonly linkResolve: LinkResolve;
+  readonly readIndex: ReadIndex;
+  readonly linkResolve: LinkResolve;
   /** `profilesPart`, `relationsPart`, `searchPart`: `profiles()`, `relations()` and `search()` are public verbs. */
-  private readonly profilesPart: Profiles;
-  private readonly relationsPart: Relations;
-  private readonly searchPart: Search;
-  /** Tier 5: the link check (`linkCheckPart`, since `linkCheck()` is a public verb) and the link reports. */
-  private readonly linkCheckPart: LinkChecker;
-  private readonly linkReports: LinkReports;
+  readonly profilesPart: Profiles;
+  readonly relationsPart: Relations;
+  readonly searchPart: Search;
   /** Tier 4: the Trash, the human's delete. */
-  private readonly trash: Trash;
+  readonly trash: Trash;
+  /** Tier 5: the link check (`linkCheckPart`, since `linkCheck()` is a public verb) and the link reports. */
+  readonly linkCheckPart: LinkChecker;
+  readonly linkReports: LinkReports;
   /** Tier 5: links that follow a rename or move, and undoing a creation. */
-  private readonly relinkOnMove: RelinkOnMove;
+  readonly relinkOnMove: RelinkOnMove;
   /** Tier 5: images coming in, and a description kept with its image. */
-  private readonly imageImport: ImageImport;
+  readonly imageImport: ImageImport;
   /** Tier 5: the move preview (`movePlanPart`, since `movePlan()` is a public verb). */
-  private readonly movePlanPart: MovePlanner;
+  readonly movePlanPart: MovePlanner;
   /** Tier 5: structure, real changes on disk. */
-  private readonly structure: Structure;
+  readonly structure: Structure;
   /** Tier 5: set promotion, and a folder where the caller names. */
-  private readonly sets: Sets;
+  readonly sets: Sets;
+  /** Tier 5: the whole view, the snapshot's half and the findings. */
+  readonly views: Views;
   /** What a restore found changed while no daemon was watching. */
   restoreReport: RestoreReport = { outside: [], tasks: [] };
 
@@ -402,23 +409,26 @@ export class WorkspaceSession {
       this.structure,
       { persist: () => this.persist() },
     );
+    this.views = new Views(
+      this.core,
+      this.places,
+      this.workspacePart,
+      this.documents,
+      this.taskList,
+      this.notes,
+      this.profilesPart,
+      this.relationsPart,
+      this.linkCheckPart,
+      { imageView: () => this.imageView() },
+    );
   }
 
-  /**
-   * The app's part of the link layer (kit-link-edges-slot): edges it adds
-   * beside the body links, and a resolver for its own forms. Set once, as the
-   * daemon boots (`WorkspaceDaemonOptions.links`); what was read before is
-   * read again.
-   */
+  /** The app's part of the link layer, set once as the daemon boots ({@link ReadIndex.setLinkSlot}). */
   setLinkSlot(slot: LinkSlot | undefined): void {
     this.readIndex.setLinkSlot(slot);
   }
 
-  /**
-   * What the app asks of the link check (`WorkspaceDaemonOptions.linkCheck`):
-   * the links leaving their set, and its word for a set. Set once, as the
-   * daemon boots; without it the check is the kit's own.
-   */
+  /** What the app asks of the link check, set once as the daemon boots ({@link ReadIndex.setLinkCheck}). */
   setLinkCheck(opts: LinkCheckOptions | undefined): void {
     this.readIndex.setLinkCheck(opts);
   }
@@ -691,25 +701,17 @@ export class WorkspaceSession {
     return folder;
   }
 
-  /** Point the workspace at an existing folder (relative paths resolve against the daemon's cwd: callers send absolute ones). */
+  /** Point the workspace at an existing folder ({@link Workspace.setWorkspace}). */
   setWorkspace(rawPath: string): { path: string; from: string } {
     return this.workspacePart.setWorkspace(rawPath);
   }
 
-  /**
-   * The set the workspace folder is, or is inside, or null. A session from
-   * before the block (`kit-workspace-set-overlap`) can still hold one: it opens,
-   * and the daemon says what to change.
-   */
+  /** The set the workspace folder is, or is inside, or null ({@link Workspace.workspaceOverlap}). */
   workspaceOverlap(): Overlap | null {
     return this.workspacePart.workspaceOverlap();
   }
 
-  /**
-   * The overlap to say at startup, with its paths as the app shows them, or
-   * null: said once per session, and again only when it changed (another
-   * workspace or another set). A session that no longer overlaps forgets it.
-   */
+  /** The overlap to say at startup, or null ({@link Workspace.overlapToSay}). */
   overlapToSay(): (Overlap & { workspace: string }) | null {
     return this.workspacePart.overlapToSay();
   }
@@ -722,25 +724,17 @@ export class WorkspaceSession {
     return this.core.m.context;
   }
 
-  /** The app's slot data, without its `version` (a copy: change it through `updateApp`). */
+  /** The app's slot data, without its `version` (a copy) ({@link Workspace.appSlot}). */
   get appSlot(): Record<string, unknown> {
     return this.workspacePart.appSlot;
   }
 
-  /** Change the app's slot and persist. The slot is the app's; the `version` key is not. */
+  /** Change the app's slot and persist ({@link Workspace.updateApp}). */
   updateApp(change: (slot: Record<string, unknown>) => void): void {
     this.workspacePart.updateApp(change);
   }
 
-  /**
-   * Every directory the watcher must see: the session's docs, each entry root,
-   * and the real directory of every opened original.
-   *
-   * Each root is watched at its realpath, and an event is reported under the
-   * path form the session stores. A watch on a symlinked directory saw nothing
-   * when the target changed (FSEvents reports real paths); a symlinked original
-   * is matched back to its doc by realpath in `onFileEvent`.
-   */
+  /** Every directory the watcher must see, each watched at its realpath ({@link Context.watchRoots}). */
   watchRoots(): { path: string; watch: string; recursive: boolean; entryId?: string }[] {
     return this.contextPart.watchRoots();
   }
@@ -802,7 +796,7 @@ export class WorkspaceSession {
 
   static readonly OWN_BUNDLE_ECHO_MS = Writes.OWN_BUNDLE_ECHO_MS;
 
-  /** Name the app's own folder (`appHome`): guarded as the sessions root is. */
+  /** Name the app's own folder (`appHome`) ({@link Workspace.setAppHome}). */
   setAppHome(appHome: string | undefined): void {
     this.workspacePart.setAppHome(appHome);
   }
@@ -864,101 +858,54 @@ export class WorkspaceSession {
     return this.contextPart.addContext(rawPath);
   }
 
-  /**
-   * Take an entry out of the context (the files stay on disk). Returns the
-   * entry and where it stood, which `restoreContext` takes to put it back.
-   */
+  /** Take an entry out of the context (the files stay on disk) ({@link Context.removeContext}). */
   removeContext(id: string): { entry: ContextEntry; index: number } {
     return this.contextPart.removeContext(id);
   }
 
-  /**
-   * Put back an entry `removeContext` took out: the SAME id, root and
-   * membership, at `index` (clamped to the list), so whatever names it by id
-   * (an app's slot, an act on the history) finds it again. What it shows is
-   * read again from disk, a set's through the app's filter. A `GoneError` when
-   * it can never come back this way: its id or its folder (or item) is in the
-   * context already, or what it showed is gone from disk or is no longer the
-   * same kind of entry. A 409 when a set would hold the workspace, as
-   * `addContext` refuses it. Persists. For an app's undo of a removal
-   * (Scriptorium's `hide` of a whole entry).
-   */
+  /** Put back an entry `removeContext` took out, by the same id ({@link Context.restoreContext}). */
   restoreContext(entry: ContextEntry, index = this.core.m.context.length): ContextEntry {
     return this.contextPart.restoreContext(entry, index);
   }
 
-  /** Re-mirror a folder entry. Returns whether its nodes changed. */
+  /** Re-mirror a folder entry; whether its nodes changed ({@link Context.rescan}). */
   rescan(entryId: string): boolean {
     return this.contextPart.rescan(entryId);
   }
 
-  /**
-   * Scan sets again through the app's filter (`AppDeclaration.scan`), after
-   * the app changed what it reads: one entry, or every set. The tree, search
-   * and links follow; an open document or image the context no longer shows
-   * is closed in the view (its versions stay). Persists. Returns whether any
-   * tree changed.
-   */
+  /** Scan sets again through the app's filter; whether any tree changed ({@link Context.refilter}). */
   refilter(entryId?: string): boolean {
     return this.contextPart.refilter(entryId);
   }
 
-  /**
-   * Where the context shows a path: its entry, its `rel` from the entry's
-   * root, and whether it is the whole entry (a set's own folder, a listed
-   * item). A 404 when nothing shows it. For an app act on what the tree shows
-   * (Scriptorium's `hide`).
-   */
+  /** Where the context shows a path, or a 404 ({@link Context.shownAt}). */
   shownAt(rawPath: string): { abs: string; entryId: string; rel: string; whole: boolean } {
     return this.contextPart.shownAt(rawPath);
   }
 
   // ── documents and versions ─────────────────────────────────────────────
 
-  /**
-   * A doc by slug, by original path, or by a unique original basename. A
-   * bundle's folder (with or without a trailing `/`) names its main file, and
-   * a bundle's main file also answers to its alias (`docAlias`): the slug of
-   * the name its bundle has now, when it was renamed since it was opened.
-   */
-  /**
-   * The documents the session holds, by their original's path (as opened):
-   * one pass, no file-system calls. For an app that asks of many paths
-   * whether the session holds each, where `findDoc` on a miss would try every
-   * way of naming a document for every one.
-   */
+  /** The documents the session holds, by their original's path ({@link Documents.heldPaths}). */
   heldPaths(): Map<string, string> {
     return this.documents.heldPaths();
   }
 
+  /** A doc by slug, by original path, or by a unique original basename ({@link Documents.findDoc}). */
   findDoc(key: string): Doc | undefined {
     return this.documents.findDoc(key);
   }
 
-  /**
-   * An item's name as a person reads it: a bundle by its title (else its
-   * folder's name without the extension), anything else by its file or folder
-   * name. `title` stands in for the one on disk (what it was before an act).
-   */
+  /** An item's name as a person reads it ({@link Documents.itemName}). */
   itemName(abs: string, title?: string): string {
     return this.documents.itemName(abs, title);
   }
 
-  /** A bundle's title on disk, when its `info.json` has one. */
+  /** A bundle's title on disk ({@link Documents.bundleTitleAt}). */
   bundleTitleAt(abs: string): string | undefined {
     return this.documents.bundleTitleAt(abs);
   }
 
-  /**
-   * Open a document by its original's path: v1 is written from the original
-   * the first time. `focus: false` (the agent's implicit open through
-   * `version-new --doc <path>`) does not move the human's open document.
-   *
-   * Admission: only a document-type file inside a context entry is opened;
-   * `context.add` stays the one way in. Without it any path of any type could
-   * be opened, and Save would then write it: a foreign web page could write
-   * into a file outside the context.
-   */
+  /** Open a document by its original's path (only one the context shows) ({@link Documents.openPath}). */
   openPath(rawPath: string, opts: { focus?: boolean } = {}): { slug: string; created: boolean } {
     return this.documents.openPath(rawPath, opts);
   }
@@ -975,18 +922,7 @@ export class WorkspaceSession {
     return this.documents.activePath(slug);
   }
 
-  /**
-   * The human's buffer reaches the active version's file (debounced by the
-   * surface).
-   *
-   * Check before write. Before the human's edit is written, the file on disk is
-   * hashed: if it is not the daemon's own last write, someone else wrote the
-   * active version. That text is kept as a new agent version, and only then is
-   * the edit written. Detection used to depend on the watcher's settle timer
-   * firing before the next keystroke; a burst of edits clobbered an outside
-   * write unannounced. Now nothing is lost whatever the timing: the one window
-   * left is the microseconds between this read and this write.
-   */
+  /** The human's buffer to the active version's file, checked before the write ({@link Documents.edit}). */
   edit(
     slug: string,
     n: number,
@@ -995,19 +931,7 @@ export class WorkspaceSession {
     return this.documents.edit(slug, n, text);
   }
 
-  /**
-   * The human's edit to a version that stopped being active while the edit
-   * waited out its pause: the agent (or another viewer) activated another
-   * version, and the human's client could not send the edit first as it does
-   * before its own switch (`kit-agent-activate-pending-edit`).
-   *
-   * The text was typed in version `n`, so it is written there when that file is
-   * still what the daemon last wrote to it. When it is not (the agent rewrote
-   * `n` with its own tools once it was no longer active) or `n` is gone, the
-   * text is kept as a new version by the human instead, made from `n` (or from
-   * the active version when `n` is gone) and not activated. Never refused: it
-   * is the last of what the human typed in that version.
-   */
+  /** The human's edit to a version that stopped being active while it waited ({@link Documents.editLeft}). */
   editLeft(
     slug: string,
     n: number,
@@ -1016,11 +940,7 @@ export class WorkspaceSession {
     return this.documents.editLeft(slug, n, text);
   }
 
-  /**
-   * Copy a version to a new file; the agent then edits that file with its own
-   * tools. With `body`, the new file holds that text instead of the copy, in the
-   * same act; `fromVersion` still names the version it was made from.
-   */
+  /** Copy a version to a new file, or write `body` there ({@link Documents.newVersion}). */
   newVersion(opts: { doc?: string; from?: number; label?: string; body?: string; by: Author }): {
     slug: string;
     version: Version & { path: string };
@@ -1028,23 +948,12 @@ export class WorkspaceSession {
     return this.documents.newVersion(opts);
   }
 
-  /**
-   * Remove a version and its file.
-   *
-   * The active version cannot be deleted, and refusing is better than picking a
-   * replacement: choosing one for the human would silently move where their
-   * edits and Save are pointed, which is the one thing the write rules exist to
-   * keep explicit. Because exactly one version is always active, this also means
-   * the last version can never be deleted.
-   *
-   * `fromVersion` pointers on other versions are left as they are: "made from
-   * v2" stays true after v2 is gone.
-   */
-  /** The refusals a version delete would meet, without deleting: returns the slug. */
+  /** The refusals a version delete would meet, without deleting ({@link Documents.checkDeletable}). */
   checkDeletable(opts: { doc?: string; version: number }): string {
     return this.documents.checkDeletable(opts);
   }
 
+  /** Remove a version and its file; never the active one ({@link Documents.deleteVersion}). */
   deleteVersion(opts: { doc?: string; version: number }): {
     slug: string;
     version: number;
@@ -1063,28 +972,12 @@ export class WorkspaceSession {
 
   // ── comparing and merging ──────────────────────────────────────────────
 
-  /**
-   * Compare the active version (left) against another side (right).
-   *
-   * With `pick`, the side is the first whose text differs from the active
-   * version's: the file on disk, then the other versions, newest first. A
-   * comparison opened on a side that matches could only say "identical" (the
-   * agent's `version-new` without a body is an untouched copy). When none
-   * differs it is `against`, and the payload says `everyMatches`.
-   */
+  /** Compare the active version (left) against another side (right) ({@link Compare.compare}). */
   compare(opts: { doc?: string; against: DiffSide; pick?: boolean }): DiffPayload {
     return this.comparePart.compare(opts);
   }
 
-  /**
-   * Take named hunks from `against` into the active version.
-   *
-   * The write goes through `edit`, which is what makes a merge obey every rule
-   * an ordinary keystroke obeys: it lands on the active version and never the
-   * original, and check-before-write preserves an outside write as a new
-   * version first. A merge writing the file directly would be the one path into
-   * the document that could silently clobber the agent.
-   */
+  /** Take named hunks from `against` into the active version, through `edit` ({@link Compare.merge}). */
   merge(opts: { doc?: string; against: DiffSide; hunks: number[]; json?: "refuse" }): {
     slug: string;
     version: number;
@@ -1097,10 +990,7 @@ export class WorkspaceSession {
 
   // ── notes ──────────────────────────────────────────────────────────────
 
-  /**
-   * Note a range of the active version's text (the human selects) or a quote
-   * found in it (the agent quotes: it has no offsets).
-   */
+  /** Note a range of the active version's text, or a quote found in it ({@link Notes.addNote}). */
   addNote(opts: {
     doc?: string;
     body: string;
@@ -1116,47 +1006,27 @@ export class WorkspaceSession {
     return this.notes.addNote(opts);
   }
 
-  /**
-   * The lines a note covers in the active version now, or null when its text is
-   * gone. Placed, not remembered, for the reason notes are.
-   */
+  /** The lines a note covers in the active version now, or null ({@link Notes.noteLines}). */
   noteLines(doc: string, note: Note): { from: number; to: number } | null {
     return this.notes.noteLines(doc, note);
   }
 
-  /** The slug of the document that holds note `id`, or undefined when no document does. */
+  /** The slug of the document that holds note `id` ({@link Notes.noteDoc}). */
   noteDoc(id: string): string | undefined {
     return this.notes.noteDoc(id);
   }
 
-  /** Notes on a document, placed; `all` includes the resolved ones. */
+  /** Notes on a document, placed ({@link Notes.notesOf}). */
   notesOf(opts: { doc?: string; all?: boolean }): { slug: string; notes: PlacedNote[] } {
     return this.notes.notesOf(opts);
   }
 
-  /**
-   * Every document's notes as stored: no placement, so no file reads. The
-   * attention tick asks this every second, and `view()` would place every note.
-   */
+  /** Every document's notes as stored, with no file reads ({@link Notes.noteFacts}). */
   noteFacts(): { slug: string; notes: readonly Note[] }[] {
     return this.notes.noteFacts();
   }
 
-  /**
-   * Change what a note says. Its anchor is untouched: it is still about the same
-   * passage. Who rewrote it is stored, because it decides whether the note is
-   * owed an answer (`notesWaiting`). The agent's rewrite keeps the words it
-   * replaced (the first it replaced, while it goes on rewriting), so the human
-   * can see them and put them back; the human's own rewrite lets them go.
-   *
-   * A body that is the same is not a rewrite (`changed: false`): nothing is
-   * stamped or stored, so a Save with nothing changed does not put the note in
-   * front of the agent again.
-   *
-   * THE AGENT NEVER REWRITES THE HUMAN'S WORDS. A note the human wrote, or
-   * rewrote last, is refused to the agent, which answers it with a reply
-   * instead (`replyToNote`): the reply sits beside the note, its words untouched.
-   */
+  /** Change what a note says; the agent never rewrites the human's words ({@link Notes.editNote}). */
   editNote(opts: { doc?: string; id: string; body: string; by: Author }): {
     slug: string;
     note: Note;
@@ -1165,12 +1035,7 @@ export class WorkspaceSession {
     return this.notes.editNote(opts);
   }
 
-  /**
-   * The agent's answer to a note: a message in the conversation about it
-   * (`about.noteId`), the shape the agent's `say` already stores when it names
-   * a note. The note is untouched; the surface shows the answer with it. A
-   * note that does not exist is refused, so an answer never points at nothing.
-   */
+  /** The agent's answer to a note, as a message about it ({@link Notes.replyToNote}). */
   replyToNote(opts: { doc?: string; id: string; text: string }): {
     slug: string;
     note: Note;
@@ -1192,21 +1057,12 @@ export class WorkspaceSession {
 
   // ── save and revert ────────────────────────────────────────────────────
 
-  /**
-   * Where a version of a JSON document stops parsing, or null: when it parses,
-   * or the document is not JSON (markdown is never checked).
-   */
+  /** Where a version of a JSON document stops parsing, or null ({@link Documents.jsonProblemOf}). */
   jsonProblemOf(slug: string, version: number): JsonProblem | null {
     return this.documents.jsonProblemOf(slug, version);
   }
 
-  /**
-   * Save: the active version's text over the original. The only write to it.
-   *
-   * An original that is gone from disk is recreated only when `recreate` says
-   * so, and its folder only with `recreate: "folder"`: Save never quietly brings
-   * back a file, or a folder, that someone deleted.
-   */
+  /** Save: the active version's text over the original, the only write to it ({@link Saving.save}). */
   save(
     slug: string,
     opts: { recreate?: "file" | "folder" } = {},
@@ -1214,23 +1070,12 @@ export class WorkspaceSession {
     return this.saving.save(slug, opts);
   }
 
-  /**
-   * Put a document away: the view closes it. The record and every version stay
-   * in the session, so opening the file again (or restoring it from the Trash)
-   * finds them.
-   */
+  /** Put a document away; its record and versions stay ({@link Saving.closeDoc}). */
   closeDoc(slug: string): { slug: string } {
     return this.saving.closeDoc(slug);
   }
 
-  /**
-   * Forget a document whose file is gone: its record goes, with the way to
-   * its versions, so the session stops offering it back and its slug is free.
-   * Refused (409) while the file is on disk: forgetting a live document's
-   * record would throw away its history while the document sits there. The
-   * version files are left where they are: nothing reads them once the record
-   * is gone, and removing them would be a second deletion nobody asked for.
-   */
+  /** Forget a document whose file is gone ({@link Reconcile.forgetDoc}). */
   forgetDoc(ref?: string): { slug: string; name: string; original: string; versions: number } {
     return this.reconcile.forgetDoc(ref);
   }
@@ -1244,28 +1089,7 @@ export class WorkspaceSession {
   // leave the daemon only through the file route, after `imageFile` has passed
   // them.
 
-  /**
-   * ⛔ THE FILE ROUTE'S GUARD. An image this session shows, checked before a
-   * byte of it is served, or a refusal that says why:
-   *
-   * - an absolute path, with no `..` segment and no NUL;
-   * - an image name (`IMAGE_EXTENSIONS`): a document, a script or anything else
-   *   is refused before the disk is looked at;
-   * - an image node in a mirrored context entry right now, or the one image a
-   *   listed entry holds: what the tree shows, and nothing else, so a path
-   *   outside every entry is refused, and so is a sibling beside a loose image.
-   *   An image inside a bundle the tree shows (a board's `assets/`) counts as
-   *   shown, since the bundle's row stands for its files;
-   * - whose realpath is inside that entry's root by realpath: a symlink in the
-   *   set that leads out of it is refused, however its name looks. A loose
-   *   image's realpath must be the listed file itself (its folder's realpath and
-   *   its own name): a loose image that is a link is refused wherever it leads;
-   * - a regular file whose first bytes are one of the shown image types: a page
-   *   or a script saved under an image's name is refused, never served.
-   *
-   * Every refusal outside the context is a 404, so a probe learns nothing about
-   * what exists where.
-   */
+  /** ⛔ The file route's guard: an image this session shows, or a refusal ({@link Media.imageFile}). */
   imageFile(rawPath: string): ReturnType<Media["imageFile"]> {
     return this.media.imageFile(rawPath);
   }
@@ -1293,16 +1117,13 @@ export class WorkspaceSession {
     return { path: abs };
   }
 
-  /**
-   * Put the open image away, and bring back the document it was opened over,
-   * when that document is still held (closed or gone, nothing comes back).
-   */
+  /** Put the open image away, and bring back the document it was opened over ({@link Viewer.closeImage}). */
   closeImage(): void {
     this.viewer.closeImage();
     this.persist();
   }
 
-  /** The stamp of every image the context shows now: the thumbnails worth keeping. */
+  /** The stamp of every image the context shows now ({@link Media.imageStamps}). */
   imageStamps(): Set<string> {
     return this.media.imageStamps();
   }
@@ -1354,53 +1175,32 @@ export class WorkspaceSession {
   // (`lib/sidecar.ts`). Search, links, versions and profiles meet it as the
   // document it is; what follows is only how it is tied to its image.
 
-  /**
-   * The sidecar of the image at `abs`, when the session shows it as a document
-   * (in a set, listed beside a loose image, or held): its path, else null. A
-   * file nobody added is never read for the viewer.
-   */
+  /** The sidecar of the image at `abs`, when the session shows it, else null ({@link Sidecars.sidecarDocOf}). */
   sidecarDocOf(abs: string, index?: ContextIndex): string | null {
     return this.sidecars.sidecarDocOf(abs, index);
   }
 
-  /**
-   * The image a document describes, when the document is a sidecar and the
-   * session shows that image: its path, else null.
-   */
+  /** The image a sidecar document describes, when the session shows it, else null ({@link Sidecars.imageOfDoc}). */
   imageOfDoc(path: string, index?: ContextIndex): string | null {
     return this.sidecars.imageOfDoc(path, index);
   }
 
-  /** What the viewer shows of an image's sidecar, or undefined when it has none the session shows. */
+  /** What the viewer shows of an image's sidecar ({@link Sidecars.imageDescription}). */
   imageDescription(abs: string, index?: ContextIndex): ImageDescription | undefined {
     return this.sidecars.imageDescription(abs, index);
   }
 
-  /**
-   * An image's sidecar on disk beside it, when it is a plain file: what a
-   * rename, move or Trash of the image carries with it. A link or a folder of
-   * that name is not carried.
-   */
+  /** An image's sidecar on disk beside it, when it is a plain file ({@link Sidecars.sidecarFileOf}). */
   sidecarFileOf(imageAbs: string): string | null {
     return this.sidecars.sidecarFileOf(imageAbs);
   }
 
-  /**
-   * Undo of `describe-image`: the description goes to the Trash only while its
-   * file is still the skeleton that was written (by hash). One that has been
-   * written into is refused, so undo never takes a description away.
-   */
+  /** Undo's check that a made thing is still as it was written (by hash) ({@link ImageImport.unchangedOrDie}). */
   unchangedOrDie(path: string, hash: string): void {
     this.imageImport.unchangedOrDie(path, hash);
   }
 
-  /**
-   * Start a description for the image at `rawImage`: write its sidecar beside
-   * it with the frontmatter an origin records (`type: image`, `source` and that
-   * origin's fields, a web licence `unknown`), and show it. Refused when the
-   * image is not shown, or when a sidecar is already there (it is edited as a
-   * version, like any document).
-   */
+  /** Start a description for an image: write its sidecar, and show it ({@link ImageImport.describeImage}). */
   describeImage(
     rawImage: string,
     source: ImageSource = "user",
@@ -1408,35 +1208,17 @@ export class WorkspaceSession {
     return this.imageImport.describeImage(rawImage, source);
   }
 
-  /**
-   * The name a dropped image is written under, or a refusal saying why it is
-   * not brought in. SVG is refused (it can carry script); a HEIC photo becomes a
-   * `.jpg` (the daemon converts it); anything else that is not a shown image
-   * type is refused with the types that are.
-   */
+  /** The name a dropped image is written under, or a refusal ({@link ImageImport.imageNameIn}). */
   imageNameIn(name: string): { name: string; heic: boolean; given: string } {
     return this.imageImport.imageNameIn(name);
   }
 
-  /**
-   * Remember the name an image brought in at `abs` came in with, when it was
-   * written under another (converted to WebP, or from HEIC), so the
-   * description `describeImage` starts records it as `original-name`; or
-   * forget any name remembered for `abs` when it came in under its own. Kept
-   * in the manifest, follows a rename or a move, and is let go once a
-   * description has recorded it.
-   */
+  /** Remember (or forget) the name an image brought in at `abs` came in with ({@link ImageImport.rememberImportName}). */
   rememberImportName(abs: string, given: string): void {
     this.imageImport.rememberImportName(abs, given);
   }
 
-  /**
-   * A dropped image: its bytes written as a plain file into `dir` (or the
-   * workspace). Never over a file already there: with `onTaken: "ask"` a taken
-   * name is refused with the choices `replace` and `keep-both`, for the surface
-   * to put to the human; `keep-both` writes it under a free name. Replacing is
-   * the daemon's (`replaceTargetOrDie`), since it needs the Trash.
-   */
+  /** A dropped image, written into `dir` (or the workspace), never over a file ({@link ImageImport.importImage}). */
   importImage(
     name: string,
     bytes: Uint8Array,
@@ -1445,15 +1227,7 @@ export class WorkspaceSession {
     return this.imageImport.importImage(name, bytes, opts);
   }
 
-  /**
-   * An image dropped on a bundle's view (a board): its bytes, already
-   * brought in as any dropped image is (the image settings, the metadata
-   * strip), written into the bundle's `assets/` under a free name. Never a
-   * question: the human is placing a card. Returns the file and the path a
-   * card writes for it (`./assets/…`). A paste's extension is the bytes'
-   * (the surface guessed it from the clipboard's type), as for a paste into a
-   * document (`importImageBeside`); a drop keeps its own name.
-   */
+  /** An image dropped on a bundle's view, written into its `assets/` ({@link ImageImport.importImageIntoBundle}). */
   importImageIntoBundle(
     rawBundle: string,
     name: string,
@@ -1463,12 +1237,7 @@ export class WorkspaceSession {
     return this.imageImport.importImageIntoBundle(rawBundle, name, bytes, how);
   }
 
-  /**
-   * An image the tree shows, copied into a bundle's `assets/` (a board that
-   * keeps its own copy), with its description: a sidecar beside the image
-   * comes along beside the copy. The bytes are the shown file's, read through
-   * the file route's guard, so only an image the session shows is copied.
-   */
+  /** An image the tree shows, copied into a bundle's `assets/` with its description ({@link ImageImport.copyImageIntoBundle}). */
   copyImageIntoBundle(
     rawImage: string,
     rawBundle: string,
@@ -1476,22 +1245,7 @@ export class WorkspaceSession {
     return this.imageImport.copyImageIntoBundle(rawImage, rawBundle);
   }
 
-  /**
-   * An image pasted or dropped into a markdown document's editor
-   * (kit-image-paste): written into the `images/` folder beside the document,
-   * made if it is not there, under a free name (never a question: the human is
-   * typing, and a dialog would stop them). A paste's name is the date the
-   * surface gave it, with the extension of the type its bytes say; a drop keeps
-   * its own. Returns the image and the path to write in the embed, relative to
-   * the document as the link picker writes it.
-   *
-   * Where `images/` may be is where any dropped image may land: in the set the
-   * document is in, or, for a loose document directly in the workspace folder,
-   * in the workspace folder, where each image becomes a listed entry of its own
-   * as a loose image dropped on the list does (the file routes serve only what
-   * the context shows, so an unlisted file could not be drawn). A document
-   * anywhere else is refused: there is no folder of the session's to write in.
-   */
+  /** An image pasted or dropped into a markdown document, into `images/` beside it ({@link ImageImport.importImageBeside}). */
   importImageBeside(
     rawDoc: string,
     name: string,
@@ -1501,33 +1255,22 @@ export class WorkspaceSession {
     return this.imageImport.importImageBeside(rawDoc, name, bytes, how);
   }
 
-  /**
-   * The image a replacing drop of `name` into `dir` would send to the Trash: an
-   * image the tree shows there (in a set, or a loose image's own entry), which
-   * `trashPreview` lets go; or, in a workspace folder no set covers, a plain
-   * image file directly in it that the context no longer shows (a loose image
-   * removed from the list). Refuses anything else, so a replace can never reach
-   * a document, a folder, a link, or a file outside the set or the workspace.
-   */
+  /** The image a replacing drop would send to the Trash, or a refusal ({@link ImageImport.replaceTargetOrDie}). */
   replaceTargetOrDie(name: string, rawDir?: string): string {
     return this.imageImport.replaceTargetOrDie(name, rawDir);
   }
 
-  /**
-   * The new bytes of a replacement, written beside `target` under a dotted name
-   * (which the tree does not show), to be put in place once the old file is in
-   * the Trash. Returns the staged path.
-   */
+  /** A replacement's new bytes, staged beside `target` ({@link ImageImport.stageImage}). */
   stageImage(target: string, name: string, bytes: Uint8Array): string {
     return this.imageImport.stageImage(target, name, bytes);
   }
 
-  /** Put a staged replacement in place of `target`, whose old file is now in the Trash. */
+  /** Put a staged replacement in place of `target` ({@link ImageImport.placeStaged}). */
   placeStaged(staged: string, target: string): { path: string } {
     return this.imageImport.placeStaged(staged, target);
   }
 
-  /** Drop a staged replacement that will not be used. */
+  /** Drop a staged replacement that will not be used ({@link ImageImport.unstage}). */
   unstage(staged: string): void {
     this.imageImport.unstage(staged);
   }
@@ -1542,67 +1285,39 @@ export class WorkspaceSession {
   /** The most entries a preview counts before it says "at least". */
   static readonly TRASH_COUNT_CAP = Trash.TRASH_COUNT_CAP;
 
-  /**
-   * What moving `rawPath` to the Trash would take, and the refusal when it may
-   * not go: only a document, image or folder shown inside a set, or a single
-   * listed document or image. A set's own folder is refused (Remove from context is the way to
-   * stop showing it; deleting the folder is the file manager's job).
-   */
+  /** What moving `rawPath` to the Trash would take, or the refusal ({@link Trash.trashPreview}). */
   trashPreview(rawPath: string): TrashPreview {
     return this.trash.trashPreview(rawPath);
   }
 
-  /**
-   * After `path` went to the Trash: the documents under it are marked missing
-   * (their records and versions stay), the open one closes, a single listed
-   * document's or image's entry goes, and the sets that held it are re-read. Returns the
-   * slugs of the documents it held.
-   */
+  /** After `path` went to the Trash: the session brought in line ({@link Trash.trashed}). */
   trashed(path: string): { docs: string[]; closed: string | null } {
     return this.trash.trashed(path);
   }
 
-  /**
-   * Read a bundle's row again, after an app wrote into it directly (a stage
-   * act copying documents into `docs/`): its contents and its member
-   * documents are the context's at once, not when the watcher next says so,
-   * so a document just copied in opens by its path straight away.
-   */
+  /** Read a bundle's row again, after an app wrote into it directly ({@link Reconcile.refreshBundle}). */
   refreshBundle(abs: string): void {
     this.reconcile.refreshBundle(abs);
   }
 
-  /**
-   * The documents whose originals are at or under `abs`, checked against the
-   * disk after a watcher event there. A deleted folder may be reported only as
-   * the folder, so its documents are asked after by path; a folder put back is
-   * found the same way.
-   */
+  /** The documents at or under `abs`, checked against the disk ({@link Reconcile.originalsUnder}). */
   originalsUnder(abs: string): FileEvent[] {
     return this.reconcile.originalsUnder(abs);
   }
 
-  /** Revert: the original's text back over the active version. */
+  /** Revert: the original's text back over the active version ({@link Reconcile.revert}). */
   revert(slug: string): { version: number; text: string } {
     return this.reconcile.revert(slug);
   }
 
   // ── the watcher's question: whose write was that? ──────────────────────
 
-  /**
-   * Classify one filesystem event, as `onFileEvent` does, with what follows
-   * from it: a held document in an expandable bundle's member folder is
-   * classified as a document (reloaded, or asked about), and its change is a
-   * change to its bundle as well, so a view of the bundle hears of it.
-   */
+  /** Classify one filesystem event, with what follows from it ({@link Reconcile.onFileEvents}). */
   onFileEvents(abs: string): FileEvent[] {
     return this.reconcile.onFileEvents(abs);
   }
 
-  /**
-   * Classify one filesystem event. Reads the file; returns `null` when it is
-   * the daemon's own write, unchanged, gone, or not ours to care about.
-   */
+  /** Classify one filesystem event, or null ({@link Reconcile.onFileEvent}). */
   onFileEvent(abs: string): FileEvent | null {
     return this.reconcile.onFileEvent(abs);
   }
@@ -1622,11 +1337,7 @@ export class WorkspaceSession {
   //   name) or given a free name (a default one, a drop); files are created with
   //   the exclusive flag, so a race cannot clobber either.
 
-  /**
-   * A new document in `rawDir` (a set, a folder in one, or the workspace; never
-   * inside a bundle). `opts.text` is what it starts with; `opts.free` takes the
-   * next free name when `name` is taken, rather than refusing.
-   */
+  /** A new document in `rawDir` ({@link Structure.createDoc}). */
   createDoc(
     rawDir: string,
     name?: string,
@@ -1639,29 +1350,12 @@ export class WorkspaceSession {
     return this.structure.createFolder(rawDir, name);
   }
 
-  /**
-   * A new, empty bundle in `rawDir`, wherever a new document may go (a set, a
-   * folder in one, or the workspace) and so never inside another bundle: its
-   * folder, its `info.json` and its main file from the type's template, and
-   * nothing else (`assets/` waits until something needs it). The type is the
-   * one registered for `extension`, else the first registered. `name` is the
-   * title; it defaults to a free "Untitled". Returns the folder, and the hash
-   * of what was written, so the undo can tell the bundle is still as made.
-   */
+  /** A new, empty bundle in `rawDir` ({@link Structure.createBundle}). */
   createBundle(rawDir: string, extension?: string, name?: string): { path: string; hash: string } {
     return this.structure.createBundle(rawDir, extension, name);
   }
 
-  /**
-   * A copy of a document or a bundle, beside it, named as Finder names one
-   * (`copyName`): `Ch 4 copy.md`, then `Ch 4 copy 2.md`. A bundle is copied
-   * whole, its own files with it and its links as written, and its copy's
-   * title takes the same words ("The well copy"), so the two rows can be
-   * told apart; a copy that fails part way is removed. A document is copied
-   * as it is on disk: unsaved edits stay with the one they were made in. A
-   * plain folder is not duplicated. Returns the copy, and the hash of what
-   * was written, so the undo can tell it is still as made.
-   */
+  /** A copy of a document or a bundle, beside it ({@link Structure.duplicate}). */
   duplicate(rawPath: string): { path: string; from: string; hash: string; dir: boolean } {
     return this.structure.duplicate(rawPath);
   }
@@ -1695,14 +1389,7 @@ export class WorkspaceSession {
     return this.structure.move(rawPath, rawInto, opts);
   }
 
-  /**
-   * What `move` would do, without doing it (kit-move-plan): the item, where it
-   * would land, how many documents go with it, and the links it would break,
-   * each with the rewrite `move --update-links` would offer (`./movePlan.ts`),
-   * and the app edges it would break. Refuses exactly what `move` refuses, so a
-   * move confirmed from the plan is admitted. It writes nothing: no file, no
-   * manifest.
-   */
+  /** What `move` would do, without doing it ({@link MovePlanner.movePlan}). */
   movePlan(rawPath: string, rawInto: string): MovePlan {
     return this.movePlanPart.movePlan(rawPath, rawInto);
   }
@@ -1741,15 +1428,7 @@ export class WorkspaceSession {
   // How links are pinned before a move and offered rewritten after it lives
   // in session/relinkOnMove.ts.
 
-  /**
-   * The text of a document at `src` as a COPY of it at `dest` must read so
-   * that its links keep resolving (`rebaseCopy`): for an app that copies a
-   * document elsewhere, as Sound Stage copies one onto a stage. A leading `/`
-   * means the root of the context entry that holds `src`, as it does for any
-   * link; `copies` maps the other originals copied in the same act to their
-   * copies, so links among them follow. Text in, text out: nothing is
-   * written, and the caller writes the copy.
-   */
+  /** A document's text as a copy of it elsewhere must read, its links kept ({@link RelinkOnMove.rebaseCopy}). */
   rebaseCopy(
     text: string,
     src: string,
@@ -1759,44 +1438,7 @@ export class WorkspaceSession {
     return this.relinkOnMove.rebaseCopy(text, src, dest, copies);
   }
 
-  /**
-   * Rewrite link targets in documents: in each document at `path`, every
-   * markdown link or embed written exactly as a swap's `from` is written as
-   * its `to`. Label, `?rel=`, anchor and `!` are kept (`retarget` built `to`
-   * with them).
-   *
-   * ⛔ THE SAVE RULE, AND HOW THIS KEEPS IT. A document's text reaches its file
-   * only by Save; this is not a document's text but a structure act's tail,
-   * like the rename it follows, and it writes the world folder directly:
-   *
-   * - a document the session does not hold: its file;
-   * - a document it holds: its file (the ORIGINAL's text, rewritten, never the
-   *   active version's) AND its active version, the same links rewritten in
-   *   both. Unsaved edits stay in the active version and stay unsaved; a clean
-   *   document stays clean. Save later writes the user's text with the new
-   *   links, so it cannot put the old ones back. Other versions are left as
-   *   they were written.
-   * - a held document whose file changed outside the session, or is gone, is
-   *   skipped and named: the outside-change banner is the user's to answer
-   *   first. The file is hashed here, not only the flag read: an outside write
-   *   the watcher has not reported yet would otherwise be folded into the
-   *   rewrite, the watcher would then find "our own" hash and say nothing, and
-   *   the next Save would lose it. Such a change is classified exactly as the
-   *   watcher would (`onFileEvent`), its event returned in `events` for the
-   *   daemon to announce: a clean document reloads and is then rewritten, a
-   *   dirty one is marked changed and skipped.
-   *
-   * A bundle's main file whose type reads references (a board) has its
-   * references swapped by its type, never as markdown.
-   *
-   * A held document that `opts.held` takes (an app holding the document's
-   * text in memory, as Atlas holds an open board; it answers undefined for
-   * any other) has its active version changed by the app, through the app's
-   * own changes, never written under it here; the kit writes the file as
-   * above, and only once the app has said how many it changed. A
-   * `SessionError` from `held` leaves the document as it was, named in
-   * `skipped` with the reason.
-   */
+  /** ⛔ Rewrite link targets in documents, keeping the save rule ({@link RelinkOnMove.rewriteLinks}). */
   rewriteLinks(
     edits: readonly { path: string; swaps: readonly (readonly [string, string])[] }[],
     opts: {
@@ -1814,37 +1456,14 @@ export class WorkspaceSession {
     return this.relinkOnMove.rewriteLinks(edits, opts);
   }
 
-  /**
-   * Remove something this session created (undo of a creation).
-   *
-   * A non-empty directory is refused, and no dialog can authorise it. Undo works
-   * backwards, so it empties a folder before it reaches that folder's creation;
-   * if the folder still has contents then something put them there that the
-   * history does not know about, and removing a directory tree is a different
-   * act from removing the empty thing you just made.
-   *
-   * It also refuses anything that is not where the history said it was: a path
-   * that has become a directory, or a directory that has become a file, means
-   * the world moved and the recorded inverse no longer describes it.
-   */
+  /** Remove something this session created (undo of a creation) ({@link RelinkOnMove.removeCreated}). */
   removeCreated(rawPath: string, dir: boolean): { path: string; removed: boolean } {
     return this.relinkOnMove.removeCreated(rawPath, dir);
   }
 
   // ── set promotion, and a folder where the caller names ───────────────────
 
-  /**
-   * A document listed on its own becomes a set: a folder named for it beside
-   * it (the next free name: `solo`, else `solo 2`), the document moved in, and
-   * the SAME entry, by id, now mirroring that folder. What is keyed by the
-   * document's slug (its versions, notes, a chat reference's `doc`) and by
-   * the entry's id follows, as it does a move.
-   *
-   * Refused (400) for anything else: a document already in a set ("make a
-   * folder there instead"), a set's own folder, an image, a bundle.
-   * `opts.links`: the links the move broke, as `move` finds them; nothing is
-   * rewritten.
-   */
+  /** A document listed on its own becomes a set, the same entry by id ({@link Sets.makeSet}). */
   makeSet(
     rawPath: string,
     opts: { links?: boolean } = {},
@@ -1859,25 +1478,12 @@ export class WorkspaceSession {
     return this.sets.makeSet(rawPath, opts);
   }
 
-  /**
-   * The way back from `makeSet`: the document at `rawPath`, alone in a set's
-   * own folder, goes back up beside that folder, the folder (now empty) is
-   * removed, and the same entry lists the document again. Refuses before it
-   * changes anything: a folder that is no set's now (`GoneError`: it can never
-   * apply again), one that holds anything else, a name taken beside it.
-   */
+  /** The way back from `makeSet` ({@link Sets.unmakeSet}). */
   unmakeSet(rawPath: string): { path: string; from: string; folder: string; entry: string } {
     return this.sets.unmakeSet(rawPath);
   }
 
-  /**
-   * A new, empty folder at `rawPath`, a full path the caller names. Where a
-   * set shows folders (a set, a folder in one, a bundle's member folder) it is
-   * a folder there, as `createFolder` makes one. Anywhere else on disk whose
-   * parent folder exists, it is added to the context as a set of its own: a
-   * new entry. Never inside a bundle, never over anything that exists, never
-   * among the app's sessions.
-   */
+  /** A new, empty folder at a full path the caller names ({@link Sets.addFolder}). */
   addFolder(rawPath: string): { path: string; entry: string; set: boolean } {
     return this.sets.addFolder(rawPath);
   }
@@ -1885,11 +1491,7 @@ export class WorkspaceSession {
   /** The most text one import carries: a document, not a data dump. */
   static readonly IMPORT_MAX_BYTES = Structure.IMPORT_MAX_BYTES;
 
-  /**
-   * A dropped file: a copy of its text, written under a free name into the
-   * workspace folder (or `into`: a set the drop landed on), then shown like any
-   * other document. A drop never replaces a file already there.
-   */
+  /** A dropped file's text, written under a free name ({@link Structure.importText}). */
   importText(name: string, text: string, into?: string): { path: string } {
     return this.structure.importText(name, text, into);
   }
@@ -1900,17 +1502,14 @@ export class WorkspaceSession {
     return this.chats.addMessage(input);
   }
 
-  /** The conversation, without building a snapshot around it. */
+  /** The conversation, without building a snapshot around it ({@link Chats.messages}). */
   messages(): readonly Message[] {
     return this.chats.messages();
   }
 
   // ── tasks ──────────────────────────────────────────────────────────────
 
-  /**
-   * One list, three creators. A task starts `open` (or `running`, when its
-   * creator is already on it) and only ever moves along `TASK_NEXT`.
-   */
+  /** A new task: one list, three creators ({@link Tasks.createTask}). */
   createTask(input: NewTask): Task {
     return this.taskList.createTask(input);
   }
@@ -1919,12 +1518,7 @@ export class WorkspaceSession {
     return this.taskList.task(id);
   }
 
-  /**
-   * Move a task along its transitions. Idempotent on purpose: a task finished
-   * twice (an agent retrying, a human clicking as the agent reports) is not an
-   * error, and refusing would make the surface handle a race it did not cause.
-   * An illegal move (done to running, cancelled to done) is a conflict.
-   */
+  /** Move a task along its transitions (idempotent) ({@link Tasks.transitionTask}). */
   transitionTask(
     id: string,
     to: TaskStatus,
@@ -1933,25 +1527,22 @@ export class WorkspaceSession {
     return this.taskList.transitionTask(id, to, patch);
   }
 
-  /**
-   * Set a task's detail without persisting: it rides progress reports, which are
-   * runtime, and is written with the next status change.
-   */
+  /** Set a task's detail without persisting ({@link Tasks.setTaskDetail}). */
   setTaskDetail(id: string, detail: string): Task {
     return this.taskList.setTaskDetail(id, detail);
   }
 
-  /** Forget a finished task: one started by mistake, or no longer worth listing. */
+  /** Forget a finished task ({@link Tasks.removeTask}). */
   removeTask(id: string): Task {
     return this.taskList.removeTask(id);
   }
 
-  /** Forget every finished task. Outstanding ones are untouched. */
+  /** Forget every finished task ({@link Tasks.clearFinishedTasks}). */
   clearFinishedTasks(): number {
     return this.taskList.clearFinishedTasks();
   }
 
-  /** Newest first: a queue is read from the top. */
+  /** The tasks, newest first ({@link Tasks.tasks}). */
   tasks(): Task[] {
     return this.taskList.tasks();
   }
@@ -1959,366 +1550,135 @@ export class WorkspaceSession {
   // ── views ──────────────────────────────────────────────────────────────
 
   docView(d: Doc): DocView {
-    let hash = "";
-    try {
-      hash = contentHash(readFileSync(this.core.versionPath(d, d.active), "utf8"));
-    } catch {
-      hash = "";
-    }
-    const alias = this.documents.docAlias(d);
-    return {
-      slug: d.slug,
-      ...(alias !== undefined ? { alias } : {}),
-      // A bundle's main file is shown as its bundle: by its title, never as
-      // the name every main file of its type shares.
-      name: this.documents.docName(d),
-      original: d.original,
-      entryId: d.entryId,
-      rel: d.rel,
-      ext: d.ext,
-      versions: d.versions.map((v) => ({ ...v, path: this.core.versionPath(d, v.n) })),
-      active: d.active,
-      hash,
-      dirty: !d.missing && this.documents.isDirty(d),
-      outsideChanged: d.outsideChanged,
-      ...(d.outsideChanged && d.outsideHash ? { outsideHash: d.outsideHash } : {}),
-      ...(d.missing ? { missing: existsSync(dirname(d.original)) ? "file" : "folder" } : {}),
-      notes: this.notes.placedNotes(d),
-    };
+    return this.views.docView(d);
   }
 
-  /** `takesPath`: as `docOrDie`'s, for a verb that takes an absolute path (`show`). */
+  /** One document's view, by slug (or, with `takesPath`, by absolute path) ({@link Views.doc}). */
   doc(slug: string, opts: { takesPath?: boolean } = {}): DocView {
-    return this.docView(this.documents.docOrDie(slug, opts));
+    return this.views.doc(slug, opts);
   }
 
-  /**
-   * Search the context: fuzzy on names, exact in text. A document the session
-   * holds is read as its ACTIVE VERSION, which lives under the session folder and
-   * not at the original path, so an edit made a minute ago is found and `grep`
-   * over the workspace would miss it. A document not yet opened is read from disk.
-   */
+  /** Search the context: fuzzy on names, exact in text ({@link Search.search}). */
   search(opts: { query: string; limit?: number }): SearchReport {
     return this.searchPart.search(opts);
   }
 
-  /**
-   * `search` for several queries in one pass: each document's text is read
-   * once, however many queries there are, and each query gets its own report,
-   * as `search` would give it. For a caller that asks about several words at
-   * once (Atlas's impact check), where a search per word would read the whole
-   * context once per word.
-   */
+  /** `search` for several queries in one pass ({@link Search.searchEach}). */
   searchEach(opts: { queries: readonly string[]; limit?: number }): SearchReport[] {
     return this.searchPart.searchEach(opts);
   }
 
-  /**
-   * The link picker's second step: the headings of the document at `path`,
-   * each with the anchor a link writes for it (`anchorFor`: the heading's
-   * text, or the path of headings that names a repeat alone), encoded. Only a
-   * document in the context is read; anything else has no headings to offer.
-   */
+  /** The headings of the document at `path`, each with its anchor ({@link LinkResolve.linkHeadings}). */
   linkHeadings(slug: string, path: string): LinkHeadings {
     return this.linkResolve.linkHeadings(slug, path);
   }
 
-  /**
-   * What a link written in document `slug` can point at: every OTHER document in
-   * the session, each with the relative target to write, and the `?rel=` values
-   * the session's documents already use (read as search reads them, so a
-   * relation typed a minute ago is offered). It only reads; the link is typed
-   * into the editor by the human like any other text.
-   */
+  /** What a link written in document `slug` can point at ({@link LinkResolve.linkTargets}). */
   linkTargets(slug: string): LinkTargets {
     return this.linkResolve.linkTargets(slug);
   }
 
-  /**
-   * The relations in force at `path` (a file or folder in the context, read as
-   * a document there would be: its folder's vocabulary, the nearest file
-   * winning per relation), offered as the link picker offers them, with how
-   * the world's typed links use each relation between each pair of kinds, and
-   * the nearest vocabulary file. For an app that types something between two
-   * documents other than a link in one. It only reads.
-   */
+  /** The relations in force at `path` ({@link Relations.relationsAt}). */
   relationsAt(path: string): RelationsAt {
     return this.relationsPart.relationsAt(path);
   }
 
-  /**
-   * The world's relation vocabulary and how its links use it: every vocabulary
-   * file (broken ones with why), each declared relation with the links using it
-   * where its definition is the one in force, the relations used where a
-   * vocabulary is in force but does not declare them, and every relation in
-   * use. It only reads. The `relations` verb answers from here.
-   */
+  /** The world's relation vocabulary and how its links use it ({@link Relations.relations}). */
   relations(): RelationsReport {
     return this.relationsPart.relations();
   }
 
-  /**
-   * Where a link written in document `from` (a slug, or null for a link in the
-   * chat with no document open) goes. See `links.ts` for what the root and "in
-   * the session" mean here. It only resolves: the caller opens an `in-context`
-   * target, and nothing is ever added to the context.
-   */
+  /** Where a link written in document `from` goes ({@link LinkResolve.resolveLink}). */
   resolveLink(target: string, from: string | null, origin: LinkOrigin = "document"): Resolution {
     return this.linkResolve.resolveLink(target, from, origin);
   }
 
-  /**
-   * What sidebar rows dropped onto document `slug` write there
-   * (kit-tree-drag-into-document): `DroppedLink` says the shape. An image the
-   * tree shows is embedded, and a document is linked; a folder, an image's
-   * description and the document itself write nothing. Only what lies under the
-   * root of the document's own context entry is written: anything in another
-   * set is refused rather than linked by a path that leaves the set, which
-   * would break when either moves. Reads no image's bytes; a sidecar's title is
-   * read as the viewer reads it. Link text is one line, its whitespace
-   * collapsed, so a multi-line title cannot split the link.
-   */
+  /** What sidebar rows dropped onto document `slug` write there ({@link LinkResolve.droppedLinks}). */
   droppedLinks(slug: string, paths: readonly string[]): DroppedLink[] {
     return this.linkResolve.droppedLinks(slug, paths);
   }
 
-  /**
-   * What each embed (`![alt](target)`) written in document `slug` shows, for
-   * the rendered view: the image, when the target lands on one the tree shows
-   * and the file route would serve it (the same guard, so a page saved as
-   * `x.png` or a link out of the set is refused here, not drawn broken), or the
-   * reason it is not, in words. Resolved exactly as a link from that document
-   * is (relative to it, `?rel=` stripped). A remote image is never fetched and
-   * an SVG is never served. Reads no image's bytes beyond the first few the
-   * guard sniffs; distinct targets only, at most EMBED_CAP.
-   */
+  /** What each embed written in document `slug` shows ({@link LinkResolve.embeds}). */
   embeds(slug: string, targets: readonly string[]): EmbedView[] {
     return this.linkResolve.embeds(slug, targets);
   }
 
-  /**
-   * The world's profiles: each usable profile file with the documents it is
-   * the nearest for, the `type` values no profile defines, the documents with no
-   * `type`, the documents whose frontmatter does not parse, and the broken files
-   * with why. It only reads.
-   */
+  /** The world's profiles ({@link Profiles.profiles}). */
   profiles(): ProfilesReport {
     return this.profilesPart.profiles();
   }
 
-  /**
-   * How one document matched a profile: its kind, the profile's label and the
-   * file it came from, its warnings, and what the profile expects field by
-   * field; when nothing matched, why. `key` is a slug or a held document's name
-   * (the open document when absent), or the absolute path of any document in
-   * the context. It only reads. The header chip and the map read a document's
-   * profile from here.
-   */
+  /** How one document matched a profile ({@link Profiles.documentProfile}). */
   documentProfile(key?: string): DocumentProfile {
     return this.profilesPart.documentProfile(key);
   }
 
-  /**
-   * Every profile warning in the session, each with its document, field, rule
-   * and a fix in words, and every broken profile file with why: shaped like the
-   * link check. A document lists at most PROFILE_WARNINGS_PER_DOC warnings
-   * (`more` counts the rest), so one document cannot fill the list, and the
-   * list is cut at PROFILE_CHECK_CAP; `count` is always the whole. It only
-   * reads; a warning never blocks a save.
-   */
+  /** Every profile warning in the session, and every broken profile file ({@link Profiles.profileCheck}). */
   profileCheck(): ProfileCheck {
     return this.profilesPart.profileCheck();
   }
 
-  /**
-   * The link check: every link in the session's documents that nothing answers,
-   * links whose scheme nothing here opens (Operator's `op:doc/…`) kept apart,
-   * and documents whose file names collide, each with a suggested rename. It
-   * only reads; a dangling link is reported, never an error, and nothing is
-   * renamed.
-   *
-   * The documents read are the ones search and backlinks read (`candidates`),
-   * through the same per-file link cache and one context index, so a second
-   * check after an edit re-reads only the document that changed.
-   */
+  /** The link check: every link nothing answers, and colliding names ({@link LinkChecker.linkCheck}). */
   linkCheck(opts: { edge?: readonly string[] } = {}): LinkCheck {
     return this.linkCheckPart.linkCheck(opts);
   }
 
-  /**
-   * Of `paths`, the ones that are documents in the session's context, each in
-   * the context's own form, by the rule `linkSubject` uses: absolute, the same
-   * file by realpath, and listed by a context entry. A path that only looks
-   * like one (`/etc/passwd`, a `..` that climbs out) is dropped. For what a page
-   * says it points at, which the agent then reads.
-   */
+  /** Of `paths`, the ones that are documents in the context ({@link LinkResolve.contextDocs}). */
   contextDocs(paths: readonly unknown[]): string[] {
     return this.linkResolve.contextDocs(paths);
   }
 
-  /**
-   * Each path as `contextDocs` keeps it, in place: canonical when it is a
-   * document or an image the tree shows, undefined when it is not. The
-   * context's index is built once for the whole list (a message's refs).
-   */
+  /** Each path as `contextDocs` keeps it, in place ({@link LinkResolve.contextDocEach}). */
   contextDocEach(paths: readonly unknown[]): (string | undefined)[] {
     return this.linkResolve.contextDocEach(paths);
   }
 
-  /**
-   * The link graph: the session's documents and the typed links between them,
-   * filtered by focus, hops, relation, kind and folder, then cut at GRAPH_CAP (or
-   * `limit`) by degree, so a hub survives a cut a leaf does not (see `linkGraph`
-   * in `links.ts`). It only reads.
-   *
-   * The documents read are the ones search, backlinks and the link check read
-   * (`candidates`), through the same per-file cache and one context index, so a
-   * second ask after an edit re-reads only the document that changed. A kind is
-   * `kindOf`'s answer.
-   */
+  /** The link graph, filtered and cut by degree ({@link LinkReports.linkGraph}). */
   linkGraph(opts: GraphOptions = {}): LinkGraph {
     return this.linkReports.linkGraph(opts);
   }
 
-  /**
-   * What links to a document: every link, in the session's other documents,
-   * that lands on it when followed from where it is written. `key` is a slug or
-   * a held document's name (the open document when absent), or the absolute
-   * path of any document in the context, held or not, so the agent can ask about
-   * one the human has not opened. It only reads.
-   *
-   * The documents read are the ones search reads (`candidates`), bounded the
-   * same way; the answer carries at most BACKLINK_CAP links and says when it was
-   * cut. Each document's links come from `linksOf`'s cache, so asking again
-   * after an edit re-reads only the document that changed.
-   */
+  /** What links to a document ({@link LinkReports.backlinks}). */
   backlinks(key?: string, opts: { edge?: readonly string[] } = {}): Backlinks {
     return this.linkReports.backlinks(key, opts);
   }
 
-  /**
-   * Each of `paths` that is a markdown document in the session, as a report
-   * names it: its path, name, title, and its kind, label and canon as the
-   * profiles say (`kindView`, the one place that is decided). Paths that are
-   * not documents here are dropped. One profile pass, and each document's facts
-   * from the link cache, so asking about many costs one read each at most. It
-   * only reads.
-   */
+  /** Each of `paths` that is a markdown document, as a report names it ({@link LinkReports.summaries}). */
   summaries(paths: readonly string[]): DocSummary[] {
     return this.linkReports.summaries(paths);
   }
 
-  /**
-   * `summaries`, with what a card on a board shows besides: each document's
-   * frontmatter `description` and how many links it writes. From the same
-   * cache, so a board of many cards costs one read per changed document.
-   */
+  /** `summaries`, with what a card on a board shows besides ({@link LinkReports.cardSummaries}). */
   cardSummaries(paths: readonly string[]): DocCardSummary[] {
     return this.linkReports.cardSummaries(paths);
   }
 
-  /**
-   * The links among `paths`: for each that is a markdown document in the
-   * session, every link it writes that lands on another of them, followed from
-   * where it is written as backlinks follow it, with the heading it names
-   * (`anchor`, as written after `#`) when it names one. Each pair and heading
-   * once. For a board's faint lines between its document cards. One context
-   * index and each document's links from the cache, so a board of many cards
-   * costs one read per changed document. It only reads.
-   */
+  /** The links among `paths` ({@link LinkReports.linksAmong}). */
   linksAmong(paths: readonly string[]): { from: string; to: string; anchor?: string }[] {
     return this.linkReports.linksAmong(paths);
   }
 
-  /**
-   * One document's text as the session holds it: its active version (an unsaved
-   * edit counts, as search reads it), a held version when `version` names one,
-   * or the file for a document the session does not hold. `key` is what
-   * backlinks takes. It only reads.
-   */
+  /** One document's text as the session holds it ({@link LinkReports.documentText}). */
   documentText(key?: string, version?: number): DocText {
     return this.linkReports.documentText(key, version);
   }
 
-  /**
-   * The links a document writes, each followed from where it is written as
-   * backlinks follow them, with where it landed: a document in the session, a
-   * file outside it, nothing, or a scheme (`op:doc/…` opens nothing here;
-   * `https:` opens outward). Read from the active version, or the held version
-   * `version` names. `key` is what backlinks takes. It only reads.
-   */
+  /** The links a document writes, each with where it landed ({@link LinkReports.outlinks}). */
   outlinks(key?: string, version?: number): Outlinks {
     return this.linkReports.outlinks(key, version);
   }
 
-  /**
-   * The findings a save can change and the agent reports on: the profile
-   * check's and the relation vocabulary's, as `doctor` words them. A save of a
-   * profile or relations file that changes them wakes the agent (`saved` in
-   * `events.ts`); a document's own warnings follow its unsaved text, so its
-   * save changes nothing here. The link check's are left out: informational,
-   * and shown by the status bar mark.
-   */
+  /** The findings a save can change and the agent reports on ({@link Views.reportedFindings}). */
   reportedFindings(): Finding[] {
-    const profiles = this.profileCheck();
-    return findings({
-      docs: [],
-      nodes: [],
-      profiles: {
-        warnings: profiles.warnings.count,
-        documents: profiles.warnings.documents,
-        broken: profiles.broken.count,
-      },
-      relations: this.relationsPart.vocabularyHealth(this.places.contextIndex()),
-    });
+    return this.views.reportedFindings();
   }
 
-  /**
-   * Everything worth looking at in this session. It only looks: repairing would
-   * mean deciding for the human that a ghost entry is not wanted back and that
-   * versions held for a vanished file are not worth saving.
-   */
+  /** Everything worth looking at in this session; it only looks ({@link Views.checkup}). */
   checkup(): Finding[] {
-    const nodes: { entry: string; path: string; shown: string; exists: boolean }[] = [];
-    for (const e of this.core.m.context)
-      for (const p of docPaths(e))
-        nodes.push({ entry: e.id, path: p, shown: this.display(p), exists: existsSync(p) });
-    const check = this.linkCheck();
-    const profiles = this.profileCheck();
-    const overlap = this.workspaceOverlap();
-    return findings({
-      ...(overlap ? { overlap: shownOverlap(overlap, this.workspace) } : {}),
-      profiles: {
-        warnings: profiles.warnings.count,
-        documents: profiles.warnings.documents,
-        broken: profiles.broken.count,
-      },
-      relations: this.relationsPart.vocabularyHealth(this.places.contextIndex()),
-      links: {
-        // A bundle's broken references (a board's cards) are broken links too.
-        dangling: check.dangling.count + check.references.count,
-        unsupported: check.unsupported.count,
-        schemes: check.unsupported.schemes,
-        duplicates: check.duplicates.count,
-        headings: check.headings.count,
-        proposed: check.proposed?.count ?? 0,
-      },
-      docs: this.core.m.docs.map((d) => ({
-        slug: d.slug,
-        name: d.name,
-        original: d.original,
-        exists: existsSync(d.original),
-        versions: d.versions.length,
-      })),
-      nodes,
-    });
+    return this.views.checkup();
   }
 
-  /**
-   * The session's half of the snapshot. The daemon adds what it alone knows:
-   * the mode, the selection, who is waiting, the undo history, the prefs, task
-   * progress and the app's own view.
-   */
+  /** The session's half of the snapshot ({@link Views.view}). */
   view(): {
     sessionId: string;
     dir: string;
@@ -2330,16 +1690,6 @@ export class WorkspaceSession {
     chat: Message[];
     tasks: Task[];
   } {
-    return {
-      sessionId: this.core.m.sessionId,
-      dir: this.dir,
-      workspace: this.workspace,
-      context: this.core.m.context,
-      docs: this.core.m.docs.map((d) => this.docView(d)),
-      openDoc: this.core.m.openDoc,
-      openImage: this.imageView(),
-      chat: this.core.m.chat,
-      tasks: this.tasks(),
-    };
+    return this.views.view();
   }
 }
