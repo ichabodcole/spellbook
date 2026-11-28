@@ -5,7 +5,7 @@ description:
   verbs.ts imports docExtensions and isDocName from lib/docFormat.ts instead of
   tree.ts, so no CLI verb loads yaml, and the start-path test locks that in.
 status: stable
-lifecycle: ready
+lifecycle: active
 id: 01a20f86-9f7d-76f4-b901-2c5fdc2e76a6
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
