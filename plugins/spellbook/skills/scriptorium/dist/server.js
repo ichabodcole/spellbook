@@ -16277,7 +16277,7 @@ function commandLine(argv) {
 import {
   closeSync as closeSync8,
   existsSync as existsSync13,
-  readFileSync as readFileSync19,
+  readFileSync as readFileSync20,
   statSync as statSync20,
   unlinkSync as unlinkSync4,
   watch
@@ -20005,14 +20005,126 @@ function expandHome(p) {
   return resolve2(p);
 }
 
-// src/kit/workspace/reveal.ts
-import { dirname as dirname3 } from "path";
-function revealCommand(platform, path) {
-  if (platform === "darwin")
-    return ["open", "-R", path];
-  if (platform === "linux")
-    return ["xdg-open", dirname3(path)];
-  return null;
+// src/kit/workspace/messageParts.ts
+var KIT_VIA = ["chat", "describe", "fix", "ask"];
+var KIT_REF_ROLES = ["reference"];
+var MAX_REFS = 50;
+var VIA_MAX = 32;
+function messageVia(m) {
+  return m.via ?? "chat";
+}
+function refRole(r) {
+  return r.role ?? "reference";
+}
+function cleanVia(raw) {
+  if (typeof raw !== "string")
+    return { via: undefined, cut: false };
+  const v = raw.trim();
+  if (v === "")
+    return { via: undefined, cut: false };
+  return v.length > VIA_MAX ? { via: v.slice(0, VIA_MAX), cut: true } : { via: v, cut: false };
+}
+function viaAdvisory(via, known, stored = "as sent") {
+  if (via === undefined || known.includes(via))
+    return null;
+  const how = stored === "cut" ? `cut to ${VIA_MAX} characters` : "as sent";
+  return `via ${JSON.stringify(via)} is not one this app knows (${known.join(", ")}): the message was stored with it ${how}. Add it to the app's list (WorkspaceDaemonOptions.via) if it is real.`;
+}
+function roleAdvisory(roles, known) {
+  const unknown = [...new Set(roles.filter((r) => !known.includes(r)))];
+  if (unknown.length === 0)
+    return null;
+  const named = unknown.map((r) => JSON.stringify(r)).join(", ");
+  return `ref role ${named} is not one this app knows (${known.join(", ")}): the ref was stored with it as sent. Add it to the app's list (WorkspaceDaemonOptions.refRoles) if it is real.`;
+}
+var RETIRED_ABOUT_KEYS = { entryIds: true };
+var KIT_ABOUT_KEYS = new Set(Object.keys({
+  doc: true,
+  version: true,
+  path: true,
+  fromLine: true,
+  toLine: true,
+  text: true,
+  docs: true,
+  noteId: true,
+  refs: true,
+  ...RETIRED_ABOUT_KEYS
+}));
+var RESERVED_PART_NAMES = new Set([
+  ...Object.getOwnPropertyNames(Object.prototype),
+  "prototype"
+]);
+var APP_ABOUT_PART_MAX = 4 * 1024;
+var APP_ABOUT_TOTAL_MAX = 16 * 1024;
+var APP_ABOUT_PARTS_MAX = 32;
+function isPlainObject(v) {
+  if (v === null || typeof v !== "object")
+    return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+var isAppPartName = (k) => !KIT_ABOUT_KEYS.has(k) && !RESERVED_PART_NAMES.has(k);
+function appAboutParts(about) {
+  if (!isPlainObject(about))
+    return [];
+  return Object.entries(about).filter(([k, v]) => v !== undefined && isAppPartName(k));
+}
+var utf8Bytes = (s) => new TextEncoder().encode(s).length;
+function cleanAppAbout(given) {
+  let entries;
+  try {
+    entries = appAboutParts(given);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : typeof e === "string" ? e : "not an Error";
+    return {
+      parts: [],
+      advice: [`the app's about parts were dropped: they could not be read (${why}).`]
+    };
+  }
+  const parts = [];
+  let unserialisable = 0;
+  let heavy = 0;
+  let over = 0;
+  let many = 0;
+  let total = 0;
+  for (const [k, v] of entries) {
+    let json;
+    try {
+      json = JSON.stringify(v);
+    } catch {
+      json = undefined;
+    }
+    if (json === undefined) {
+      unserialisable++;
+      continue;
+    }
+    const bytes = utf8Bytes(JSON.stringify(k)) + 1 + utf8Bytes(json);
+    if (bytes > APP_ABOUT_PART_MAX) {
+      heavy++;
+      continue;
+    }
+    if (parts.length === APP_ABOUT_PARTS_MAX) {
+      many++;
+      continue;
+    }
+    if (total + bytes > APP_ABOUT_TOTAL_MAX) {
+      over++;
+      continue;
+    }
+    total += bytes;
+    parts.push([k, JSON.parse(json)]);
+  }
+  const n = (count) => count === 1 ? "1 app about part was" : `${count} app about parts were`;
+  const advice = [];
+  if (unserialisable > 0)
+    advice.push(`${n(unserialisable)} dropped: not JSON (a BigInt, a cycle, a function).`);
+  if (heavy > 0)
+    advice.push(`${n(heavy)} dropped: over ${APP_ABOUT_PART_MAX} bytes each.`);
+  if (over > 0)
+    advice.push(`${n(over)} dropped past ${APP_ABOUT_TOTAL_MAX} bytes in all.`);
+  if (many > 0)
+    advice.push(`${n(many)} dropped past the first ${APP_ABOUT_PARTS_MAX}.`);
+  return { parts, advice };
 }
 
 // src/kit/workspace/waiting.ts
@@ -20168,6 +20280,282 @@ function replyHint(session) {
 var POSTS = "it posts to the chat for you";
 function waitingHint(session) {
   return `reply with \`say "<reply>" --session ${session}\`, start the work with \`task "<what you are doing>" --session ${session}\` (${POSTS}), or \`working --session ${session}\` to say you are still on it`;
+}
+
+// src/kit/workspace/daemon/messages.ts
+function createMessages(n) {
+  const { session, opts, app, sessionId, heldSelection, activeOf } = n;
+  let acknowledgedUntil;
+  const nudged = new Set;
+  const viaKnown = [...KIT_VIA, ...opts.via ?? []];
+  const rolesKnown = [...KIT_REF_ROLES, ...opts.refRoles ?? []];
+  const refsFor = (raw, subject) => {
+    if (!Array.isArray(raw))
+      return { refs: [], outside: 0, over: 0 };
+    const given = raw.filter((r) => !!r && typeof r === "object");
+    const kept = session.linkResolve.contextDocEach(given.map((r) => r.path));
+    const refs = [];
+    const seen = new Set;
+    let outside = 0;
+    let over = 0;
+    given.forEach((ref, i) => {
+      const path = kept[i];
+      if (!path) {
+        outside++;
+        return;
+      }
+      if (subject.has(path) || seen.has(path))
+        return;
+      seen.add(path);
+      if (refs.length === MAX_REFS) {
+        over++;
+        return;
+      }
+      refs.push({
+        path,
+        ...typeof ref.doc === "string" ? { doc: ref.doc } : {},
+        ...typeof ref.version === "number" ? { version: ref.version } : {},
+        ...typeof ref.role === "string" ? { role: ref.role } : {},
+        ...typeof ref.label === "string" ? { label: ref.label } : {},
+        ...typeof ref.text === "string" ? { text: ref.text } : {}
+      });
+    });
+    return { refs, outside, over };
+  };
+  const subjectPaths = (about) => {
+    const paths = new Set;
+    if (about.path)
+      paths.add(about.path);
+    if (about.doc) {
+      const d = session.documents.findDoc(about.doc);
+      if (d)
+        paths.add(d.original);
+    }
+    return paths;
+  };
+  const aboutFor = (withSelection, extra) => {
+    const advice = [];
+    const sel = withSelection ? heldSelection() : null;
+    const asked = !sel && typeof extra?.path === "string" ? extra.path : undefined;
+    const named = asked !== undefined ? session.linkResolve.contextDocEach([asked])[0] : undefined;
+    if (asked !== undefined && !named)
+      advice.push(`the subject ${JSON.stringify(asked)} is not a document or image in the session's context: the message names no subject.`);
+    const namedDoc = named ? session.documents.findDoc(named) : undefined;
+    const image = !sel && asked === undefined ? session.openImagePath : null;
+    const active = sel ? activeOf(sel.doc) : asked !== undefined ? namedDoc ? activeOf(namedDoc.slug) : null : image ? null : activeOf();
+    const wholePath = named && !namedDoc ? named : image;
+    const about = {
+      ...active ? {
+        doc: active.doc,
+        version: active.version,
+        ...active.path ? { path: active.path } : {}
+      } : wholePath ? { path: wholePath } : {},
+      ...sel ? {
+        doc: sel.doc,
+        version: sel.version,
+        path: sel.path,
+        fromLine: sel.fromLine,
+        toLine: sel.toLine,
+        text: sel.text
+      } : {},
+      ...extra?.noteId ? { noteId: extra.noteId } : {}
+    };
+    const { refs, outside, over } = refsFor(extra?.refs, subjectPaths(about));
+    if (refs.length > 0)
+      about.refs = refs;
+    if (outside > 0)
+      advice.push(`${outside} ${outside === 1 ? "ref was" : "refs were"} dropped: not a document or image in the session's context.`);
+    if (over > 0)
+      advice.push(`${over} ${over === 1 ? "ref was" : "refs were"} dropped past the first ${MAX_REFS}.`);
+    const role = roleAdvisory(refs.map(refRole), rolesKnown);
+    if (role)
+      advice.push(role);
+    return { about: Object.keys(about).length > 0 ? about : undefined, advice };
+  };
+  const viaOf = (raw, by = "human") => {
+    const { via, cut } = cleanVia(raw);
+    const advice = [];
+    if (cut)
+      advice.push(`via was longer than ${VIA_MAX} characters: it was cut to ${JSON.stringify(via)}.`);
+    const unknown = viaAdvisory(via, viaKnown, cut ? "cut" : "as sent");
+    if (unknown)
+      advice.push(unknown);
+    if (by === "agent" && via !== undefined && via !== "chat" && viaKnown.includes(via))
+      advice.push(`via ${JSON.stringify(via)} is a button the human presses: the message was stored with it, and shows as if pressed. Leave via out (or "chat") for your own messages.`);
+    return { via, advice };
+  };
+  const toldOfProposal = new Set;
+  const saveWakes = (slug, r, findingsBefore) => {
+    if (r.unchanged)
+      return { because: [] };
+    const because = [];
+    const d = session.views.doc(slug);
+    const fresh = d.versions.filter((v) => v.by === "agent" && v.n > d.active && !toldOfProposal.has(`${d.slug}:${v.n}`));
+    if (fresh.length > 0) {
+      for (const v of fresh)
+        toldOfProposal.add(`${d.slug}:${v.n}`);
+      because.push("version");
+    }
+    if (session.taskList.tasks().some((t) => t.status === "running" && t.by !== "daemon"))
+      because.push("task");
+    if (d.notes.some((n) => n.by === "human" && !n.resolved))
+      because.push("note");
+    const after = session.views.reportedFindings();
+    if (findingsKey(after) !== findingsBefore) {
+      because.push("findings");
+      return { because, findings: after };
+    }
+    return { because };
+  };
+  const pickReplyHint = (input) => {
+    try {
+      const picked = opts.messageHint?.(input);
+      if (typeof picked === "string" && picked.trim() !== "")
+        return picked;
+    } catch (e) {
+      process.stderr.write(`${app.name}: messageHint failed: ${messageOf(e)}
+`);
+    }
+    return replyHint(sessionId);
+  };
+  return {
+    acknowledgedUntil: () => acknowledgedUntil,
+    snooze: (until) => {
+      acknowledgedUntil = until;
+    },
+    nudged: (messageId) => nudged.has(messageId),
+    nudge: (messageId) => {
+      nudged.add(messageId);
+    },
+    aboutFor,
+    viaOf,
+    saveWakes,
+    pickReplyHint
+  };
+}
+
+// src/kit/workspace/daemon/prefs.ts
+import { readFileSync as readFileSync4 } from "fs";
+function createPrefs(n) {
+  const { core, prefsFile } = n;
+  const PREF_KEY = /^[a-z][a-z0-9:._-]{0,63}$/;
+  const PREF_VALUE_MAX = 4096;
+  const PREF_KEYS_MAX = 64;
+  const readPrefs = () => {
+    const out = {};
+    try {
+      const raw = JSON.parse(readFileSync4(prefsFile, "utf8"));
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        for (const [k, v] of Object.entries(raw))
+          if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX)
+            out[k] = v;
+      }
+    } catch {}
+    return out;
+  };
+  const setPrefs = (entries) => {
+    for (const [key, value] of Object.entries(entries)) {
+      if (!PREF_KEY.test(key) || typeof value !== "string" || value.length > PREF_VALUE_MAX)
+        throw new SessionError(`refused pref ${JSON.stringify(key)}`, 400);
+      const why = imagePrefRefusal(key, value);
+      if (why)
+        throw new SessionError(why, 400);
+    }
+    const current = readPrefs();
+    const next = { ...current, ...entries };
+    if (Object.entries(entries).every(([k, v]) => current[k] === v))
+      return false;
+    if (Object.keys(next).length > PREF_KEYS_MAX && Object.keys(next).length > Object.keys(current).length)
+      throw new SessionError(`refused prefs ${Object.keys(entries).join(", ")}: ${PREF_KEYS_MAX} keys already kept`, 400);
+    writeFileAtomic(prefsFile, `${JSON.stringify(next, null, 2)}
+`);
+    core.broadcastState();
+    return true;
+  };
+  return { readPrefs, setPrefs };
+}
+
+// src/kit/workspace/selection.ts
+function selectionOnScreen(sel, screen) {
+  if (!sel || !screen)
+    return null;
+  return sel.doc === screen.doc && sel.version === screen.version ? sel : null;
+}
+
+// src/kit/workspace/daemon/presence.ts
+function createPresence(n) {
+  const { core, session, opts } = n;
+  let selection = null;
+  const screen = () => {
+    const d = session.openDocSlug ? session.documents.findDoc(session.openDocSlug) : undefined;
+    return d ? { doc: d.slug, version: d.active } : null;
+  };
+  const heldSelection = () => {
+    selection = selectionOnScreen(selection, screen());
+    return selection;
+  };
+  let agentTails = 0;
+  let agentHeldUntil = 0;
+  let agentGraceTimer = null;
+  const agentGraceMs = opts.agentGraceMs ?? AGENT_GRACE_MS;
+  const agentOnceGraceMs = opts.agentOnceGraceMs ?? AGENT_ONCE_GRACE_MS;
+  const agentListening = () => agentTails > 0 || performance.now() < agentHeldUntil;
+  const presenceMaybeChanged = () => {
+    if (!core.closed() && agentListening() !== core.presenceShown())
+      core.broadcastState();
+  };
+  const holdAgent = (ms) => {
+    if (core.closed())
+      return;
+    agentHeldUntil = Math.max(agentHeldUntil, performance.now() + ms);
+    if (agentGraceTimer)
+      clearTimeout(agentGraceTimer);
+    agentGraceTimer = setTimeout(() => {
+      agentGraceTimer = null;
+      presenceMaybeChanged();
+    }, agentHeldUntil - performance.now() + 5);
+    agentGraceTimer.unref?.();
+    presenceMaybeChanged();
+  };
+  const agentTailOpened = () => {
+    agentTails++;
+    agentHeldUntil = 0;
+    if (agentGraceTimer)
+      clearTimeout(agentGraceTimer);
+    agentGraceTimer = null;
+    presenceMaybeChanged();
+  };
+  const agentTailClosed = (woken) => {
+    agentTails = Math.max(0, agentTails - 1);
+    if (agentTails > 0)
+      return;
+    holdAgent(woken ? agentOnceGraceMs : agentGraceMs);
+  };
+  return {
+    heldSelection,
+    select: (sel) => {
+      selection = selectionOnScreen(sel, screen());
+    },
+    agentListening,
+    agentGraceMs: () => agentGraceMs,
+    holdAgent,
+    agentTailOpened,
+    agentTailClosed,
+    stop() {
+      if (agentGraceTimer)
+        clearTimeout(agentGraceTimer);
+    }
+  };
+}
+
+// src/kit/workspace/reveal.ts
+import { dirname as dirname3 } from "path";
+function revealCommand(platform, path) {
+  if (platform === "darwin")
+    return ["open", "-R", path];
+  if (platform === "linux")
+    return ["xdg-open", dirname3(path)];
+  return null;
 }
 
 // src/kit/workspace/daemon/views.ts
@@ -21932,128 +22320,6 @@ function pruneThumbs(sessionDir, keep, now = Date.now()) {
   return gone;
 }
 
-// src/kit/workspace/messageParts.ts
-var KIT_VIA = ["chat", "describe", "fix", "ask"];
-var KIT_REF_ROLES = ["reference"];
-var MAX_REFS = 50;
-var VIA_MAX = 32;
-function messageVia(m) {
-  return m.via ?? "chat";
-}
-function refRole(r) {
-  return r.role ?? "reference";
-}
-function cleanVia(raw) {
-  if (typeof raw !== "string")
-    return { via: undefined, cut: false };
-  const v = raw.trim();
-  if (v === "")
-    return { via: undefined, cut: false };
-  return v.length > VIA_MAX ? { via: v.slice(0, VIA_MAX), cut: true } : { via: v, cut: false };
-}
-function viaAdvisory(via, known, stored = "as sent") {
-  if (via === undefined || known.includes(via))
-    return null;
-  const how = stored === "cut" ? `cut to ${VIA_MAX} characters` : "as sent";
-  return `via ${JSON.stringify(via)} is not one this app knows (${known.join(", ")}): the message was stored with it ${how}. Add it to the app's list (WorkspaceDaemonOptions.via) if it is real.`;
-}
-function roleAdvisory(roles, known) {
-  const unknown = [...new Set(roles.filter((r) => !known.includes(r)))];
-  if (unknown.length === 0)
-    return null;
-  const named = unknown.map((r) => JSON.stringify(r)).join(", ");
-  return `ref role ${named} is not one this app knows (${known.join(", ")}): the ref was stored with it as sent. Add it to the app's list (WorkspaceDaemonOptions.refRoles) if it is real.`;
-}
-var RETIRED_ABOUT_KEYS = { entryIds: true };
-var KIT_ABOUT_KEYS = new Set(Object.keys({
-  doc: true,
-  version: true,
-  path: true,
-  fromLine: true,
-  toLine: true,
-  text: true,
-  docs: true,
-  noteId: true,
-  refs: true,
-  ...RETIRED_ABOUT_KEYS
-}));
-var RESERVED_PART_NAMES = new Set([
-  ...Object.getOwnPropertyNames(Object.prototype),
-  "prototype"
-]);
-var APP_ABOUT_PART_MAX = 4 * 1024;
-var APP_ABOUT_TOTAL_MAX = 16 * 1024;
-var APP_ABOUT_PARTS_MAX = 32;
-function isPlainObject(v) {
-  if (v === null || typeof v !== "object")
-    return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
-var isAppPartName = (k) => !KIT_ABOUT_KEYS.has(k) && !RESERVED_PART_NAMES.has(k);
-function appAboutParts(about) {
-  if (!isPlainObject(about))
-    return [];
-  return Object.entries(about).filter(([k, v]) => v !== undefined && isAppPartName(k));
-}
-var utf8Bytes = (s) => new TextEncoder().encode(s).length;
-function cleanAppAbout(given) {
-  let entries;
-  try {
-    entries = appAboutParts(given);
-  } catch (e) {
-    const why = e instanceof Error ? e.message : typeof e === "string" ? e : "not an Error";
-    return {
-      parts: [],
-      advice: [`the app's about parts were dropped: they could not be read (${why}).`]
-    };
-  }
-  const parts = [];
-  let unserialisable = 0;
-  let heavy = 0;
-  let over = 0;
-  let many = 0;
-  let total = 0;
-  for (const [k, v] of entries) {
-    let json;
-    try {
-      json = JSON.stringify(v);
-    } catch {
-      json = undefined;
-    }
-    if (json === undefined) {
-      unserialisable++;
-      continue;
-    }
-    const bytes = utf8Bytes(JSON.stringify(k)) + 1 + utf8Bytes(json);
-    if (bytes > APP_ABOUT_PART_MAX) {
-      heavy++;
-      continue;
-    }
-    if (parts.length === APP_ABOUT_PARTS_MAX) {
-      many++;
-      continue;
-    }
-    if (total + bytes > APP_ABOUT_TOTAL_MAX) {
-      over++;
-      continue;
-    }
-    total += bytes;
-    parts.push([k, JSON.parse(json)]);
-  }
-  const n = (count) => count === 1 ? "1 app about part was" : `${count} app about parts were`;
-  const advice = [];
-  if (unserialisable > 0)
-    advice.push(`${n(unserialisable)} dropped: not JSON (a BigInt, a cycle, a function).`);
-  if (heavy > 0)
-    advice.push(`${n(heavy)} dropped: over ${APP_ABOUT_PART_MAX} bytes each.`);
-  if (over > 0)
-    advice.push(`${n(over)} dropped past ${APP_ABOUT_TOTAL_MAX} bytes in all.`);
-  if (many > 0)
-    advice.push(`${n(many)} dropped past the first ${APP_ABOUT_PARTS_MAX}.`);
-  return { parts, advice };
-}
-
 // src/kit/workspace/picker.ts
 function appleScript(kind, prompt, defaultName) {
   const quoted = prompt.replace(/["\\]/g, "");
@@ -22116,15 +22382,8 @@ var PICK_WANTS = [
   "choose-folder",
   "choose-file"
 ];
-// src/kit/workspace/selection.ts
-function selectionOnScreen(sel, screen) {
-  if (!sel || !screen)
-    return null;
-  return sel.doc === screen.doc && sel.version === screen.version ? sel : null;
-}
-
 // src/kit/workspace/session.ts
-import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync18 } from "fs";
+import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync19 } from "fs";
 import { basename as basename22, isAbsolute as isAbsolute15, join as join26, resolve as resolve16, sep as sep25 } from "path";
 
 // src/kit/workspace/manifestMigrate.ts
@@ -22265,7 +22524,7 @@ class Chats {
 }
 
 // src/kit/workspace/session/compare.ts
-import { readFileSync as readFileSync4 } from "fs";
+import { readFileSync as readFileSync5 } from "fs";
 class Compare {
   core;
   documents;
@@ -22275,13 +22534,13 @@ class Compare {
   }
   sideText(d, side) {
     if (side === "original")
-      return readFileSync4(d.original, "utf8");
+      return readFileSync5(d.original, "utf8");
     this.documents.versionOrDie(d, side);
-    return readFileSync4(this.core.versionPath(d, side), "utf8");
+    return readFileSync5(this.core.versionPath(d, side), "utf8");
   }
   compare(opts) {
     const d = this.documents.docOrDie(opts.doc);
-    const left = readFileSync4(this.core.versionPath(d, d.active), "utf8");
+    const left = readFileSync5(this.core.versionPath(d, d.active), "utf8");
     if (opts.pick) {
       const sides = [
         "original",
@@ -22321,7 +22580,7 @@ class Compare {
     const missing = opts.hunks.filter((id) => !known.has(id));
     if (missing.length)
       throw new SessionError(`${d.slug} has no hunk ${missing.join(", ")} against ${sideName(opts.against, d.name)}: ` + `it has ${known.size === 0 ? "none" : `1..${Math.max(...known)}`}. Run diff again: ` + `the text changed under the numbers.`, 409);
-    const before = readFileSync4(this.core.versionPath(d, d.active), "utf8");
+    const before = readFileSync5(this.core.versionPath(d, d.active), "utf8");
     const text = applyHunks(before, payload.diff.hunks, opts.hunks);
     if (opts.json === "refuse" && docFormat(d.original) === "json") {
       const p = jsonProblem(text);
@@ -22345,7 +22604,7 @@ class Compare {
 import { basename as basename6, dirname as dirname8, isAbsolute as isAbsolute5, join as join13, relative as relative5, resolve as resolve6, sep as sep7 } from "path";
 
 // src/kit/workspace/profiles.ts
-import { readdirSync as readdirSync5, readFileSync as readFileSync5, statSync as statSync6 } from "fs";
+import { readdirSync as readdirSync5, readFileSync as readFileSync6, statSync as statSync6 } from "fs";
 import { basename as basename5, dirname as dirname7, isAbsolute as isAbsolute4, join as join11, relative as relative4, resolve as resolve5, sep as sep5 } from "path";
 var META_DIR = "_meta";
 var PROFILES_NAME = "profiles";
@@ -22701,7 +22960,7 @@ class ProfileReader {
       return hit.read;
     let text;
     try {
-      text = readFileSync5(path, "utf8");
+      text = readFileSync6(path, "utf8");
     } catch (e) {
       const why = e && typeof e === "object" && "code" in e ? String(e.code) : String(e);
       return { broken: `cannot be read (${why})` };
@@ -22853,7 +23112,7 @@ class ProfileLookup {
 }
 
 // src/kit/workspace/session/paths.ts
-import { lstatSync as lstatSync6, readdirSync as readdirSync6, readFileSync as readFileSync6, realpathSync as realpathSync4, statSync as statSync7 } from "fs";
+import { lstatSync as lstatSync6, readdirSync as readdirSync6, readFileSync as readFileSync7, realpathSync as realpathSync4, statSync as statSync7 } from "fs";
 import { join as join12, sep as sep6 } from "path";
 function isFolder(p) {
   try {
@@ -22892,7 +23151,7 @@ var movedPairs = (from, to, sidecar, sidecarTo) => sidecar && sidecarTo ? [
 ] : [[from, to]];
 function treeHash(abs) {
   if (!lstatSync6(abs).isDirectory())
-    return contentHash(readFileSync6(abs, "utf8"));
+    return contentHash(readFileSync7(abs, "utf8"));
   const parts = [];
   const walk = (dir, rel) => {
     for (const name of readdirSync6(dir).sort()) {
@@ -22905,7 +23164,7 @@ function treeHash(abs) {
       } else if (st.isSymbolicLink())
         parts.push(`${r}@`);
       else
-        parts.push(`${r}:${Bun.hash(readFileSync6(p)).toString(16)}`);
+        parts.push(`${r}:${Bun.hash(readFileSync7(p)).toString(16)}`);
     }
   };
   walk(abs, "");
@@ -23151,7 +23410,7 @@ class Context {
 }
 
 // src/kit/workspace/session/documents.ts
-import { readFileSync as readFileSync7, statSync as statSync8 } from "fs";
+import { readFileSync as readFileSync8, statSync as statSync8 } from "fs";
 import { basename as basename7, extname as extname2, isAbsolute as isAbsolute6, join as join14, relative as relative6, resolve as resolve7 } from "path";
 class Documents {
   core;
@@ -23315,7 +23574,7 @@ class Documents {
     try {
       if (!statSync8(abs).isFile())
         throw new Error("not a file");
-      text = readFileSync7(abs, "utf8");
+      text = readFileSync8(abs, "utf8");
     } catch {
       throw new SessionError(`cannot open ${abs}: no such file`, 404);
     }
@@ -23351,7 +23610,7 @@ class Documents {
     const d = this.docOrDie(slug);
     this.versionOrDie(d, n);
     const path = this.core.versionPath(d, n);
-    return { text: readFileSync7(path, "utf8"), path };
+    return { text: readFileSync8(path, "utf8"), path };
   }
   activePath(slug) {
     const d = slug ? this.findDoc(slug) : this.core.m.openDoc ? this.findDoc(this.core.m.openDoc) : undefined;
@@ -23370,7 +23629,7 @@ class Documents {
     try {
       let onDisk = null;
       try {
-        onDisk = readFileSync7(path, "utf8");
+        onDisk = readFileSync8(path, "utf8");
       } catch {
         onDisk = null;
       }
@@ -23396,7 +23655,7 @@ class Documents {
       const path = this.core.versionPath(d, n);
       let onDisk = null;
       try {
-        onDisk = readFileSync7(path, "utf8");
+        onDisk = readFileSync8(path, "utf8");
       } catch {
         onDisk = null;
       }
@@ -23423,7 +23682,7 @@ class Documents {
     const d = this.docOrDie(opts.doc, { takesPath: true });
     const from = opts.from ?? d.active;
     this.versionOrDie(d, from);
-    const text = opts.body ?? readFileSync7(this.core.versionPath(d, from), "utf8");
+    const text = opts.body ?? readFileSync8(this.core.versionPath(d, from), "utf8");
     const n = this.takeVersion(d);
     const rec = {
       n,
@@ -23469,25 +23728,25 @@ class Documents {
     const d = this.docOrDie(opts.doc);
     this.versionOrDie(d, opts.version);
     if (opts.json === "refuse")
-      this.refuseInvalidJson(d, opts.version, readFileSync7(this.core.versionPath(d, opts.version), "utf8"), "activated");
+      this.refuseInvalidJson(d, opts.version, readFileSync8(this.core.versionPath(d, opts.version), "utf8"), "activated");
     const previous = d.active;
     for (const v of d.versions)
       if (v.n === previous || v.n === opts.version)
         v.activated = true;
     d.active = opts.version;
-    this.adoptActive(d, readFileSync7(this.core.versionPath(d, d.active), "utf8"));
+    this.adoptActive(d, readFileSync8(this.core.versionPath(d, d.active), "utf8"));
     this.hooks.persist();
     return { slug: d.slug, previous };
   }
   activeText(d) {
-    return readFileSync7(this.core.versionPath(d, d.active), "utf8");
+    return readFileSync8(this.core.versionPath(d, d.active), "utf8");
   }
   jsonProblemOf(slug, version) {
     const d = this.docOrDie(slug);
     if (docFormat(d.original) !== "json")
       return null;
     this.versionOrDie(d, version);
-    return jsonProblem(readFileSync7(this.core.versionPath(d, version), "utf8"));
+    return jsonProblem(readFileSync8(this.core.versionPath(d, version), "utf8"));
   }
   refuseInvalidJson(d, version, text, what) {
     if (docFormat(d.original) !== "json")
@@ -23752,7 +24011,7 @@ class Follow {
 }
 
 // src/kit/workspace/session/imageImport.ts
-import { closeSync as closeSync4, existsSync as existsSync4, lstatSync as lstatSync7, readFileSync as readFileSync8, statSync as statSync9 } from "fs";
+import { closeSync as closeSync4, existsSync as existsSync4, lstatSync as lstatSync7, readFileSync as readFileSync9, statSync as statSync9 } from "fs";
 import { basename as basename9, dirname as dirname10, extname as extname3, isAbsolute as isAbsolute7, join as join16, relative as relative8, resolve as resolve8, sep as sep9 } from "path";
 class ImageImport {
   core;
@@ -23789,7 +24048,7 @@ class ImageImport {
       if (dir)
         now = treeHash(path);
       else if (lstatSync7(path).isFile())
-        now = contentHash(readFileSync8(path, "utf8"));
+        now = contentHash(readFileSync9(path, "utf8"));
     } catch {
       now = null;
     }
@@ -23959,7 +24218,7 @@ class ImageImport {
     let sidecar;
     try {
       if (lstatSync7(from).isFile() && !existsSync4(to)) {
-        this.places.world.writeFile(to, readFileSync8(from), { flag: "wx" });
+        this.places.world.writeFile(to, readFileSync9(from), { flag: "wx" });
         sidecar = to;
       }
     } catch {}
@@ -24091,7 +24350,7 @@ import { existsSync as existsSync5 } from "fs";
 import { basename as basename10, dirname as dirname11, relative as relative9, sep as sep10 } from "path";
 
 // src/kit/workspace/relations.ts
-import { readdirSync as readdirSync7, readFileSync as readFileSync9, statSync as statSync10 } from "fs";
+import { readdirSync as readdirSync7, readFileSync as readFileSync10, statSync as statSync10 } from "fs";
 import { join as join17 } from "path";
 var RELATIONS_FILE = "_relations.json";
 var COLOR = /^(?:[1-6]|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})$/;
@@ -24223,7 +24482,7 @@ class RelationsReader {
       return hit.read;
     let text;
     try {
-      text = readFileSync9(path, "utf8");
+      text = readFileSync10(path, "utf8");
     } catch (e) {
       const why = e && typeof e === "object" && "code" in e ? String(e.code) : String(e);
       return { broken: `cannot be read (${why})` };
@@ -24728,7 +24987,7 @@ class LinkChecker {
 }
 
 // src/kit/workspace/session/linkReports.ts
-import { readFileSync as readFileSync10 } from "fs";
+import { readFileSync as readFileSync11 } from "fs";
 import { basename as basename11, dirname as dirname12, isAbsolute as isAbsolute8, relative as relative10, sep as sep11 } from "path";
 class LinkReports {
   core;
@@ -25060,7 +25319,7 @@ class LinkReports {
       if (!d)
         throw new SessionError(`${this.places.display(subject.path)} is not open in the session, so it has no v${version}`, 404);
       this.documents.versionOrDie(d, version);
-      return { text: readFileSync10(this.core.versionPath(d, version), "utf8"), version };
+      return { text: readFileSync11(this.core.versionPath(d, version), "utf8"), version };
     }
     const c = this.readIndex.candidates().find((x) => x.path === subject.path);
     if (!c)
@@ -25125,7 +25384,7 @@ class LinkReports {
 }
 
 // src/kit/workspace/session/linkResolve.ts
-import { closeSync as closeSync5, readFileSync as readFileSync11, statSync as statSync11 } from "fs";
+import { closeSync as closeSync5, readFileSync as readFileSync12, statSync as statSync11 } from "fs";
 import { basename as basename12, dirname as dirname13, isAbsolute as isAbsolute9, relative as relative11, resolve as resolve9, sep as sep12 } from "path";
 
 // src/kit/lib/markdown.ts
@@ -25228,7 +25487,7 @@ class LinkResolve {
       return;
     const c = this.readIndex.markdownCandidates().find((x) => x.path === path);
     try {
-      const f = docFacts(c ? this.readIndex.candidateText(c) : readFileSync11(path, "utf8"));
+      const f = docFacts(c ? this.readIndex.candidateText(c) : readFileSync12(path, "utf8"));
       return f.title ?? f.heading ?? undefined;
     } catch {
       return;
@@ -26727,7 +26986,7 @@ class Profiles {
 }
 
 // src/kit/workspace/session/readIndex.ts
-import { readFileSync as readFileSync12, statSync as statSync15 } from "fs";
+import { readFileSync as readFileSync13, statSync as statSync15 } from "fs";
 import { basename as basename17, dirname as dirname17, isAbsolute as isAbsolute13, relative as relative16, sep as sep19 } from "path";
 class ReadIndex {
   core;
@@ -26784,7 +27043,7 @@ class ReadIndex {
   }
   candidateText(c) {
     const d = c.slug === null ? undefined : this.core.m.docs.find((x) => x.slug === c.slug);
-    return d ? this.documents.activeText(d) : readFileSync12(c.path, "utf8");
+    return d ? this.documents.activeText(d) : readFileSync13(c.path, "utf8");
   }
   headingsAt(path) {
     if (docFormat(path) === "json")
@@ -26803,7 +27062,7 @@ class ReadIndex {
       return hit.headings;
     let headings;
     try {
-      headings = headingsOf(readFileSync12(file, "utf8"));
+      headings = headingsOf(readFileSync13(file, "utf8"));
     } catch {
       return null;
     }
@@ -26909,7 +27168,7 @@ class ReadIndex {
     let entry;
     if (bundle) {
       try {
-        const refs = bundle.references.read(readFileSync12(file, "utf8"));
+        const refs = bundle.references.read(readFileSync13(file, "utf8"));
         entry = { stamp, links: [], fragments: [], facts: NO_FACTS, refs, edges: [] };
       } catch {
         return null;
@@ -26918,7 +27177,7 @@ class ReadIndex {
       return entry;
     }
     try {
-      const text = readFileSync12(file, "utf8");
+      const text = readFileSync13(file, "utf8");
       const all = extractLinks(text, { schemes: true, fragments: true });
       const facts = docFacts(text);
       const edges = readEdges(this.linkSlot, { path: c.path, text, frontmatter: facts.fields });
@@ -26963,7 +27222,7 @@ class ReadIndex {
 }
 
 // src/kit/workspace/session/reconcile.ts
-import { existsSync as existsSync7, readFileSync as readFileSync13 } from "fs";
+import { existsSync as existsSync7, readFileSync as readFileSync14 } from "fs";
 import { dirname as dirname18, sep as sep20 } from "path";
 class Reconcile {
   core;
@@ -27041,7 +27300,7 @@ class Reconcile {
     const d = this.documents.docOrDie(slug);
     let text;
     try {
-      text = readFileSync13(d.original, "utf8");
+      text = readFileSync14(d.original, "utf8");
     } catch {
       throw new SessionError(`${d.original} is gone from disk: there is no file to revert to`, 409);
     }
@@ -27077,7 +27336,7 @@ class Reconcile {
       const n = Number(match[1]);
       let text;
       try {
-        text = readFileSync13(abs, "utf8");
+        text = readFileSync14(abs, "utf8");
       } catch {
         return null;
       }
@@ -27120,7 +27379,7 @@ class Reconcile {
     if (d) {
       let text;
       try {
-        text = readFileSync13(abs, "utf8");
+        text = readFileSync14(abs, "utf8");
       } catch {
         return null;
       }
@@ -27339,7 +27598,7 @@ class Relations {
 }
 
 // src/kit/workspace/session/relinkOnMove.ts
-import { readdirSync as readdirSync8, readFileSync as readFileSync14, statSync as statSync16 } from "fs";
+import { readdirSync as readdirSync8, readFileSync as readFileSync15, statSync as statSync16 } from "fs";
 import { join as join22, resolve as resolve12, sep as sep21 } from "path";
 class RelinkOnMove {
   core;
@@ -27511,7 +27770,7 @@ class RelinkOnMove {
       }
       const read = (p) => {
         try {
-          return readFileSync14(p, "utf8");
+          return readFileSync15(p, "utf8");
         } catch {
           return null;
         }
@@ -27640,7 +27899,7 @@ class RelinkOnMove {
 }
 
 // src/kit/workspace/session/saving.ts
-import { existsSync as existsSync8, readFileSync as readFileSync15 } from "fs";
+import { existsSync as existsSync8, readFileSync as readFileSync16 } from "fs";
 import { dirname as dirname20 } from "path";
 class Saving {
   core;
@@ -27677,9 +27936,9 @@ class Saving {
       if (!opts.recreate)
         throw new SessionError(`${d.name} is gone from disk, so Save waits: choose "Save to recreate it" in the document's banner to bring it back`, 409);
     }
-    const text = readFileSync15(this.core.versionPath(d, d.active), "utf8");
+    const text = readFileSync16(this.core.versionPath(d, d.active), "utf8");
     this.documents.refuseInvalidJson(d, d.active, text, "saved");
-    const disk = fileThere ? readFileSync15(d.original, "utf8") : null;
+    const disk = fileThere ? readFileSync16(d.original, "utf8") : null;
     if (disk !== null && d.outsideChanged) {
       const h = contentHash(disk);
       if (h !== d.outsideHash && h !== d.originalHash && disk !== text) {
@@ -27697,7 +27956,7 @@ class Saving {
         throw new UnseenChangeError(`${d.name} changed on disk since it was last read, so Save waits and wrote nothing: choose in the document's banner`, event, `"See the difference" compares the file with yours; "Keep mine" saves yours over it; "Take the file's" loads it`);
       }
     }
-    const unchanged = fileThere && readFileSync15(d.original).equals(Buffer.from(text, "utf8"));
+    const unchanged = fileThere && readFileSync16(d.original).equals(Buffer.from(text, "utf8"));
     this.writes.writeOwned(d.original, text, this.places.world);
     d.originalHash = contentHash(text);
     d.outsideChanged = false;
@@ -28058,7 +28317,7 @@ class Sets {
 
 // src/kit/workspace/session/sidecars.ts
 init_frontmatter();
-import { readFileSync as readFileSync16 } from "fs";
+import { readFileSync as readFileSync17 } from "fs";
 class Sidecars {
   core;
   places;
@@ -28079,7 +28338,7 @@ class Sidecars {
   sidecarText(path) {
     const d = this.core.m.docs.find((x) => x.original === path);
     try {
-      return d ? this.hooks.activeText(d) : readFileSync16(path, "utf8");
+      return d ? this.hooks.activeText(d) : readFileSync17(path, "utf8");
     } catch {
       return null;
     }
@@ -28708,7 +28967,7 @@ class Viewer {
 }
 
 // src/kit/workspace/session/views.ts
-import { existsSync as existsSync10, readFileSync as readFileSync17 } from "fs";
+import { existsSync as existsSync10, readFileSync as readFileSync18 } from "fs";
 import { dirname as dirname24 } from "path";
 class Views {
   core;
@@ -28736,7 +28995,7 @@ class Views {
   docView(d) {
     let hash = "";
     try {
-      hash = contentHash(readFileSync17(this.core.versionPath(d, d.active), "utf8"));
+      hash = contentHash(readFileSync18(this.core.versionPath(d, d.active), "utf8"));
     } catch {
       hash = "";
     }
@@ -29068,7 +29327,7 @@ class WorkspaceSession {
     if (!existsSync11(path))
       throw new SessionError(`no saved session ${sessionId}`, 404);
     let raw;
-    const stored = readFileSync18(path, "utf8");
+    const stored = readFileSync19(path, "utf8");
     try {
       raw = JSON.parse(stored);
     } catch {
@@ -29137,11 +29396,11 @@ class WorkspaceSession {
     }
     for (const d of s.core.m.docs) {
       const p = s.core.versionPath(d, d.active);
-      const text = existsSync11(p) ? readFileSync18(p, "utf8") : "";
+      const text = existsSync11(p) ? readFileSync19(p, "utf8") : "";
       s.documents.adoptActive(d, text);
       let now = null;
       try {
-        now = contentHash(readFileSync18(d.original, "utf8"));
+        now = contentHash(readFileSync19(d.original, "utf8"));
       } catch {
         now = null;
       }
@@ -30083,55 +30342,10 @@ function createWorkspaceDaemon(opts) {
       session.setLinkCheck(opts.linkCheck);
     if (opts.appHome !== undefined)
       session.setAppHome(opts.appHome);
-    let selection = null;
-    const screen = () => {
-      const d = session.openDocSlug ? session.findDoc(session.openDocSlug) : undefined;
-      return d ? { doc: d.slug, version: d.active } : null;
-    };
-    const heldSelection = () => {
-      selection = selectionOnScreen(selection, screen());
-      return selection;
-    };
     const prefsFile = join27(dirname27(opts.sessionsRoot), "prefs.json");
-    const PREF_KEY = /^[a-z][a-z0-9:._-]{0,63}$/;
-    const PREF_VALUE_MAX = 4096;
-    const PREF_KEYS_MAX = 64;
-    const readPrefs = () => {
-      const out = {};
-      try {
-        const raw = JSON.parse(readFileSync19(prefsFile, "utf8"));
-        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-          for (const [k, v] of Object.entries(raw))
-            if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX)
-              out[k] = v;
-        }
-      } catch {}
-      return out;
-    };
-    const setPrefs = (entries) => {
-      for (const [key, value] of Object.entries(entries)) {
-        if (!PREF_KEY.test(key) || typeof value !== "string" || value.length > PREF_VALUE_MAX)
-          throw new SessionError(`refused pref ${JSON.stringify(key)}`, 400);
-        const why = imagePrefRefusal(key, value);
-        if (why)
-          throw new SessionError(why, 400);
-      }
-      const current = readPrefs();
-      const next = { ...current, ...entries };
-      if (Object.entries(entries).every(([k, v]) => current[k] === v))
-        return false;
-      if (Object.keys(next).length > PREF_KEYS_MAX && Object.keys(next).length > Object.keys(current).length)
-        throw new SessionError(`refused prefs ${Object.keys(entries).join(", ")}: ${PREF_KEYS_MAX} keys already kept`, 400);
-      writeFileAtomic(prefsFile, `${JSON.stringify(next, null, 2)}
-`);
-      broadcastState();
-      return true;
-    };
     const userHome = homeDir();
     const zenity = platform === "linux" ? Bun.which("zenity") : null;
     const hasPicker = opts.pick !== undefined || pickerCommand(platform, "folder", "", zenity) !== null;
-    let acknowledgedUntil;
-    const nudged = new Set;
     const history = new History;
     let relinkOffer = null;
     const relinkView = () => {
@@ -30151,22 +30365,29 @@ function createWorkspaceDaemon(opts) {
         wiki: o.wiki.map((w) => ({ ...w, shown: session.display(w.path) }))
       };
     };
-    let agentTails = 0;
-    let agentHeldUntil = 0;
-    let agentGraceTimer = null;
-    const agentGraceMs = opts.agentGraceMs ?? AGENT_GRACE_MS;
-    const agentOnceGraceMs = opts.agentOnceGraceMs ?? AGENT_ONCE_GRACE_MS;
-    const agentListening = () => agentTails > 0 || performance.now() < agentHeldUntil;
     const core = createCore({
       app,
       appEvents,
       tailRules,
       opts,
-      agentListening,
+      agentListening: () => presence.agentListening(),
       viewState: () => views.viewState(),
       sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames)
     });
     const { log, sseClients, send, emit, broadcastState, scheduleEditBroadcast, touch, surfaceId } = core;
+    const presence = createPresence({ core, session, opts });
+    const { heldSelection, agentListening, holdAgent, agentTailOpened, agentTailClosed } = presence;
+    const prefs = createPrefs({ core, prefsFile });
+    const { readPrefs, setPrefs } = prefs;
+    const messages = createMessages({
+      session,
+      opts,
+      app,
+      sessionId,
+      heldSelection,
+      activeOf: (doc) => activeOf(doc)
+    });
+    const { aboutFor, viaOf, saveWakes, pickReplyHint } = messages;
     const engine = new TaskEngine(session, opts.runners ?? {}, {
       emit,
       say: (m) => {
@@ -30188,7 +30409,7 @@ function createWorkspaceDaemon(opts) {
       agentListening,
       heldSelection,
       engine,
-      acknowledgedUntil: () => acknowledgedUntil,
+      acknowledgedUntil: messages.acknowledgedUntil,
       history,
       relinkView,
       readPrefs,
@@ -30217,7 +30438,7 @@ function createWorkspaceDaemon(opts) {
           return {
             path: c.path,
             dir: c.dir,
-            unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync19(c.path, "utf8"))
+            unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync20(c.path, "utf8"))
           };
         } catch {
           throw new SessionError(`history.push: ${session.display(c.path)} is not there`, 400);
@@ -31258,126 +31479,6 @@ function createWorkspaceDaemon(opts) {
         ws.send(JSON.stringify(out));
       } catch {}
     };
-    const viaKnown = [...KIT_VIA, ...opts.via ?? []];
-    const rolesKnown = [...KIT_REF_ROLES, ...opts.refRoles ?? []];
-    const refsFor = (raw, subject) => {
-      if (!Array.isArray(raw))
-        return { refs: [], outside: 0, over: 0 };
-      const given = raw.filter((r) => !!r && typeof r === "object");
-      const kept = session.contextDocEach(given.map((r) => r.path));
-      const refs = [];
-      const seen = new Set;
-      let outside = 0;
-      let over = 0;
-      given.forEach((ref, i) => {
-        const path = kept[i];
-        if (!path) {
-          outside++;
-          return;
-        }
-        if (subject.has(path) || seen.has(path))
-          return;
-        seen.add(path);
-        if (refs.length === MAX_REFS) {
-          over++;
-          return;
-        }
-        refs.push({
-          path,
-          ...typeof ref.doc === "string" ? { doc: ref.doc } : {},
-          ...typeof ref.version === "number" ? { version: ref.version } : {},
-          ...typeof ref.role === "string" ? { role: ref.role } : {},
-          ...typeof ref.label === "string" ? { label: ref.label } : {},
-          ...typeof ref.text === "string" ? { text: ref.text } : {}
-        });
-      });
-      return { refs, outside, over };
-    };
-    const subjectPaths = (about) => {
-      const paths = new Set;
-      if (about.path)
-        paths.add(about.path);
-      if (about.doc) {
-        const d = session.findDoc(about.doc);
-        if (d)
-          paths.add(d.original);
-      }
-      return paths;
-    };
-    const aboutFor = (withSelection, extra) => {
-      const advice = [];
-      const sel = withSelection ? heldSelection() : null;
-      const asked = !sel && typeof extra?.path === "string" ? extra.path : undefined;
-      const named = asked !== undefined ? session.contextDocEach([asked])[0] : undefined;
-      if (asked !== undefined && !named)
-        advice.push(`the subject ${JSON.stringify(asked)} is not a document or image in the session's context: the message names no subject.`);
-      const namedDoc = named ? session.findDoc(named) : undefined;
-      const image = !sel && asked === undefined ? session.openImagePath : null;
-      const active = sel ? activeOf(sel.doc) : asked !== undefined ? namedDoc ? activeOf(namedDoc.slug) : null : image ? null : activeOf();
-      const wholePath = named && !namedDoc ? named : image;
-      const about = {
-        ...active ? {
-          doc: active.doc,
-          version: active.version,
-          ...active.path ? { path: active.path } : {}
-        } : wholePath ? { path: wholePath } : {},
-        ...sel ? {
-          doc: sel.doc,
-          version: sel.version,
-          path: sel.path,
-          fromLine: sel.fromLine,
-          toLine: sel.toLine,
-          text: sel.text
-        } : {},
-        ...extra?.noteId ? { noteId: extra.noteId } : {}
-      };
-      const { refs, outside, over } = refsFor(extra?.refs, subjectPaths(about));
-      if (refs.length > 0)
-        about.refs = refs;
-      if (outside > 0)
-        advice.push(`${outside} ${outside === 1 ? "ref was" : "refs were"} dropped: not a document or image in the session's context.`);
-      if (over > 0)
-        advice.push(`${over} ${over === 1 ? "ref was" : "refs were"} dropped past the first ${MAX_REFS}.`);
-      const role = roleAdvisory(refs.map(refRole), rolesKnown);
-      if (role)
-        advice.push(role);
-      return { about: Object.keys(about).length > 0 ? about : undefined, advice };
-    };
-    const viaOf = (raw, by = "human") => {
-      const { via, cut } = cleanVia(raw);
-      const advice = [];
-      if (cut)
-        advice.push(`via was longer than ${VIA_MAX} characters: it was cut to ${JSON.stringify(via)}.`);
-      const unknown = viaAdvisory(via, viaKnown, cut ? "cut" : "as sent");
-      if (unknown)
-        advice.push(unknown);
-      if (by === "agent" && via !== undefined && via !== "chat" && viaKnown.includes(via))
-        advice.push(`via ${JSON.stringify(via)} is a button the human presses: the message was stored with it, and shows as if pressed. Leave via out (or "chat") for your own messages.`);
-      return { via, advice };
-    };
-    const toldOfProposal = new Set;
-    const saveWakes = (slug, r, findingsBefore) => {
-      if (r.unchanged)
-        return { because: [] };
-      const because = [];
-      const d = session.doc(slug);
-      const fresh = d.versions.filter((v) => v.by === "agent" && v.n > d.active && !toldOfProposal.has(`${d.slug}:${v.n}`));
-      if (fresh.length > 0) {
-        for (const v of fresh)
-          toldOfProposal.add(`${d.slug}:${v.n}`);
-        because.push("version");
-      }
-      if (session.tasks().some((t) => t.status === "running" && t.by !== "daemon"))
-        because.push("task");
-      if (d.notes.some((n) => n.by === "human" && !n.resolved))
-        because.push("note");
-      const after = session.reportedFindings();
-      if (findingsKey(after) !== findingsBefore) {
-        because.push("findings");
-        return { because, findings: after };
-      }
-      return { because };
-    };
     const withAppAbout = (about, surface) => {
       const hook = opts.hooks?.messageAbout;
       if (!hook)
@@ -31393,17 +31494,6 @@ function createWorkspaceDaemon(opts) {
       if (parts.length === 0)
         return { about, advice };
       return { about: { ...about ?? {}, ...Object.fromEntries(parts) }, advice };
-    };
-    const pickReplyHint = (input) => {
-      try {
-        const picked = opts.messageHint?.(input);
-        if (typeof picked === "string" && picked.trim() !== "")
-          return picked;
-      } catch (e) {
-        process.stderr.write(`${app.name}: messageHint failed: ${messageOf(e)}
-`);
-      }
-      return replyHint(sessionId);
     };
     const noteFacts = (slug, note) => noteEventFacts(slug, note, session.noteLines(slug, note), sessionId);
     const slugOf = (doc) => {
@@ -31629,7 +31719,7 @@ function createWorkspaceDaemon(opts) {
           return;
         }
         case "select":
-          selection = selectionOnScreen(msg.selection, screen());
+          presence.select(msg.selection);
           return;
         case "say": {
           const text = msg.text.trim();
@@ -32051,7 +32141,7 @@ function createWorkspaceDaemon(opts) {
           throw new SessionError(`${basename23(cmd.doc)} is not open in this session, so it has no changes to show`, 404, undefined, "run: version-new --doc <path>, write the version, then diff and show");
         let onDisk;
         try {
-          onDisk = readFileSync19(cmd.doc, "utf8");
+          onDisk = readFileSync20(cmd.doc, "utf8");
         } catch {
           throw new SessionError(`no document at ${cmd.doc}`, 404);
         }
@@ -32259,13 +32349,14 @@ function createWorkspaceDaemon(opts) {
         }
         case "working": {
           const ms = cmd.seconds !== undefined ? cmd.seconds * 1000 : DEFAULT_SNOOZE_MS;
-          acknowledgedUntil = Date.now() + Math.max(0, ms);
+          const acknowledgedUntil = Date.now() + Math.max(0, ms);
+          messages.snooze(acknowledgedUntil);
           const w = waitingOn(session.messages(), Date.now(), {
             acknowledgedUntil,
             stallMs: opts.stallMs
           });
           if (w)
-            nudged.add(w.messageId);
+            messages.nudge(w.messageId);
           broadcastState();
           return {
             until: new Date(acknowledgedUntil).toISOString(),
@@ -32442,37 +32533,6 @@ function createWorkspaceDaemon(opts) {
         return Response.json({ ok: false, error: e.message }, { status: 404 });
       return Response.json({ ok: false, error: String(e) }, { status: 500 });
     };
-    const presenceMaybeChanged = () => {
-      if (!core.closed() && agentListening() !== core.presenceShown())
-        broadcastState();
-    };
-    const holdAgent = (ms) => {
-      if (core.closed())
-        return;
-      agentHeldUntil = Math.max(agentHeldUntil, performance.now() + ms);
-      if (agentGraceTimer)
-        clearTimeout(agentGraceTimer);
-      agentGraceTimer = setTimeout(() => {
-        agentGraceTimer = null;
-        presenceMaybeChanged();
-      }, agentHeldUntil - performance.now() + 5);
-      agentGraceTimer.unref?.();
-      presenceMaybeChanged();
-    };
-    const agentTailOpened = () => {
-      agentTails++;
-      agentHeldUntil = 0;
-      if (agentGraceTimer)
-        clearTimeout(agentGraceTimer);
-      agentGraceTimer = null;
-      presenceMaybeChanged();
-    };
-    const agentTailClosed = (woken) => {
-      agentTails = Math.max(0, agentTails - 1);
-      if (agentTails > 0)
-        return;
-      holdAgent(woken ? agentOnceGraceMs : agentGraceMs);
-    };
     const eventsResponse = (req, url) => {
       touch();
       const agent = url.searchParams.get(AGENT_TAIL_PARAM) === "1";
@@ -32638,7 +32698,7 @@ function createWorkspaceDaemon(opts) {
           }
           touch();
           if (req.headers.get(NOT_PRESENCE_HEADER) !== "1")
-            holdAgent(agentGraceMs);
+            holdAgent(presence.agentGraceMs());
           if (body === null || typeof body !== "object" || Array.isArray(body))
             return Response.json({ ok: false, error: 'a command must be a JSON object, with its "op"' }, { status: 400 });
           try {
@@ -32814,11 +32874,11 @@ function createWorkspaceDaemon(opts) {
       keepPointer();
       const now = Date.now();
       const w = waitingOn(session.messages(), now, {
-        acknowledgedUntil,
+        acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs
       });
       const notes = notesWaiting(session.noteFacts(), session.messages(), now, {
-        acknowledgedUntil,
+        acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs
       });
       const key = attentionKey(w, notes);
@@ -32828,9 +32888,9 @@ function createWorkspaceDaemon(opts) {
       broadcastState();
       if (!w)
         return;
-      if (w.badge !== "stalled" || nudged.has(w.messageId))
+      if (w.badge !== "stalled" || messages.nudged(w.messageId))
         return;
-      nudged.add(w.messageId);
+      messages.nudge(w.messageId);
       const pendingMsg = session.messages().find((m) => m.id === w.messageId);
       emit("waiting", {
         message_id: w.messageId,
@@ -32859,8 +32919,7 @@ function createWorkspaceDaemon(opts) {
       stopHousekeeping();
       clearInterval(attentionTimer);
       core.stop();
-      if (agentGraceTimer)
-        clearTimeout(agentGraceTimer);
+      presence.stop();
       for (const a of arrivals.values())
         if (a.timer)
           clearTimeout(a.timer);
@@ -33704,7 +33763,7 @@ function scriptoriumLinkSlot() {
 }
 
 // src/scriptorium/backend/kit/wiki.ts
-import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync20, readSync as readSync3, statSync as statSync23 } from "fs";
+import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync21, readSync as readSync3, statSync as statSync23 } from "fs";
 import { basename as basename27, dirname as dirname31 } from "path";
 
 // src/scriptorium/backend/kit/frontmatter.ts
@@ -34001,7 +34060,7 @@ function noFrontmatter(s) {
     if (!hit || hit.stamp !== stamp) {
       let none = false;
       try {
-        none = splitFrontmatter2(readFileSync20(path, "utf8")).raw === null;
+        none = splitFrontmatter2(readFileSync21(path, "utf8")).raw === null;
       } catch {
         none = true;
       }
@@ -34066,7 +34125,7 @@ function filterOf(raw) {
 }
 function suggestMeta(s, rawPath, by) {
   const abs = shownOrDie(s, rawPath);
-  const text = readFileSync20(abs, "utf8");
+  const text = readFileSync21(abs, "utf8");
   if (splitFrontmatter2(text).raw !== null)
     throw new SessionError(`${basename27(abs)} already has frontmatter`, 409);
   const folder = dirname31(abs);
@@ -34092,7 +34151,7 @@ function suggestMeta(s, rawPath, by) {
 function metaInit(s, rawPath, opts = {}) {
   const suggested = suggestMeta(s, rawPath, opts.by);
   const abs = suggested.path;
-  const text = readFileSync20(abs, "utf8");
+  const text = readFileSync21(abs, "utf8");
   const title = titleFromBody(text);
   const block = opts.type ? buildBlock({
     type: opts.type,
@@ -34108,7 +34167,7 @@ function metaInit(s, rawPath, opts = {}) {
 }
 function metaSet(s, rawPath, pairs) {
   const abs = shownOrDie(s, rawPath);
-  let text = readFileSync20(abs, "utf8");
+  let text = readFileSync21(abs, "utf8");
   if (splitFrontmatter2(text).raw === null)
     throw new SessionError(`${basename27(abs)} has no frontmatter \u2014 add it first (meta-init)`, 409);
   for (const [key, value] of Object.entries(pairs)) {

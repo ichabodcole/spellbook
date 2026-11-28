@@ -46,20 +46,13 @@ import { homeDir, underTest } from "../lib/home.ts";
 import {
   describeImageImport,
   IMAGE_PREF_KEYS,
-  imagePrefRefusal,
   readImageImportSettings,
 } from "../lib/imageImport.ts";
 import { describeJsonProblem } from "../lib/json.ts";
 import { splitTarget } from "../lib/linkTarget.ts";
 import { IMAGE_SOURCES } from "../lib/sidecar.ts";
 import { type DaemonLock, releaseDaemonLock, takeDaemonLock } from "../wire/daemonLock.ts";
-import {
-  pointerPath,
-  publishPointer,
-  recordLastOpened,
-  removePointer,
-  writeFileAtomic,
-} from "../wire/discovery.ts";
+import { pointerPath, publishPointer, recordLastOpened, removePointer } from "../wire/discovery.ts";
 import { drainAndStop, readSeconds, startHousekeeping } from "../wire/housekeeping.ts";
 import { refuseForeignOrigin } from "../wire/origin.ts";
 import { resolveMode, serveFromDist } from "../wire/serveDist.ts";
@@ -76,9 +69,10 @@ import {
   rebaseLines,
   surfacePath,
 } from "./daemon/landings.ts";
+import { createMessages } from "./daemon/messages.ts";
+import { createPrefs } from "./daemon/prefs.ts";
+import { createPresence } from "./daemon/presence.ts";
 import {
-  AGENT_GRACE_MS,
-  AGENT_ONCE_GRACE_MS,
   CLIENT_OPS,
   CONTEXT_CHANGED_MAX_WAIT_MS,
   CONTEXT_CHANGED_SETTLE_MS,
@@ -99,7 +93,6 @@ import {
   WATCH_SETTLE_MS,
 } from "./daemon/rules.ts";
 import type {
-  MessageHintInput,
   VerbCall,
   WorkspaceContext,
   WorkspaceDaemon,
@@ -107,8 +100,8 @@ import type {
 } from "./daemon/types.ts";
 import { createViews } from "./daemon/views.ts";
 import { unified } from "./diff";
-import { type Finding, overlapMessage, summary } from "./doctor";
-import { type ClosedBy, KIT_EVENT_TAIL, type SaveWake, type TailRule } from "./events";
+import { overlapMessage, summary } from "./doctor";
+import { type ClosedBy, KIT_EVENT_TAIL, type TailRule } from "./events";
 import {
   AGENT_ALL_PARAM,
   AGENT_ONCE_PARAM,
@@ -147,18 +140,7 @@ import {
   THUMB_WIDTHS,
   thumbnail,
 } from "./images";
-import {
-  cleanAppAbout,
-  cleanVia,
-  KIT_REF_ROLES,
-  KIT_VIA,
-  MAX_REFS,
-  messageVia,
-  refRole,
-  roleAdvisory,
-  VIA_MAX,
-  viaAdvisory,
-} from "./messageParts";
+import { cleanAppAbout, messageVia } from "./messageParts";
 import { missingDir } from "./noHome";
 import { type PickKind, parsePickerOutput, pickerCommand, wasCancelled } from "./picker";
 import type {
@@ -169,18 +151,15 @@ import type {
   DocView,
   MessageAbout,
   MessageAboutOnTail,
-  MessageRef,
   Note,
   PickWant,
   RelinkOffer,
-  Selection,
   ServerOp,
   ShowTarget,
   StructureOp,
   WikiBreak,
 } from "./protocol";
 import { PICK_WANTS } from "./protocol";
-import { type Screen, selectionOnScreen } from "./selection";
 import {
   checkApp,
   checkSessionId,
@@ -205,7 +184,6 @@ import {
   DEFAULT_SNOOZE_MS,
   noteEventFacts,
   notesWaiting,
-  replyHint,
   waitingHint,
   waitingOn,
 } from "./waiting";
@@ -357,103 +335,15 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     if (opts.linkCheck) session.setLinkCheck(opts.linkCheck);
     if (opts.appHome !== undefined) session.setAppHome(opts.appHome);
 
-    let selection: Selection | null = null;
-    /** The document text on screen: the open document at its active version. */
-    const screen = (): Screen | null => {
-      const d = session.openDocSlug ? session.findDoc(session.openDocSlug) : undefined;
-      return d ? { doc: d.slug, version: d.active } : null;
-    };
-    /**
-     * The held selection, once the text it was made in is still the text on
-     * screen. Read through this, never `selection` directly: the open document
-     * moves under it from many places (the surface's `open` and `open.doc`, the
-     * agent, a version activated, an entry removed), and a check at each of them
-     * is a check some future path forgets. Dropping it here, on the next read, is
-     * why going back to the first document does not revive it.
-     */
-    const heldSelection = (): Selection | null => {
-      selection = selectionOnScreen(selection, screen());
-      return selection;
-    };
-
-    // --- prefs: the app's preferences, outliving a session's port ------------
-    // Browser storage is keyed by origin, port included, and every session gets
-    // a new port, so a pane size kept in localStorage resets at the next `open`.
-    // They live beside the sessions instead, shared by every session of the app
-    // and the same for every world: per-viewer conveniences, and the app
-    // preferences the daemon itself reads (the image import settings,
-    // `lib/imageImport.ts`), whose values are checked when set.
+    // The prefs file, beside the sessions; the prefs (`daemon/prefs.ts`) read and
+    // write it, and `image.import.settings` names it.
     const prefsFile = join(dirname(opts.sessionsRoot), "prefs.json");
-    const PREF_KEY = /^[a-z][a-z0-9:._-]{0,63}$/;
-    const PREF_VALUE_MAX = 4096;
-    const PREF_KEYS_MAX = 64;
-    /**
-     * Read the prefs fresh. Several sessions can share one folder, each its own
-     * daemon, so a copy loaded once at boot and written back whole would erase a
-     * key another session wrote since. Every write is therefore read, set one
-     * key, write, and every snapshot reads the file. Only well-formed entries
-     * survive a read; a bad file reads as empty and is replaced by the next write.
-     */
-    const readPrefs = (): Record<string, string> => {
-      const out: Record<string, string> = {};
-      try {
-        const raw = JSON.parse(readFileSync(prefsFile, "utf8")) as unknown;
-        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-          for (const [k, v] of Object.entries(raw))
-            if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX) out[k] = v;
-        }
-      } catch {
-        /* no prefs yet, or unreadable: empty */
-      }
-      return out;
-    };
-    /**
-     * Set some prefs at once, read fresh and written whole (see `readPrefs`),
-     * and tell every page. Refuses a bad key or value, or one key too many,
-     * before anything is written. False when nothing changed.
-     */
-    const setPrefs = (entries: Record<string, string>): boolean => {
-      for (const [key, value] of Object.entries(entries)) {
-        if (!PREF_KEY.test(key) || typeof value !== "string" || value.length > PREF_VALUE_MAX)
-          throw new SessionError(`refused pref ${JSON.stringify(key)}`, 400);
-        const why = imagePrefRefusal(key, value);
-        if (why) throw new SessionError(why, 400);
-      }
-      const current = readPrefs();
-      const next = { ...current, ...entries };
-      if (Object.entries(entries).every(([k, v]) => current[k] === v)) return false;
-      if (
-        Object.keys(next).length > PREF_KEYS_MAX &&
-        Object.keys(next).length > Object.keys(current).length
-      )
-        throw new SessionError(
-          `refused prefs ${Object.keys(entries).join(", ")}: ${PREF_KEYS_MAX} keys already kept`,
-          400,
-        );
-      writeFileAtomic(prefsFile, `${JSON.stringify(next, null, 2)}\n`);
-      broadcastState();
-      return true;
-    };
     const userHome = homeDir();
     /** Where a Linux zenity is; whether there is a native picker at all is said in the state. */
     const zenity = platform === "linux" ? Bun.which("zenity") : null;
     const hasPicker =
       opts.pick !== undefined || pickerCommand(platform, "folder", "", zenity) !== null;
 
-    /**
-     * The snooze the agent asked for, and the messages already nudged.
-     *
-     * One nudge per message is the whole anti-nag rule: a message id enters
-     * `nudged` the first time it is reported, or the moment the agent snoozes
-     * it, and never leaves. A snooze expiring therefore changes what the human
-     * sees (back to "may be stuck", because they are owed the truth) without
-     * pinging the agent again.
-     *
-     * In memory, not in the manifest, deliberately: a restored session whose
-     * human was left waiting should tell the agent that arrives.
-     */
-    let acknowledgedUntil: number | undefined;
-    const nudged = new Set<string>();
     /** The context's undo history, in memory on purpose (see `history.ts`). */
     const history = new History();
     /**
@@ -487,33 +377,39 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     };
 
     // --- channels -------------------------------------------------------------
-    /**
-     * Agent presence, derived from what the agent's CLI does and never from a
-     * claim the agent makes: how many of its tails are open, and until when the
-     * last tail to let go, or its last call, holds it (`AGENT_GRACE_MS`,
-     * `AGENT_ONCE_GRACE_MS`). The kernel's `presenceShown` is what the surface
-     * was last sent.
-     */
-    let agentTails = 0;
-    let agentHeldUntil = 0;
-    let agentGraceTimer: ReturnType<typeof setTimeout> | null = null;
-    const agentGraceMs = opts.agentGraceMs ?? AGENT_GRACE_MS;
-    const agentOnceGraceMs = opts.agentOnceGraceMs ?? AGENT_ONCE_GRACE_MS;
-    const agentListening = (): boolean => agentTails > 0 || performance.now() < agentHeldUntil;
     // The kernel (`daemon/core.ts`): the sockets, the event log and its SSE
     // clients, `send`, `emit`, the state broadcast and its edit pause. Nothing
-    // broadcasts before the views below are built.
+    // broadcasts before the views below are built, and presence, built next,
+    // is read through an arrow.
     const core = createCore({
       app,
       appEvents,
       tailRules,
       opts,
-      agentListening,
+      agentListening: () => presence.agentListening(),
       viewState: () => views.viewState(),
       sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames),
     });
     const { log, sseClients, send, emit, broadcastState, scheduleEditBroadcast, touch, surfaceId } =
       core;
+    // Presence (`daemon/presence.ts`): the held selection, and the agent's
+    // tails and the grace that holds it.
+    const presence = createPresence({ core, session, opts });
+    const { heldSelection, agentListening, holdAgent, agentTailOpened, agentTailClosed } = presence;
+    // The prefs (`daemon/prefs.ts`), read fresh from their file.
+    const prefs = createPrefs({ core, prefsFile });
+    const { readPrefs, setPrefs } = prefs;
+    // The chat on the tail (`daemon/messages.ts`): the snooze and the nudges,
+    // a human message's subject and `via`, a save's wakes and the reply hint.
+    const messages = createMessages({
+      session,
+      opts,
+      app,
+      sessionId,
+      heldSelection,
+      activeOf: (doc) => activeOf(doc),
+    });
+    const { aboutFor, viaOf, saveWakes, pickReplyHint } = messages;
 
     // The task engine is built before the snapshot because the snapshot reads it.
     const engine = new TaskEngine(session, opts.runners ?? {}, {
@@ -540,7 +436,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       agentListening,
       heldSelection,
       engine,
-      acknowledgedUntil: () => acknowledgedUntil,
+      acknowledgedUntil: messages.acknowledgedUntil,
       history,
       relinkView,
       readPrefs,
@@ -2160,210 +2056,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       }
     };
 
-    const viaKnown: readonly string[] = [...KIT_VIA, ...(opts.via ?? [])];
-    const rolesKnown: readonly string[] = [...KIT_REF_ROLES, ...(opts.refRoles ?? [])];
-
-    /**
-     * The refs a message draws on, from what the page sent: each kept only when
-     * its path is a document or image in the session's context (the agent
-     * reads it), canonical; one naming the subject is dropped, and so is a
-     * second with the same path. At most `MAX_REFS`. Dedup is against the
-     * kit's subject only, never an app's `about` part. What was dropped as
-     * outside the context or past the cap is counted, for the advisory; one
-     * naming the subject, or a repeat, is no loss and is not.
-     */
-    const refsFor = (
-      raw: unknown,
-      subject: ReadonlySet<string>,
-    ): { refs: MessageRef[]; outside: number; over: number } => {
-      if (!Array.isArray(raw)) return { refs: [], outside: 0, over: 0 };
-      const given = raw.filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
-      // One read of the context for the whole list, however many refs it holds.
-      const kept = session.contextDocEach(given.map((r) => r.path));
-      const refs: MessageRef[] = [];
-      const seen = new Set<string>();
-      let outside = 0;
-      let over = 0;
-      given.forEach((ref, i) => {
-        const path = kept[i];
-        if (!path) {
-          outside++;
-          return;
-        }
-        if (subject.has(path) || seen.has(path)) return;
-        seen.add(path);
-        if (refs.length === MAX_REFS) {
-          over++;
-          return;
-        }
-        refs.push({
-          path,
-          ...(typeof ref.doc === "string" ? { doc: ref.doc } : {}),
-          ...(typeof ref.version === "number" ? { version: ref.version } : {}),
-          ...(typeof ref.role === "string" ? { role: ref.role } : {}),
-          ...(typeof ref.label === "string" ? { label: ref.label } : {}),
-          ...(typeof ref.text === "string" ? { text: ref.text } : {}),
-        });
-      });
-      return { refs, outside, over };
-    };
-
-    /** The subject's own paths: its file, and a document's original beside its version's. */
-    const subjectPaths = (about: MessageAbout): Set<string> => {
-      const paths = new Set<string>();
-      if (about.path) paths.add(about.path);
-      if (about.doc) {
-        const d = session.findDoc(about.doc);
-        if (d) paths.add(d.original);
-      }
-      return paths;
-    };
-
-    /**
-     * What a human message is about, and what it is answered with: the
-     * advisories for a subject named outside the context, refs dropped, and a
-     * role outside the app's list. They ride the tail's message as `warning`.
-     */
-    const aboutFor = (
-      withSelection: boolean,
-      extra?: Pick<MessageAbout, "noteId" | "path" | "refs">,
-    ): { about: MessageAbout | undefined; advice: string[] } => {
-      const advice: string[] = [];
-      // A backstop: every path that moves the open document or its version
-      // broadcasts first, and the broadcast's read has already dropped a stale
-      // selection. It reads through the rule anyway, for the path somebody adds
-      // without a broadcast.
-      const sel = withSelection ? heldSelection() : null;
-      // With no selection the page may name the subject itself, a whole
-      // document or image (an open image, a document a view points at): kept
-      // only when it is in the session's context. A document the session holds
-      // is said as its active version, as the open document is. One named
-      // outside the context is no subject at all: the human pointed at it, so
-      // the open document would be the wrong answer.
-      const asked = !sel && typeof extra?.path === "string" ? extra.path : undefined;
-      const named = asked !== undefined ? session.contextDocEach([asked])[0] : undefined;
-      if (asked !== undefined && !named)
-        advice.push(
-          `the subject ${JSON.stringify(asked)} is not a document or image in the session's context: the message names no subject.`,
-        );
-      const namedDoc = named ? session.findDoc(named) : undefined;
-      // With nothing named and no selection, an open image is the subject before
-      // the document behind it.
-      const image = !sel && asked === undefined ? session.openImagePath : null;
-      const active = sel
-        ? activeOf(sel.doc)
-        : asked !== undefined
-          ? namedDoc
-            ? activeOf(namedDoc.slug)
-            : null
-          : image
-            ? null
-            : activeOf();
-      const wholePath = named && !namedDoc ? named : image;
-      const about: MessageAbout = {
-        ...(active
-          ? {
-              doc: active.doc,
-              version: active.version,
-              ...(active.path ? { path: active.path } : {}),
-            }
-          : wholePath
-            ? { path: wholePath }
-            : {}),
-        ...(sel
-          ? {
-              doc: sel.doc,
-              version: sel.version,
-              path: sel.path,
-              fromLine: sel.fromLine,
-              toLine: sel.toLine,
-              text: sel.text,
-            }
-          : {}),
-        ...(extra?.noteId ? { noteId: extra.noteId } : {}),
-      };
-      const { refs, outside, over } = refsFor(extra?.refs, subjectPaths(about));
-      if (refs.length > 0) about.refs = refs;
-      if (outside > 0)
-        advice.push(
-          `${outside} ${outside === 1 ? "ref was" : "refs were"} dropped: not a document or image in the session's context.`,
-        );
-      if (over > 0)
-        advice.push(
-          `${over} ${over === 1 ? "ref was" : "refs were"} dropped past the first ${MAX_REFS}.`,
-        );
-      const role = roleAdvisory(refs.map(refRole), rolesKnown);
-      if (role) advice.push(role);
-      return { about: Object.keys(about).length > 0 ? about : undefined, advice };
-    };
-
-    /** A `say`'s `via`, as stored: cut to its length, with the advisories it earns. */
-    const viaOf = (
-      raw: unknown,
-      by: "human" | "agent" = "human",
-    ): { via: string | undefined; advice: string[] } => {
-      const { via, cut } = cleanVia(raw);
-      const advice: string[] = [];
-      if (cut)
-        advice.push(
-          `via was longer than ${VIA_MAX} characters: it was cut to ${JSON.stringify(via)}.`,
-        );
-      const unknown = viaAdvisory(via, viaKnown, cut ? "cut" : "as sent");
-      if (unknown) advice.push(unknown);
-      // Every value past `chat` names a button the human presses: from the
-      // agent it says something that did not happen. Stored, never refused.
-      if (by === "agent" && via !== undefined && via !== "chat" && viaKnown.includes(via))
-        advice.push(
-          `via ${JSON.stringify(via)} is a button the human presses: the message was stored with it, and shows as if pressed. Leave via out (or "chat") for your own messages.`,
-        );
-      return { via, advice };
-    };
-
-    /**
-     * Whether the human's save asks anything of the agent (`saved` in
-     * `events.ts`), and why. Never when it changed nothing on disk. Otherwise,
-     * when it may overtake the agent's work in flight: a version of this
-     * document the agent made after the one saved (a proposal not taken yet;
-     * once per proposal), a running task the agent is working, its own or a
-     * human's it picked up (tasks name no document, so any counts; a daemon's
-     * render does not), or a note of the
-     * human's on this document still open (the agent is answering it). Or when
-     * the saved file is a profile or relations file and the save changed the
-     * profile or relation findings the agent reports.
-     */
-    /** The agent proposals a save has already woken the agent for, `<slug>:<n>`. */
-    const toldOfProposal = new Set<string>();
-    const saveWakes = (
-      slug: string,
-      r: { unchanged?: true },
-      findingsBefore: string,
-    ): { because: SaveWake[]; findings?: Finding[] } => {
-      if (r.unchanged) return { because: [] };
-      const because: SaveWake[] = [];
-      const d = session.doc(slug);
-      // Once per proposal: the first save that may overtake it says so, and the
-      // saves after it, while it still sits there untaken, do not.
-      const fresh = d.versions.filter(
-        (v) => v.by === "agent" && v.n > d.active && !toldOfProposal.has(`${d.slug}:${v.n}`),
-      );
-      if (fresh.length > 0) {
-        for (const v of fresh) toldOfProposal.add(`${d.slug}:${v.n}`);
-        because.push("version");
-      }
-      // The agent's work: a task running that is not the daemon's. Only a
-      // runner's task is `by: "daemon"`, and only the agent moves anyone else's
-      // task to running (its own, or a human's it picked up with task-status).
-      if (session.tasks().some((t) => t.status === "running" && t.by !== "daemon"))
-        because.push("task");
-      if (d.notes.some((n) => n.by === "human" && !n.resolved)) because.push("note");
-      const after = session.reportedFindings();
-      if (findingsKey(after) !== findingsBefore) {
-        because.push("findings");
-        return { because, findings: after };
-      }
-      return { because };
-    };
-
     /**
      * The `about` a human message is stored with and the agent's tail gets: the
      * kit's, plus what the app adds from what the sending page shows
@@ -2387,17 +2079,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       const { parts, advice } = cleanAppAbout(given);
       if (parts.length === 0) return { about, advice };
       return { about: { ...(about ?? {}), ...Object.fromEntries(parts) }, advice };
-    };
-
-    /** The slot's hint, or the fixed one when it has none or fails: the message goes out regardless. */
-    const pickReplyHint = (input: MessageHintInput): string => {
-      try {
-        const picked = opts.messageHint?.(input);
-        if (typeof picked === "string" && picked.trim() !== "") return picked;
-      } catch (e) {
-        process.stderr.write(`${app.name}: messageHint failed: ${messageOf(e)}\n`);
-      }
-      return replyHint(sessionId);
     };
 
     const noteFacts = (slug: string, note: Note) =>
@@ -2752,7 +2433,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           // Ambient state: stored and shown, never pushed onto the agent's tail.
           // One naming a document that is not on screen is a stale echo from
           // before a switch, and is not held.
-          selection = selectionOnScreen(msg.selection, screen());
+          presence.select(msg.selection);
           return;
         case "say": {
           const text = msg.text.trim();
@@ -3559,13 +3240,14 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           // `say`. This is the quieter thing, for when there is nothing to
           // report yet but the alarm should stop.
           const ms = cmd.seconds !== undefined ? cmd.seconds * 1000 : DEFAULT_SNOOZE_MS;
-          acknowledgedUntil = Date.now() + Math.max(0, ms);
+          const acknowledgedUntil = Date.now() + Math.max(0, ms);
+          messages.snooze(acknowledgedUntil);
           // Whatever is pending is acknowledged, so it is never nudged again.
           const w = waitingOn(session.messages(), Date.now(), {
             acknowledgedUntil,
             stallMs: opts.stallMs,
           });
-          if (w) nudged.add(w.messageId);
+          if (w) messages.nudge(w.messageId);
           broadcastState();
           return {
             until: new Date(acknowledgedUntil).toISOString(),
@@ -3776,43 +3458,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       return Response.json({ ok: false, error: String(e) }, { status: 500 });
     };
 
-    /** Tell the surface when presence is not what it was last sent. */
-    const presenceMaybeChanged = () => {
-      if (!core.closed() && agentListening() !== core.presenceShown()) broadcastState();
-    };
-    /** Hold presence for at least `ms` from now, and look again when the hold runs out. */
-    const holdAgent = (ms: number) => {
-      // A closing daemon drains its tails, and each close lands here: a hold armed
-      // then would keep the process alive for its whole length.
-      if (core.closed()) return;
-      agentHeldUntil = Math.max(agentHeldUntil, performance.now() + ms);
-      if (agentGraceTimer) clearTimeout(agentGraceTimer);
-      agentGraceTimer = setTimeout(
-        () => {
-          agentGraceTimer = null;
-          presenceMaybeChanged();
-        },
-        agentHeldUntil - performance.now() + 5,
-      );
-      // Presence is never a reason for the process to stay up.
-      agentGraceTimer.unref?.();
-      presenceMaybeChanged();
-    };
-    /** A tail of the agent's attached: it ends any hold, which its own close renews. */
-    const agentTailOpened = () => {
-      agentTails++;
-      agentHeldUntil = 0;
-      if (agentGraceTimer) clearTimeout(agentGraceTimer);
-      agentGraceTimer = null;
-      presenceMaybeChanged();
-    };
-    /** The last tail let go: a woken `--once` holds longer than a watch's re-arm. */
-    const agentTailClosed = (woken: boolean) => {
-      agentTails = Math.max(0, agentTails - 1);
-      if (agentTails > 0) return;
-      holdAgent(woken ? agentOnceGraceMs : agentGraceMs);
-    };
-
     const eventsResponse = (req: Request, url: URL): Response => {
       touch();
       const agent = url.searchParams.get(AGENT_TAIL_PARAM) === "1";
@@ -4011,7 +3656,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           touch();
           // Only the agent's CLI posts here: a call is the agent at work, unless
           // the CLI says it is its own bookkeeping (`open` adding its paths).
-          if (req.headers.get(NOT_PRESENCE_HEADER) !== "1") holdAgent(agentGraceMs);
+          if (req.headers.get(NOT_PRESENCE_HEADER) !== "1") holdAgent(presence.agentGraceMs());
           if (body === null || typeof body !== "object" || Array.isArray(body))
             return Response.json(
               { ok: false, error: 'a command must be a JSON object, with its "op"' },
@@ -4271,14 +3916,14 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       keepPointer();
       const now = Date.now();
       const w = waitingOn(session.messages(), now, {
-        acknowledgedUntil,
+        acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs,
       });
       // A note flipping to "may be stuck" is a change the surface must see too.
       // Not a nudge: the mark is the human's, and the event that delivered the
       // note already carried it to the agent.
       const notes = notesWaiting(session.noteFacts(), session.messages(), now, {
-        acknowledgedUntil,
+        acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs,
       });
       const key = attentionKey(w, notes);
@@ -4287,8 +3932,8 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       // The badge changed, so the surface needs the new snapshot.
       broadcastState();
       if (!w) return;
-      if (w.badge !== "stalled" || nudged.has(w.messageId)) return;
-      nudged.add(w.messageId);
+      if (w.badge !== "stalled" || messages.nudged(w.messageId)) return;
+      messages.nudge(w.messageId);
       // The nudge goes to the agent's tail and nowhere else. The human already
       // sees the badge; putting this in the chat as well would be telling them
       // what they are looking at. It carries the message text because an agent
@@ -4323,7 +3968,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       stopHousekeeping();
       clearInterval(attentionTimer);
       core.stop();
-      if (agentGraceTimer) clearTimeout(agentGraceTimer);
+      presence.stop();
       for (const a of arrivals.values()) if (a.timer) clearTimeout(a.timer);
       arrivals.clear();
       for (const w of watchers.values()) w.close();
