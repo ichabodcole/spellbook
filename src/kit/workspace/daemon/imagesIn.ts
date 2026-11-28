@@ -84,7 +84,7 @@ export function createImagesIn(n: ImagesInNeeds) {
     stripped?: string;
     metaKept?: string;
   }> => {
-    const { name, heic, given } = session.imageNameIn(raw);
+    const { name, heic, given } = session.imageImport.imageNameIn(raw);
     if (bytes.byteLength > IMAGE_MAX_BYTES)
       throw new SessionError(
         `${raw} is larger than ${IMAGE_MAX_BYTES / 1024 / 1024} MB: not brought in`,
@@ -182,7 +182,7 @@ export function createImagesIn(n: ImagesInNeeds) {
     if (opts.onTaken !== "replace") {
       let r: { path: string };
       try {
-        r = session.importImage(i.name, body, { dir: opts.dir, onTaken: opts.onTaken });
+        r = session.imageImport.importImage(i.name, body, { dir: opts.dir, onTaken: opts.onTaken });
       } catch (e) {
         // The question names the file that would be written (`photo.webp`
         // for a converted `photo.jpg`): that is what is taken, and replaced.
@@ -190,13 +190,13 @@ export function createImagesIn(n: ImagesInNeeds) {
           throw new ImageTakenError(e, i.name);
         throw e;
       }
-      session.rememberImportName(r.path, i.given);
+      session.imageImport.rememberImportName(r.path, i.given);
       syncWatchers();
       history.did({
         label: `copied in ${basename(r.path)}`,
         inverse: { kind: "delete", path: r.path, dir: false },
       });
-      announce(`You copied ${raw} in as ${session.display(r.path)}${how}.`, {
+      announce(`You copied ${raw} in as ${session.places.display(r.path)}${how}.`, {
         fact: "image.import",
         by: "human",
         path: r.path,
@@ -206,34 +206,34 @@ export function createImagesIn(n: ImagesInNeeds) {
     const name = i.name;
     // Replace: the new bytes are staged beside the old file first, so a
     // failure at any step leaves the old one where it was.
-    const target = session.replaceTargetOrDie(name, opts.dir);
+    const target = session.imageImport.replaceTargetOrDie(name, opts.dir);
     if (trash.trashing()) throw new SessionError("a move to the Trash is already running", 409);
-    const staged = session.stageImage(target, name, body);
+    const staged = session.imageImport.stageImage(target, name, body);
     trash.markTrashing();
     try {
       await trashFn(target);
     } catch (e) {
-      session.unstage(staged);
+      session.imageImport.unstage(staged);
       throw e instanceof SessionError ? e : new SessionError(messageOf(e), 409);
     } finally {
       trash.markTrashDone();
     }
     try {
-      session.placeStaged(staged, target);
+      session.imageImport.placeStaged(staged, target);
     } catch (e) {
-      session.unstage(staged);
+      session.imageImport.unstage(staged);
       throw e;
     }
-    session.rememberImportName(target, i.given);
+    session.imageImport.rememberImportName(target, i.given);
     syncWatchers();
     // Its description is kept: it may still say what the new image shows (a
     // retouched photo, a re-export), and only someone looking can tell.
-    const sidecar = session.sidecarFileOf(target);
+    const sidecar = session.sidecars.sidecarFileOf(target);
     const kept = sidecar
-      ? ` Its description, ${session.display(sidecar)}, was kept: check that it still fits.`
+      ? ` Its description, ${session.places.display(sidecar)}, was kept: check that it still fits.`
       : "";
     announce(
-      `You replaced ${session.display(target)} with ${raw}${how}; the old file is in the Trash.${kept}`,
+      `You replaced ${session.places.display(target)} with ${raw}${how}; the old file is in the Trash.${kept}`,
       {
         fact: "image.replace",
         by: "human",
@@ -286,7 +286,7 @@ export function createImagesIn(n: ImagesInNeeds) {
       images: a.images,
       how,
       ...(Object.keys(a.notes).length > 0 ? { notes: a.notes } : {}),
-      text: `${what} ${verb} into ${session.display(doc)}: ${shown.join(", ")}.`,
+      text: `${what} ${verb} into ${session.places.display(doc)}: ${shown.join(", ")}.`,
     });
   };
   /**
@@ -303,9 +303,9 @@ export function createImagesIn(n: ImagesInNeeds) {
     how: "paste" | "drop",
   ): Promise<{ path: string; card: string; converted?: true; kept?: true; note?: string }> => {
     const i = await incoming(raw, bytes);
-    const r = session.importImageIntoBundle(bundle, i.name, i.body, how);
-    session.rememberImportName(r.path, i.given);
-    announce(`You copied ${raw} into ${session.display(bundle)}${howItCame(i)}.`, {
+    const r = session.imageImport.importImageIntoBundle(bundle, i.name, i.body, how);
+    session.imageImport.rememberImportName(r.path, i.given);
+    announce(`You copied ${raw} into ${session.places.display(bundle)}${howItCame(i)}.`, {
       fact: "image.import",
       by: "human",
       path: r.path,
@@ -320,9 +320,9 @@ export function createImagesIn(n: ImagesInNeeds) {
     how: "paste" | "drop",
   ): Promise<{ path: string; href: string; converted?: true; kept?: true; note?: string }> => {
     const i = await incoming(raw, bytes);
-    const r = session.importImageBeside(doc, i.name, i.body, how);
+    const r = session.imageImport.importImageBeside(doc, i.name, i.body, how);
     // A paste's name is the surface's dated one, not the user's: nothing to keep.
-    if (how === "drop") session.rememberImportName(r.path, i.given);
+    if (how === "drop") session.imageImport.rememberImportName(r.path, i.given);
     syncWatchers();
     broadcastState();
     const a = arrivals.get(r.doc) ?? {
@@ -349,7 +349,7 @@ export function createImagesIn(n: ImagesInNeeds) {
     // A refusal part-way (a set that would hold the workspace) keeps what was
     // added before it, and the watchers and the surface still learn of those.
     try {
-      return paths.map((p) => session.addContext(p));
+      return paths.map((p) => session.contextPart.addContext(p));
     } finally {
       syncWatchers();
       broadcastState();
