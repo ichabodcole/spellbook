@@ -60,12 +60,12 @@ import {
   removePointer,
   writeFileAtomic,
 } from "../wire/discovery.ts";
-import { createEventLog } from "../wire/eventLog.ts";
 import { drainAndStop, readSeconds, startHousekeeping } from "../wire/housekeeping.ts";
 import { refuseForeignOrigin } from "../wire/origin.ts";
 import { resolveMode, serveFromDist } from "../wire/serveDist.ts";
-import { type SseClients, sseResponse } from "../wire/sse.ts";
+import { sseResponse } from "../wire/sse.ts";
 import { linesOf, quoteLabel } from "./anchors";
+import { createCore } from "./daemon/core.ts";
 import {
   anchorSurfacePaths,
   edgeKinds,
@@ -99,14 +99,13 @@ import {
   WATCH_SETTLE_MS,
 } from "./daemon/rules.ts";
 import type {
-  EmitOptions,
-  LogEvent,
   MessageHintInput,
   VerbCall,
   WorkspaceContext,
   WorkspaceDaemon,
   WorkspaceDaemonOptions,
 } from "./daemon/types.ts";
+import { createViews } from "./daemon/views.ts";
 import { unified } from "./diff";
 import { type Finding, overlapMessage, summary } from "./doctor";
 import { type ClosedBy, KIT_EVENT_TAIL, type SaveWake, type TailRule } from "./events";
@@ -168,23 +167,19 @@ import type {
   DiffHunk,
   DocLinkFixes,
   DocView,
-  Message,
   MessageAbout,
   MessageAboutOnTail,
   MessageRef,
   Note,
   PickWant,
-  PublicState,
   RelinkOffer,
   Selection,
   ServerOp,
   ShowTarget,
-  StateFrame,
   StructureOp,
   WikiBreak,
 } from "./protocol";
 import { PICK_WANTS } from "./protocol";
-import { revealCommand } from "./reveal";
 import { type Screen, selectionOnScreen } from "./selection";
 import {
   checkApp,
@@ -492,78 +487,35 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     };
 
     // --- channels -------------------------------------------------------------
-    const sockets = new Set<import("bun").ServerWebSocket<unknown>>();
-    /** An id per connected page, for an app that keeps something per page (`VerbCall.surface`). */
-    const surfaceIds = new WeakMap<import("bun").ServerWebSocket<unknown>, string>();
-    let surfaceSeq = 0;
-    const surfaceId = (ws: import("bun").ServerWebSocket<unknown>): string => {
-      let id = surfaceIds.get(ws);
-      if (!id) {
-        id = `s${++surfaceSeq}`;
-        surfaceIds.set(ws, id);
-      }
-      return id;
-    };
-    const log = createEventLog<LogEvent>({ epoch: crypto.randomUUID() });
-    const sseClients: SseClients = new Set();
     /**
      * Agent presence, derived from what the agent's CLI does and never from a
      * claim the agent makes: how many of its tails are open, and until when the
      * last tail to let go, or its last call, holds it (`AGENT_GRACE_MS`,
-     * `AGENT_ONCE_GRACE_MS`). `presenceShown` is what the surface was last sent.
+     * `AGENT_ONCE_GRACE_MS`). The kernel's `presenceShown` is what the surface
+     * was last sent.
      */
     let agentTails = 0;
     let agentHeldUntil = 0;
     let agentGraceTimer: ReturnType<typeof setTimeout> | null = null;
-    let presenceShown = false;
     const agentGraceMs = opts.agentGraceMs ?? AGENT_GRACE_MS;
     const agentOnceGraceMs = opts.agentOnceGraceMs ?? AGENT_ONCE_GRACE_MS;
     const agentListening = (): boolean => agentTails > 0 || performance.now() < agentHeldUntil;
-    let lastActivity = performance.now();
-    const touch = () => {
-      lastActivity = performance.now();
-    };
-
-    const send = (frame: { op: string; [key: string]: unknown }) => {
-      const s = JSON.stringify(frame);
-      for (const ws of sockets) {
-        try {
-          ws.send(s);
-        } catch {
-          /* socket closed */
-        }
-      }
-    };
-
-    const emit = (type: string, fields: Record<string, unknown> = {}, o: EmitOptions = {}) => {
-      const rule = tailRules.get(type);
-      if (rule === undefined)
-        throw new Error(
-          `unknown event "${type}": kit events are fixed, and ${app.name} declares ${
-            appEvents.size === 0 ? "none" : [...appEvents.keys()].join(", ")
-          }`,
-        );
-      // Marked before the log fans it out: a live tail's filter runs inside `emit`.
-      const quiet = !(o.wake ?? rule === "wake");
-      log.emit({ ...fields, type, ...(quiet ? { [QUIET]: true } : {}) });
-    };
+    // The kernel (`daemon/core.ts`): the sockets, the event log and its SSE
+    // clients, `send`, `emit`, the state broadcast and its edit pause. Nothing
+    // broadcasts before the views below are built.
+    const core = createCore({
+      app,
+      appEvents,
+      tailRules,
+      opts,
+      agentListening,
+      viewState: () => views.viewState(),
+      sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames),
+    });
+    const { log, sseClients, send, emit, broadcastState, scheduleEditBroadcast, touch, surfaceId } =
+      core;
 
     // The task engine is built before the snapshot because the snapshot reads it.
-    let closed = false;
-    let broadcastState: () => void = () => {};
-    // An app's own view can depend on the text (an app that hashes the active
-    // version), and the kit only broadcasts an edit when the dirty flag flips, so a
-    // daemon with an `appState` hook also broadcasts after a pause in typing.
-    // The frame carries the documents' hashes as well; an unchanged view rides
-    // it marked, not whole (`sendState`).
-    let editTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleEditBroadcast = () => {
-      if (editTimer) return;
-      editTimer = setTimeout(() => {
-        editTimer = null;
-        if (!closed) broadcastState();
-      }, 250);
-    };
     const engine = new TaskEngine(session, opts.runners ?? {}, {
       emit,
       say: (m) => {
@@ -575,112 +527,28 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     });
 
     const appCtx = (): WorkspaceContext => ctx;
-    /** The snapshot; `pre` is the app's view when the caller already asked for it. */
-    const viewState = (pre?: { appState: unknown }): PublicState => {
-      const base = session.view();
-      return {
-        app: app.name,
-        ...(app.title ? { appTitle: app.title } : {}),
-        sessionId,
-        dir: session.dir,
-        ...(session.hasHome ? { workspace: session.workspace } : {}),
-        mode,
-        agentListening: agentListening(),
-        context: base.context,
-        docs: base.docs,
-        openDoc: base.openDoc,
-        openImage: base.openImage,
-        selection: heldSelection(),
-        chat: base.chat,
-        tasks: engine.view(),
-        waiting: waitingOn(base.chat, Date.now(), { acknowledgedUntil, stallMs: opts.stallMs }),
-        // The same rule for notes, over the whole conversation: a reply that
-        // answers a note may be older than the chat a snapshot carries.
-        notesWaiting: notesWaiting(session.noteFacts(), session.messages(), Date.now(), {
-          acknowledgedUntil,
-          stallMs: opts.stallMs,
-        }),
-        history: history.view(),
-        ...((offer) => (offer ? { relink: offer } : {}))(relinkView()),
-        prefs: readPrefs(),
-        userHome,
-        picker: hasPicker,
-        ...(app.launcher ? { launcher: app.launcher } : {}),
-        appState: pre ? pre.appState : (opts.appState?.(appCtx()) ?? null),
-      };
-    };
-    /**
-     * The app's view as each connection was last sent it, serialized. A state
-     * frame carries the view only to a connection whose copy differs, and marks
-     * it unchanged (`appStateUnchanged`, see `StateFrame`) to the rest. Every
-     * connection gets every broadcast, but this is kept per connection anyway:
-     * a frame Bun drops (`send` answers 0) leaves that one connection behind,
-     * and its next frame must carry the view whole. An app without the hook
-     * sends `appState: null` on every frame, as before.
-     */
-    const viewSent = new WeakMap<import("bun").ServerWebSocket<unknown>, string>();
-    /** One state frame to one connection, the app's view whole or marked unchanged. */
-    const sendState = (
-      ws: import("bun").ServerWebSocket<unknown>,
-      state: PublicState,
-      view: string | null,
-      frames: { full?: string; same?: string },
-    ) => {
-      const same = view !== null && viewSent.get(ws) === view;
-      let text: string;
-      if (same) {
-        if (frames.same === undefined) {
-          const { appState: _, ...rest } = state;
-          const marked: StateFrame = { ...rest, appStateUnchanged: true };
-          frames.same = JSON.stringify({ op: "state", state: marked } satisfies ServerOp);
-        }
-        text = frames.same;
-      } else {
-        const whole: StateFrame = state;
-        frames.full ??= JSON.stringify({ op: "state", state: whole } satisfies ServerOp);
-        text = frames.full;
-      }
-      try {
-        const n = ws.send(text);
-        if (view === null || n === 0) viewSent.delete(ws);
-        else viewSent.set(ws, view);
-      } catch {
-        viewSent.delete(ws); /* socket closed */
-      }
-    };
-    broadcastState = () => {
-      presenceShown = agentListening();
-      const state = viewState();
-      const view = opts.appState ? JSON.stringify(state.appState) : null;
-      const frames = {};
-      for (const ws of sockets) sendState(ws, state, view, frames);
-    };
-    /**
-     * The app's view asked for again, and broadcast only if some connection
-     * holds a different copy. An app's view can read files the session does not
-     * hold (an unopened document's frontmatter), and a change to one on disk
-     * sends no other state frame. Called once a burst of watcher events settles,
-     * so a `git checkout` of hundreds of files is one evaluation and at most one
-     * frame, and a view that did not change sends nothing.
-     */
-    const refreshAppView = () => {
-      if (!opts.appState || sockets.size === 0) return;
-      let appState: unknown;
-      try {
-        appState = opts.appState(appCtx()) ?? null;
-      } catch (e) {
-        process.stderr.write(`${app.name}: appState: ${e}\n`);
-        return;
-      }
-      const view = JSON.stringify(appState);
-      let stale = false;
-      for (const ws of sockets) if (viewSent.get(ws) !== view) stale = true;
-      if (!stale) return;
-      presenceShown = agentListening();
-      const state = viewState({ appState });
-      const frames = {};
-      for (const ws of sockets) sendState(ws, state, view, frames);
-    };
+    // The views (`daemon/views.ts`): the snapshot, the state frames, the
+    // chat's system lines and the reveal.
+    const views = createViews({
+      core,
+      session,
+      opts,
+      app,
+      sessionId,
+      mode,
+      platform,
+      agentListening,
+      heldSelection,
+      engine,
+      acknowledgedUntil: () => acknowledgedUntil,
+      history,
+      relinkView,
+      readPrefs,
+      userHome,
+      hasPicker,
+      appCtx,
+    });
+    const { viewState, sendState, refreshAppView, line, announce, revealPath } = views;
 
     /**
      * A document as a chat line names it for the human: where the sidebar
@@ -694,47 +562,10 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       return d ? session.display(d.original) : slug;
     };
 
-    /** A line in the chat. */
-    const line = (text: string, about?: MessageAbout): Message => {
-      const m = session.addMessage({
-        from: "system",
-        type: "info",
-        text,
-        ...(about ? { about } : {}),
-      });
-      broadcastState();
-      return m;
-    };
-
-    /** A system line in the chat and, because the agent must know it too, on the log. */
     /** A create with no folder (`dir`), from either route: a 400 with the app's hint (`missingDir`). */
     const refuseMissingDir = (cmd: { op?: unknown; dir?: unknown }): void => {
       const r = missingDir(app, cmd);
       if (r) throw new SessionError(r.message, 400, undefined, r.hint);
-    };
-
-    /**
-     * `agentText`, when given, is the event's sentence, where the chat line's
-     * names a document as the human sees it (`docName`): the agent's sentence
-     * keeps the absolute path or the slug, the names it can pass back to `--doc`.
-     */
-    const announce = (text: string, fact: Record<string, unknown> = {}, agentText = text) => {
-      const m = session.addMessage({ from: "system", type: "info", text });
-      emit("system", { text: agentText, ts: m.ts, ...fact });
-      broadcastState();
-    };
-
-    const revealPath = (raw: string): string => {
-      const target = session.revealTarget(raw);
-      const argv = revealCommand(platform, target);
-      if (!argv)
-        throw new SessionError(`no file manager to reveal in on this system (${platform})`, 409);
-      if (opts.reveal) opts.reveal(argv);
-      else {
-        const [cmd, ...args] = argv;
-        Bun.spawn([cmd as string, ...args], { stdio: ["ignore", "ignore", "ignore"] }).unref();
-      }
-      return target;
     };
 
     /**
@@ -822,7 +653,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       contextChanged = setTimeout(
         () => {
           contextChanged = null;
-          if (closed) return;
+          if (core.closed()) return;
           send({ op: "context.changed" });
           pruneImageThumbs();
           refreshAppView();
@@ -866,7 +697,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
             abs,
             setTimeout(() => {
               rechecks.delete(abs);
-              if (closed) return;
+              if (core.closed()) return;
               try {
                 for (const gone of session.originalsUnder(abs)) handleFileEvent(gone);
               } catch (e) {
@@ -885,7 +716,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       if (resync) clearTimeout(resync);
       resync = setTimeout(() => {
         resync = null;
-        if (!closed) syncWatchers();
+        if (!core.closed()) syncWatchers();
       }, CONTEXT_CHANGED_SETTLE_MS);
       resync.unref();
     };
@@ -1375,7 +1206,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     const tellArrival = (doc: string) => {
       const a = arrivals.get(doc);
       arrivals.delete(doc);
-      if (!a || closed) return;
+      if (!a || core.closed()) return;
       const how = a.how.size > 1 ? "both" : a.how.has("drop") ? "drop" : "paste";
       const what = a.images.length === 1 ? "An image" : `${a.images.length} images`;
       const verb = { paste: "pasted", drop: "dropped", both: "pasted and dropped" }[how];
@@ -2638,7 +2469,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       } satisfies ServerOp;
       // The text is serialized once; only the stamp differs per surface.
       const head = JSON.stringify(frame).slice(0, -1);
-      for (const ws of sockets) {
+      for (const ws of core.sockets()) {
         if (ws === from && rev === undefined) continue;
         try {
           ws.send(`${head},"editSeen":${JSON.stringify(editTaken.get(ws) ?? null)}}`);
@@ -3535,7 +3366,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       line(said);
       // How many pages were told: none means nobody saw it, and the agent should
       // say so in words instead.
-      return { doc: d.slug, version: d.active, ...answer, surfaces: sockets.size };
+      return { doc: d.slug, version: d.active, ...answer, surfaces: core.sockets().size };
     };
 
     // --- agent commands (POST /cmd) -----------------------------------------------
@@ -3947,13 +3778,13 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
 
     /** Tell the surface when presence is not what it was last sent. */
     const presenceMaybeChanged = () => {
-      if (!closed && agentListening() !== presenceShown) broadcastState();
+      if (!core.closed() && agentListening() !== core.presenceShown()) broadcastState();
     };
     /** Hold presence for at least `ms` from now, and look again when the hold runs out. */
     const holdAgent = (ms: number) => {
       // A closing daemon drains its tails, and each close lands here: a hold armed
       // then would keep the process alive for its whole length.
-      if (closed) return;
+      if (core.closed()) return;
       agentHeldUntil = Math.max(agentHeldUntil, performance.now() + ms);
       if (agentGraceTimer) clearTimeout(agentGraceTimer);
       agentGraceTimer = setTimeout(
@@ -4215,7 +4046,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       },
       websocket: {
         open(ws) {
-          sockets.add(ws);
+          core.addSocket(ws);
           touch();
           // A new connection (a reconnect too) is a new key in `viewSent`, so
           // its first frame carries the app's view whole.
@@ -4270,8 +4101,8 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
           }
         },
         close(ws) {
-          sockets.delete(ws);
-          const id = surfaceIds.get(ws);
+          core.dropSocket(ws);
+          const id = core.surfaceIdOf(ws);
           if (id && opts.hooks?.onSurfaceClose) {
             try {
               opts.hooks.onSurfaceClose(id, ctx);
@@ -4473,25 +4304,25 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     }, opts.attentionMs ?? 1000);
 
     const stopHousekeeping = startHousekeeping({
-      subscriberCount: () => sockets.size + sseClients.size,
-      idleMs: () => performance.now() - lastActivity,
+      subscriberCount: () => core.sockets().size + sseClients.size,
+      idleMs: () => performance.now() - core.lastActivity(),
       touch,
       timeoutMs: timeoutS * 1000,
       onIdleClose: () => resolveDone({ code: 124, reason: "timeout", by: "timeout" }),
     });
 
     const close = async (by: ClosedBy, announce: boolean) => {
-      if (closed) return;
+      if (core.closed()) return;
       // What an app still holds in memory is written while the session can take it.
       try {
         opts.hooks?.beforeClose?.(ctx);
       } catch (e) {
         process.stderr.write(`${app.name}: beforeClose failed: ${messageOf(e)}\n`);
       }
-      closed = true;
+      core.markClosed();
       stopHousekeeping();
       clearInterval(attentionTimer);
-      if (editTimer) clearTimeout(editTimer);
+      core.stop();
       if (agentGraceTimer) clearTimeout(agentGraceTimer);
       for (const a of arrivals.values()) if (a.timer) clearTimeout(a.timer);
       arrivals.clear();
@@ -4529,7 +4360,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       await drainAndStop({
         server,
         clients: sseClients,
-        sockets,
+        sockets: core.sockets(),
         ...(opts.drainGraceMs !== undefined ? { graceMs: opts.drainGraceMs } : {}),
       });
       // Last: nothing of this daemon writes the session after the drain.

@@ -103,3 +103,4 @@ _Written at close._
 - chore/kit-split-r1 (landed 2026-11-26)
 - chore/kit-split-s10 (landed 2026-11-27)
 - chore/kit-split-s11 (landed 2026-11-27)
+- chore/kit-split-d2 (landed 2026-11-27)

@@ -471,7 +471,7 @@ describe("the session parts import only downward", () => {
 // through a sibling module at run time. Parts may import the session and its
 // parts, and nothing in `session/` imports `daemon/`. Strict from the start:
 // each step of the split adds its parts here and on the page as it builds
-// them. D1 built the first (tier 0).
+// them. D1 built the first (tier 0), D2 the kernel and the views (tier 1).
 
 const DAEMON_DIR = join(WORKSPACE, "daemon");
 
@@ -491,6 +491,9 @@ export const DAEMON_TIERS: Record<string, number> = {
   types: 0,
   rules: 0,
   landings: 0,
+  // Tier 1: the kernel and the views (D2).
+  core: 1,
+  views: 1,
 };
 
 /** The kernel: it imports no part, only tier 0. */

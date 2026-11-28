@@ -17655,46 +17655,6 @@ function unlinkIfMatches(path, expected, identify = (raw) => raw.trim()) {
   }
 }
 
-// src/kit/wire/eventLog.ts
-var REPLAY_BUFFER_SIZE = 1000;
-function createEventLog(opts = {}) {
-  const bufferSize = opts.bufferSize ?? REPLAY_BUFFER_SIZE;
-  const epoch = opts.epoch;
-  const buffer = [];
-  const listeners = new Set;
-  let seq = 0;
-  return {
-    epoch,
-    emit(msg) {
-      seq += 1;
-      const frame = { id: seq, ...msg };
-      frame.id = seq;
-      if (epoch !== undefined)
-        frame.epoch = epoch;
-      buffer.push(frame);
-      if (buffer.length > bufferSize)
-        buffer.shift();
-      for (const listener of listeners)
-        listener(frame);
-      return frame;
-    },
-    subscribe(since, listener) {
-      const from = !Number.isFinite(since) || since > seq ? -1 : since;
-      for (const frame of buffer) {
-        if (frame.id > from)
-          listener(frame);
-      }
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    cursor() {
-      return seq;
-    }
-  };
-}
-
 // src/kit/wire/housekeeping.ts
 function shouldIdleClose(subscriberCount, idleMs, timeoutMs) {
   if (timeoutMs <= 0)
@@ -17984,6 +17944,318 @@ function quoteLabel(quote, max = 60) {
 }
 function linesOf(text, from, to) {
   return { from: lineAt(text, from), to: lineAt(text, Math.max(from, to - 1)) };
+}
+
+// src/kit/wire/eventLog.ts
+var REPLAY_BUFFER_SIZE = 1000;
+function createEventLog(opts = {}) {
+  const bufferSize = opts.bufferSize ?? REPLAY_BUFFER_SIZE;
+  const epoch = opts.epoch;
+  const buffer = [];
+  const listeners = new Set;
+  let seq = 0;
+  return {
+    epoch,
+    emit(msg) {
+      seq += 1;
+      const frame = { id: seq, ...msg };
+      frame.id = seq;
+      if (epoch !== undefined)
+        frame.epoch = epoch;
+      buffer.push(frame);
+      if (buffer.length > bufferSize)
+        buffer.shift();
+      for (const listener of listeners)
+        listener(frame);
+      return frame;
+    },
+    subscribe(since, listener) {
+      const from = !Number.isFinite(since) || since > seq ? -1 : since;
+      for (const frame of buffer) {
+        if (frame.id > from)
+          listener(frame);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    cursor() {
+      return seq;
+    }
+  };
+}
+
+// src/kit/workspace/session/errors.ts
+class SessionError extends Error {
+  status;
+  choices;
+  hint;
+  constructor(message, status, choices, hint) {
+    super(message);
+    this.status = status;
+    this.choices = choices;
+    this.hint = hint;
+  }
+}
+
+class GoneError extends SessionError {
+}
+
+class UnseenChangeError extends SessionError {
+  event;
+  constructor(message, event, hint) {
+    super(message, 409, undefined, hint);
+    this.event = event;
+  }
+}
+
+// src/kit/workspace/daemon/rules.ts
+class ImageTakenError extends SessionError {
+  takenName;
+  constructor(e, takenName) {
+    super(e.message, e.status, e.choices, e.hint);
+    this.takenName = takenName;
+  }
+}
+
+class SessionLockedError extends SessionError {
+  pid;
+  constructor(sessionId, pid, lockPath) {
+    super(`session ${sessionId} is already running in another daemon (pid ${pid})`, 409, undefined, `use it: state --session ${sessionId}. If no daemon is running, the lock is stale: ${lockPath}`);
+    this.pid = pid;
+  }
+}
+var RELINK_FOLLOW_MS = 5000;
+var AGENT_CMD_FIELDS = {
+  say: { text: ["text"], optStr: ["via"] },
+  reveal: { str: ["path"] },
+  "context.add": { strs: ["paths"] },
+  "version.new": { optStr: ["doc", "label"], optNum: ["from"] },
+  activate: { optStr: ["doc"], num: ["version"] },
+  "version.delete": { optStr: ["doc"], num: ["version"] },
+  "note.add": { str: ["quote", "body"], optStr: ["doc"] },
+  notes: { optStr: ["doc"] },
+  "note.edit": { str: ["id", "body"], optStr: ["doc"] },
+  "note.reply": { str: ["id"], text: ["body"], optStr: ["doc"] },
+  "note.resolve": { str: ["id"], optStr: ["doc"], bool: ["resolved"] },
+  working: { optNum: ["seconds"] },
+  "task.create": { str: ["title"], optStr: ["detail", "parent"] },
+  "task.status": { str: ["id", "detail"] },
+  "task.done": { str: ["id"], optStr: ["outcome"] },
+  "task.cancel": { str: ["id"] },
+  diff: { optStr: ["doc"], optNum: ["context"] },
+  merge: { optStr: ["doc"] },
+  show: { optStr: ["doc", "quote", "heading"], optNum: ["hunk"] },
+  search: { str: ["query"], optNum: ["limit"] },
+  backlinks: { optStr: ["doc"] },
+  profile: { optStr: ["doc"] },
+  "image.describe": { str: ["image"], optStr: ["source", "label"] },
+  "doc.create": { str: ["dir"], optStr: ["name", "text"] },
+  "folder.create": { str: ["dir"], optStr: ["name"] },
+  "folder.add": { str: ["path"] },
+  "set.make": { str: ["path"] },
+  "bundle.create": { str: ["dir"], optStr: ["extension", "name"] },
+  duplicate: { str: ["path"] },
+  move: { str: ["path", "into"] },
+  rename: { str: ["path", "name"] },
+  import: { str: ["name", "text"], optStr: ["dir"] },
+  "workspace.set": { str: ["path"] }
+};
+function checkAgentCmd(cmd) {
+  const spec = typeof cmd.op === "string" ? AGENT_CMD_FIELDS[cmd.op] : undefined;
+  if (!spec)
+    return;
+  const bad = (field, what) => new SessionError(`${cmd.op}: ${field} must be ${what}: nothing was applied`, 400);
+  for (const f of spec.text ?? [])
+    if (typeof cmd[f] !== "string" || !cmd[f].trim())
+      throw bad(f, "non-empty text");
+  for (const f of spec.str ?? [])
+    if (typeof cmd[f] !== "string")
+      throw bad(f, "a string");
+  for (const f of spec.optStr ?? [])
+    if (cmd[f] != null && typeof cmd[f] !== "string")
+      throw bad(f, "a string when given");
+  for (const f of spec.num ?? [])
+    if (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f]))
+      throw bad(f, "a number");
+  for (const f of spec.optNum ?? [])
+    if (cmd[f] != null && (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f])))
+      throw bad(f, "a number when given");
+  for (const f of spec.bool ?? [])
+    if (typeof cmd[f] !== "boolean")
+      throw bad(f, "true or false");
+  for (const f of spec.strs ?? [])
+    if (!Array.isArray(cmd[f]) || !cmd[f].every((p) => typeof p === "string"))
+      throw bad(f, "a list of strings");
+}
+var STRUCTURE_OPS = new Set([
+  "doc.create",
+  "folder.create",
+  "folder.add",
+  "set.make",
+  "bundle.create",
+  "duplicate",
+  "move",
+  "rename",
+  "import",
+  "workspace.set"
+]);
+var isStructureOp = (m) => STRUCTURE_OPS.has(m.op);
+var AGENT_GRACE_MS = 60000;
+var LATE_EDIT_MS = 3000;
+var IMAGE_ARRIVAL_SETTLE_MS = 400;
+var AGENT_ONCE_GRACE_MS = 5 * 60000;
+var WATCH_SETTLE_MS = 60;
+var MISSING_RECHECK_MS = 400;
+var CONTEXT_CHANGED_SETTLE_MS = 400;
+var CONTEXT_CHANGED_MAX_WAIT_MS = 2000;
+var messageOf = (e) => e instanceof Error ? e.message : String(e);
+
+class PartialUndo extends GoneError {
+}
+var QUIET = Symbol("quiet");
+var findingsKey = (list) => list.map((f) => `${f.kind}:${f.count ?? ""}:${f.message}`).join(`
+`);
+var historyRefusal = (e, which = "undo") => e instanceof GoneError ? `${e.message}; it has been taken off the ${which} list.` : messageOf(e);
+var SURFACE_OPS = [
+  "open",
+  "open.doc",
+  "image.close",
+  "edit",
+  "select",
+  "history.undo",
+  "history.redo",
+  "say",
+  "activate",
+  "version.new",
+  "version.delete",
+  "note.add",
+  "note.edit",
+  "note.resolve",
+  "note.remove",
+  "task.create",
+  "task.cancel",
+  "task.remove",
+  "tasks.clear",
+  "save",
+  "revert",
+  "context.add",
+  "context.remove",
+  "fs.list",
+  "fs.same",
+  "read",
+  "diff",
+  "merge",
+  "prefs.set",
+  "reveal",
+  "reveal.version",
+  "pick",
+  "search",
+  "link.open",
+  "link.targets",
+  "link.headings",
+  "link.embeds",
+  "link.drop",
+  "link.backlinks",
+  "profile",
+  "link.check",
+  "link.graph",
+  "close",
+  "doc.close",
+  "trash.preview",
+  "trash",
+  "relink",
+  "relink.leave"
+];
+var CLIENT_OPS = [...SURFACE_OPS, ...STRUCTURE_OPS];
+
+// src/kit/workspace/daemon/core.ts
+function createCore(n) {
+  const { app, appEvents, tailRules, opts, agentListening, viewState, sendState } = n;
+  const sockets = new Set;
+  const surfaceIds = new WeakMap;
+  let surfaceSeq = 0;
+  const surfaceId = (ws) => {
+    let id = surfaceIds.get(ws);
+    if (!id) {
+      id = `s${++surfaceSeq}`;
+      surfaceIds.set(ws, id);
+    }
+    return id;
+  };
+  const log = createEventLog({ epoch: crypto.randomUUID() });
+  const sseClients = new Set;
+  let presenceShown = false;
+  let lastActivity = performance.now();
+  const touch = () => {
+    lastActivity = performance.now();
+  };
+  const send = (frame) => {
+    const s = JSON.stringify(frame);
+    for (const ws of sockets) {
+      try {
+        ws.send(s);
+      } catch {}
+    }
+  };
+  const emit = (type, fields = {}, o = {}) => {
+    const rule = tailRules.get(type);
+    if (rule === undefined)
+      throw new Error(`unknown event "${type}": kit events are fixed, and ${app.name} declares ${appEvents.size === 0 ? "none" : [...appEvents.keys()].join(", ")}`);
+    const quiet = !(o.wake ?? rule === "wake");
+    log.emit({ ...fields, type, ...quiet ? { [QUIET]: true } : {} });
+  };
+  let closed = false;
+  let editTimer = null;
+  const scheduleEditBroadcast = () => {
+    if (editTimer)
+      return;
+    editTimer = setTimeout(() => {
+      editTimer = null;
+      if (!closed)
+        broadcastState();
+    }, 250);
+  };
+  const broadcastState = () => {
+    presenceShown = agentListening();
+    const state = viewState();
+    const view = opts.appState ? JSON.stringify(state.appState) : null;
+    const frames = {};
+    for (const ws of sockets)
+      sendState(ws, state, view, frames);
+  };
+  return {
+    log,
+    sseClients,
+    send,
+    emit,
+    broadcastState,
+    scheduleEditBroadcast,
+    touch,
+    surfaceId,
+    surfaceIdOf: (ws) => surfaceIds.get(ws),
+    addSocket: (ws) => {
+      sockets.add(ws);
+    },
+    dropSocket: (ws) => {
+      sockets.delete(ws);
+    },
+    sockets: () => sockets,
+    lastActivity: () => lastActivity,
+    presenceShown: () => presenceShown,
+    markPresenceShown: () => {
+      presenceShown = agentListening();
+    },
+    closed: () => closed,
+    markClosed: () => {
+      closed = true;
+    },
+    stop() {
+      if (editTimer)
+        clearTimeout(editTimer);
+    }
+  };
 }
 
 // src/kit/workspace/daemon/landings.ts
@@ -19576,30 +19848,6 @@ function linkGraph(docs, sources, resolve, filter = {}, references = []) {
   };
 }
 
-// src/kit/workspace/session/errors.ts
-class SessionError extends Error {
-  status;
-  choices;
-  hint;
-  constructor(message, status, choices, hint) {
-    super(message);
-    this.status = status;
-    this.choices = choices;
-    this.hint = hint;
-  }
-}
-
-class GoneError extends SessionError {
-}
-
-class UnseenChangeError extends SessionError {
-  event;
-  constructor(message, event, hint) {
-    super(message, 409, undefined, hint);
-    this.event = event;
-  }
-}
-
 // src/kit/workspace/daemon/landings.ts
 function rebaseLines(pre, post, mine, swaps) {
   const keptIn = (lines, from = 0) => lines.flatMap((text, i) => extractLinks(text).filter((l) => l.kind === "markdown" && swaps.has(l.raw)).map((l) => ({ line: from + i + 1, raw: l.raw })));
@@ -19757,165 +20005,307 @@ function expandHome(p) {
   return resolve2(p);
 }
 
-// src/kit/workspace/daemon/rules.ts
-class ImageTakenError extends SessionError {
-  takenName;
-  constructor(e, takenName) {
-    super(e.message, e.status, e.choices, e.hint);
-    this.takenName = takenName;
-  }
+// src/kit/workspace/reveal.ts
+import { dirname as dirname3 } from "path";
+function revealCommand(platform, path) {
+  if (platform === "darwin")
+    return ["open", "-R", path];
+  if (platform === "linux")
+    return ["xdg-open", dirname3(path)];
+  return null;
 }
 
-class SessionLockedError extends SessionError {
-  pid;
-  constructor(sessionId, pid, lockPath) {
-    super(`session ${sessionId} is already running in another daemon (pid ${pid})`, 409, undefined, `use it: state --session ${sessionId}. If no daemon is running, the lock is stale: ${lockPath}`);
-    this.pid = pid;
-  }
-}
-var RELINK_FOLLOW_MS = 5000;
-var AGENT_CMD_FIELDS = {
-  say: { text: ["text"], optStr: ["via"] },
-  reveal: { str: ["path"] },
-  "context.add": { strs: ["paths"] },
-  "version.new": { optStr: ["doc", "label"], optNum: ["from"] },
-  activate: { optStr: ["doc"], num: ["version"] },
-  "version.delete": { optStr: ["doc"], num: ["version"] },
-  "note.add": { str: ["quote", "body"], optStr: ["doc"] },
-  notes: { optStr: ["doc"] },
-  "note.edit": { str: ["id", "body"], optStr: ["doc"] },
-  "note.reply": { str: ["id"], text: ["body"], optStr: ["doc"] },
-  "note.resolve": { str: ["id"], optStr: ["doc"], bool: ["resolved"] },
-  working: { optNum: ["seconds"] },
-  "task.create": { str: ["title"], optStr: ["detail", "parent"] },
-  "task.status": { str: ["id", "detail"] },
-  "task.done": { str: ["id"], optStr: ["outcome"] },
-  "task.cancel": { str: ["id"] },
-  diff: { optStr: ["doc"], optNum: ["context"] },
-  merge: { optStr: ["doc"] },
-  show: { optStr: ["doc", "quote", "heading"], optNum: ["hunk"] },
-  search: { str: ["query"], optNum: ["limit"] },
-  backlinks: { optStr: ["doc"] },
-  profile: { optStr: ["doc"] },
-  "image.describe": { str: ["image"], optStr: ["source", "label"] },
-  "doc.create": { str: ["dir"], optStr: ["name", "text"] },
-  "folder.create": { str: ["dir"], optStr: ["name"] },
-  "folder.add": { str: ["path"] },
-  "set.make": { str: ["path"] },
-  "bundle.create": { str: ["dir"], optStr: ["extension", "name"] },
-  duplicate: { str: ["path"] },
-  move: { str: ["path", "into"] },
-  rename: { str: ["path", "name"] },
-  import: { str: ["name", "text"], optStr: ["dir"] },
-  "workspace.set": { str: ["path"] }
+// src/kit/workspace/waiting.ts
+var STALL_MS = 30000;
+var DEFAULT_SNOOZE_MS = 120000;
+var at = (ts, fallback) => {
+  const n = Date.parse(ts);
+  return Number.isFinite(n) ? n : fallback;
 };
-function checkAgentCmd(cmd) {
-  const spec = typeof cmd.op === "string" ? AGENT_CMD_FIELDS[cmd.op] : undefined;
-  if (!spec)
-    return;
-  const bad = (field, what) => new SessionError(`${cmd.op}: ${field} must be ${what}: nothing was applied`, 400);
-  for (const f of spec.text ?? [])
-    if (typeof cmd[f] !== "string" || !cmd[f].trim())
-      throw bad(f, "non-empty text");
-  for (const f of spec.str ?? [])
-    if (typeof cmd[f] !== "string")
-      throw bad(f, "a string");
-  for (const f of spec.optStr ?? [])
-    if (cmd[f] != null && typeof cmd[f] !== "string")
-      throw bad(f, "a string when given");
-  for (const f of spec.num ?? [])
-    if (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f]))
-      throw bad(f, "a number");
-  for (const f of spec.optNum ?? [])
-    if (cmd[f] != null && (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f])))
-      throw bad(f, "a number when given");
-  for (const f of spec.bool ?? [])
-    if (typeof cmd[f] !== "boolean")
-      throw bad(f, "true or false");
-  for (const f of spec.strs ?? [])
-    if (!Array.isArray(cmd[f]) || !cmd[f].every((p) => typeof p === "string"))
-      throw bad(f, "a list of strings");
+function waitingOn(chat, now, opts = {}) {
+  let pending = null;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (!m || m.from === "system")
+      continue;
+    if (m.from === "agent")
+      return null;
+    pending = m;
+    break;
+  }
+  if (!pending)
+    return null;
+  let since = pending.ts;
+  let messageId = pending.id;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (!m || m.from === "system")
+      continue;
+    if (m.from !== "human")
+      break;
+    since = m.ts;
+    messageId = m.id;
+  }
+  return { messageId, since, ...badgeFor(since, now, opts) };
 }
-var STRUCTURE_OPS = new Set([
-  "doc.create",
-  "folder.create",
-  "folder.add",
-  "set.make",
-  "bundle.create",
-  "duplicate",
-  "move",
-  "rename",
-  "import",
-  "workspace.set"
-]);
-var isStructureOp = (m) => STRUCTURE_OPS.has(m.op);
-var AGENT_GRACE_MS = 60000;
-var LATE_EDIT_MS = 3000;
-var IMAGE_ARRIVAL_SETTLE_MS = 400;
-var AGENT_ONCE_GRACE_MS = 5 * 60000;
-var WATCH_SETTLE_MS = 60;
-var MISSING_RECHECK_MS = 400;
-var CONTEXT_CHANGED_SETTLE_MS = 400;
-var CONTEXT_CHANGED_MAX_WAIT_MS = 2000;
-var messageOf = (e) => e instanceof Error ? e.message : String(e);
+function badgeFor(since, now, opts) {
+  const stallMs = opts.stallMs ?? STALL_MS;
+  const acknowledged = opts.acknowledgedUntil !== undefined && now < opts.acknowledgedUntil;
+  const stalled = now - at(since, now) >= stallMs && !acknowledged;
+  return {
+    badge: stalled ? "stalled" : "working",
+    ...acknowledged ? { acknowledged: true } : {}
+  };
+}
+function humanWroteAt(n) {
+  const acts = [{ at: n.createdAt, by: n.by }];
+  if (n.editedAt !== undefined && n.editedBy)
+    acts.push({ at: n.editedAt, by: n.editedBy });
+  if (n.reopenedAt !== undefined && n.reopenedBy)
+    acts.push({ at: n.reopenedAt, by: n.reopenedBy });
+  let last = acts[0];
+  for (const a of acts)
+    if (Date.parse(a.at) >= Date.parse(last.at))
+      last = a;
+  return last.by === "human" ? last.at : null;
+}
+function notesWaiting(docs, chat, now, opts = {}) {
+  const answered = new Map;
+  const lastAsk = new Map;
+  chat.forEach((m, i) => {
+    const noteId = m.about?.noteId;
+    if (!noteId)
+      return;
+    if (m.from === "human" && m.via === "ask")
+      lastAsk.set(noteId, i);
+    if (m.from !== "agent")
+      return;
+    const t = Date.parse(m.ts);
+    if (Number.isFinite(t) && t > (answered.get(noteId) ?? Number.NEGATIVE_INFINITY))
+      answered.set(noteId, t);
+  });
+  const out = [];
+  for (const d of docs)
+    for (const n of d.notes) {
+      if (n.resolved)
+        continue;
+      const wrote = humanWroteAt(n);
+      const last = answered.get(n.id) ?? Number.NEGATIVE_INFINITY;
+      if (wrote === null || last > Date.parse(wrote))
+        continue;
+      const since = askAnsweredAt(chat, lastAsk.get(n.id), Date.parse(wrote)) ?? wrote;
+      out.push({
+        w: { doc: d.slug, noteId: n.id, since, ...badgeFor(since, now, opts) },
+        t: at(since, now)
+      });
+    }
+  return out.sort((a, b) => a.t - b.t).map((o) => o.w);
+}
+function askAnsweredAt(chat, askAt, wroteAt) {
+  if (askAt === undefined)
+    return null;
+  const asked = Date.parse(chat[askAt]?.ts ?? "");
+  if (!Number.isFinite(asked) || Number.isFinite(wroteAt) && asked < wroteAt)
+    return null;
+  for (let i = askAt + 1;i < chat.length; i++) {
+    const m = chat[i];
+    if (m?.from === "agent" && Date.parse(m.ts) > asked)
+      return m.ts;
+  }
+  return null;
+}
+function askOutstanding(note, chat) {
+  if (note.resolved)
+    return false;
+  let askedAt = Number.NaN;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (m?.from === "human" && m.via === "ask" && m.about?.noteId === note.id) {
+      askedAt = Date.parse(m.ts);
+      break;
+    }
+  }
+  if (!Number.isFinite(askedAt))
+    return false;
+  for (const w of [note.editedAt, note.reopenedAt])
+    if (w !== undefined && Date.parse(w) > askedAt)
+      return false;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (m?.from === "agent" && Date.parse(m.ts) > askedAt)
+      return false;
+  }
+  return true;
+}
+function attentionKey(w, notes = []) {
+  return [
+    w ? `${w.messageId}:${w.badge}${w.acknowledged ? ":ack" : ""}` : "-",
+    ...notes.map((n) => `${n.doc}/${n.noteId}:${n.badge}${n.acknowledged ? ":ack" : ""}`)
+  ].join("|");
+}
+var NOTE_TEXT_MAX = 1000;
+function noteEventFacts(slug, note, lines, session) {
+  const close = `note-resolve ${note.id} --session ${session} --doc ${slug}`;
+  const read = `notes --session ${session} --doc ${slug}`;
+  const reply = `\`note-reply ${note.id} --session ${session} --doc ${slug} "<answer>"\` (the note keeps their words)`;
+  const place = lines ? { lines } : { passage: "gone" };
+  const size = [...note.quote].length + [...note.body].length;
+  if (size <= NOTE_TEXT_MAX)
+    return {
+      ...place,
+      quote: note.quote,
+      body: note.body,
+      hint: lines ? `answer it with ${reply} or act on it, then \`${close}\` when it is dealt with` : `its passage is no longer in the active version; see \`${read}\`, then answer it with ${reply} or act on it, and \`${close}\` when it is dealt with`
+    };
+  return {
+    ...place,
+    hint: `too long to carry${lines ? "" : ", and its passage is no longer in the active version"}; read it with \`${read}\`, answer it with ${reply} or act on it, then \`${close}\``
+  };
+}
+function replyHint(session) {
+  return `\`say "<reply>" --session ${session}\` if a reply is all it needs; \`task "<what you are doing>" --session ${session}\` if it is work that outlasts a reply (${POSTS}); both, say first and then task, if you can answer part now and the rest is work`;
+}
+var POSTS = "it posts to the chat for you";
+function waitingHint(session) {
+  return `reply with \`say "<reply>" --session ${session}\`, start the work with \`task "<what you are doing>" --session ${session}\` (${POSTS}), or \`working --session ${session}\` to say you are still on it`;
+}
 
-class PartialUndo extends GoneError {
-}
-var QUIET = Symbol("quiet");
-var findingsKey = (list) => list.map((f) => `${f.kind}:${f.count ?? ""}:${f.message}`).join(`
+// src/kit/workspace/daemon/views.ts
+function createViews(n) {
+  const {
+    core,
+    session,
+    opts,
+    app,
+    sessionId,
+    mode,
+    platform,
+    agentListening,
+    heldSelection,
+    engine,
+    acknowledgedUntil,
+    history,
+    relinkView,
+    readPrefs,
+    userHome,
+    hasPicker,
+    appCtx
+  } = n;
+  const viewState = (pre) => {
+    const base = session.views.view();
+    return {
+      app: app.name,
+      ...app.title ? { appTitle: app.title } : {},
+      sessionId,
+      dir: session.dir,
+      ...session.hasHome ? { workspace: session.workspace } : {},
+      mode,
+      agentListening: agentListening(),
+      context: base.context,
+      docs: base.docs,
+      openDoc: base.openDoc,
+      openImage: base.openImage,
+      selection: heldSelection(),
+      chat: base.chat,
+      tasks: engine.view(),
+      waiting: waitingOn(base.chat, Date.now(), {
+        acknowledgedUntil: acknowledgedUntil(),
+        stallMs: opts.stallMs
+      }),
+      notesWaiting: notesWaiting(session.notes.noteFacts(), session.chats.messages(), Date.now(), {
+        acknowledgedUntil: acknowledgedUntil(),
+        stallMs: opts.stallMs
+      }),
+      history: history.view(),
+      ...((offer) => offer ? { relink: offer } : {})(relinkView()),
+      prefs: readPrefs(),
+      userHome,
+      picker: hasPicker,
+      ...app.launcher ? { launcher: app.launcher } : {},
+      appState: pre ? pre.appState : opts.appState?.(appCtx()) ?? null
+    };
+  };
+  const viewSent = new WeakMap;
+  const sendState = (ws, state, view, frames) => {
+    const same = view !== null && viewSent.get(ws) === view;
+    let text;
+    if (same) {
+      if (frames.same === undefined) {
+        const { appState: _, ...rest } = state;
+        const marked = { ...rest, appStateUnchanged: true };
+        frames.same = JSON.stringify({ op: "state", state: marked });
+      }
+      text = frames.same;
+    } else {
+      const whole = state;
+      frames.full ??= JSON.stringify({ op: "state", state: whole });
+      text = frames.full;
+    }
+    try {
+      const n = ws.send(text);
+      if (view === null || n === 0)
+        viewSent.delete(ws);
+      else
+        viewSent.set(ws, view);
+    } catch {
+      viewSent.delete(ws);
+    }
+  };
+  const refreshAppView = () => {
+    const sockets = core.sockets();
+    if (!opts.appState || sockets.size === 0)
+      return;
+    let appState;
+    try {
+      appState = opts.appState(appCtx()) ?? null;
+    } catch (e) {
+      process.stderr.write(`${app.name}: appState: ${e}
 `);
-var historyRefusal = (e, which = "undo") => e instanceof GoneError ? `${e.message}; it has been taken off the ${which} list.` : messageOf(e);
-var SURFACE_OPS = [
-  "open",
-  "open.doc",
-  "image.close",
-  "edit",
-  "select",
-  "history.undo",
-  "history.redo",
-  "say",
-  "activate",
-  "version.new",
-  "version.delete",
-  "note.add",
-  "note.edit",
-  "note.resolve",
-  "note.remove",
-  "task.create",
-  "task.cancel",
-  "task.remove",
-  "tasks.clear",
-  "save",
-  "revert",
-  "context.add",
-  "context.remove",
-  "fs.list",
-  "fs.same",
-  "read",
-  "diff",
-  "merge",
-  "prefs.set",
-  "reveal",
-  "reveal.version",
-  "pick",
-  "search",
-  "link.open",
-  "link.targets",
-  "link.headings",
-  "link.embeds",
-  "link.drop",
-  "link.backlinks",
-  "profile",
-  "link.check",
-  "link.graph",
-  "close",
-  "doc.close",
-  "trash.preview",
-  "trash",
-  "relink",
-  "relink.leave"
-];
-var CLIENT_OPS = [...SURFACE_OPS, ...STRUCTURE_OPS];
+      return;
+    }
+    const view = JSON.stringify(appState);
+    let stale = false;
+    for (const ws of sockets)
+      if (viewSent.get(ws) !== view)
+        stale = true;
+    if (!stale)
+      return;
+    core.markPresenceShown();
+    const state = viewState({ appState });
+    const frames = {};
+    for (const ws of sockets)
+      sendState(ws, state, view, frames);
+  };
+  const line = (text, about) => {
+    const m = session.chats.addMessage({
+      from: "system",
+      type: "info",
+      text,
+      ...about ? { about } : {}
+    });
+    core.broadcastState();
+    return m;
+  };
+  const announce = (text, fact = {}, agentText = text) => {
+    const m = session.chats.addMessage({ from: "system", type: "info", text });
+    core.emit("system", { text: agentText, ts: m.ts, ...fact });
+    core.broadcastState();
+  };
+  const revealPath = (raw) => {
+    const target = session.places.revealTarget(raw);
+    const argv = revealCommand(platform, target);
+    if (!argv)
+      throw new SessionError(`no file manager to reveal in on this system (${platform})`, 409);
+    if (opts.reveal)
+      opts.reveal(argv);
+    else {
+      const [cmd, ...args] = argv;
+      Bun.spawn([cmd, ...args], { stdio: ["ignore", "ignore", "ignore"] }).unref();
+    }
+    return target;
+  };
+  return { viewState, sendState, refreshAppView, line, announce, revealPath };
+}
 
 // src/kit/workspace/doctor.ts
 var LINK_CHECK_VERB = "link-check";
@@ -20307,11 +20697,11 @@ import {
   writeFileSync as writeFileSync3,
   writeSync
 } from "fs";
-import { dirname as dirname4, resolve as resolve4 } from "path";
+import { dirname as dirname5, resolve as resolve4 } from "path";
 
 // src/kit/workspace/noHome.ts
 import { lstatSync as lstatSync3, readlinkSync, realpathSync as realpathSync2 } from "fs";
-import { basename as basename3, dirname as dirname3, isAbsolute as isAbsolute3, join as join7, parse as parse2, relative as relative3, resolve as resolve3, sep as sep3 } from "path";
+import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join7, parse as parse2, relative as relative3, resolve as resolve3, sep as sep3 } from "path";
 var hasHomeWorkspace = (app) => app.homeWorkspace !== false;
 var DEFAULT_LOCATION_HINT = "name a folder inside a set (`state` lists the sets), or add a folder that exists with `add <folder>`";
 var locationHint = (app) => app.locationHint ?? DEFAULT_LOCATION_HINT;
@@ -20362,7 +20752,7 @@ function notAddedWhole(path, sessionsRoot, appHome) {
   const home = realOr(homeDir());
   if (at === home)
     return `${path} is your home folder, which is not added whole`;
-  if (at === dirname3(at) || home.startsWith(at + sep3))
+  if (at === dirname4(at) || home.startsWith(at + sep3))
     return `${path} holds your home folder, which is not added whole`;
   const sessions = realOr(sessionsRoot);
   if (at === sessions || at.startsWith(sessions + sep3))
@@ -20380,7 +20770,7 @@ var MAX_LINKS = 40;
 function onDisk(p) {
   const raw = isAbsolute3(p) ? p : `${process.cwd()}${sep3}${p}`;
   if (isPlainFile(raw))
-    return join7(onDisk(dirname3(raw)), basename3(raw));
+    return join7(onDisk(dirname4(raw)), basename3(raw));
   try {
     return realpathSync2(raw);
   } catch {}
@@ -20393,7 +20783,7 @@ function onDisk(p) {
     if (name === "" || name === ".")
       continue;
     if (name === "..") {
-      at = dirname3(at);
+      at = dirname4(at);
       continue;
     }
     const next = join7(at, name);
@@ -20430,7 +20820,7 @@ function exceptionOf(own) {
       return null;
   } catch {}
   const real = onDisk(written);
-  const expected = own.exceptReal ?? join7(onDisk(dirname3(written)), basename3(written));
+  const expected = own.exceptReal ?? join7(onDisk(dirname4(written)), basename3(written));
   return real === expected ? { written, real } : null;
 }
 var ownRoots = (own) => [
@@ -20470,7 +20860,7 @@ function notASet(path, own) {
     return inside;
   const at = onDisk(path);
   const home = onDisk(homeDir());
-  if (at === dirname3(at))
+  if (at === dirname4(at))
     return `${path} is the top of the disk, which is not added whole`;
   if (at !== home && within(home, at))
     return `${path} holds your home folder, which is not added whole`;
@@ -20604,7 +20994,7 @@ function deviceOf(p) {
     try {
       return statSync3(at).dev;
     } catch {
-      const up = dirname4(at);
+      const up = dirname5(at);
       if (up === at)
         return null;
       at = up;
@@ -21726,16 +22116,6 @@ var PICK_WANTS = [
   "choose-folder",
   "choose-file"
 ];
-// src/kit/workspace/reveal.ts
-import { dirname as dirname5 } from "path";
-function revealCommand(platform, path) {
-  if (platform === "darwin")
-    return ["open", "-R", path];
-  if (platform === "linux")
-    return ["xdg-open", dirname5(path)];
-  return null;
-}
-
 // src/kit/workspace/selection.ts
 function selectionOnScreen(sel, screen) {
   if (!sel || !screen)
@@ -29602,161 +29982,6 @@ function systemTrash(platform) {
   };
 }
 
-// src/kit/workspace/waiting.ts
-var STALL_MS = 30000;
-var DEFAULT_SNOOZE_MS = 120000;
-var at = (ts, fallback) => {
-  const n = Date.parse(ts);
-  return Number.isFinite(n) ? n : fallback;
-};
-function waitingOn(chat, now, opts = {}) {
-  let pending = null;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (!m || m.from === "system")
-      continue;
-    if (m.from === "agent")
-      return null;
-    pending = m;
-    break;
-  }
-  if (!pending)
-    return null;
-  let since = pending.ts;
-  let messageId = pending.id;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (!m || m.from === "system")
-      continue;
-    if (m.from !== "human")
-      break;
-    since = m.ts;
-    messageId = m.id;
-  }
-  return { messageId, since, ...badgeFor(since, now, opts) };
-}
-function badgeFor(since, now, opts) {
-  const stallMs = opts.stallMs ?? STALL_MS;
-  const acknowledged = opts.acknowledgedUntil !== undefined && now < opts.acknowledgedUntil;
-  const stalled = now - at(since, now) >= stallMs && !acknowledged;
-  return {
-    badge: stalled ? "stalled" : "working",
-    ...acknowledged ? { acknowledged: true } : {}
-  };
-}
-function humanWroteAt(n) {
-  const acts = [{ at: n.createdAt, by: n.by }];
-  if (n.editedAt !== undefined && n.editedBy)
-    acts.push({ at: n.editedAt, by: n.editedBy });
-  if (n.reopenedAt !== undefined && n.reopenedBy)
-    acts.push({ at: n.reopenedAt, by: n.reopenedBy });
-  let last = acts[0];
-  for (const a of acts)
-    if (Date.parse(a.at) >= Date.parse(last.at))
-      last = a;
-  return last.by === "human" ? last.at : null;
-}
-function notesWaiting(docs, chat, now, opts = {}) {
-  const answered = new Map;
-  const lastAsk = new Map;
-  chat.forEach((m, i) => {
-    const noteId = m.about?.noteId;
-    if (!noteId)
-      return;
-    if (m.from === "human" && m.via === "ask")
-      lastAsk.set(noteId, i);
-    if (m.from !== "agent")
-      return;
-    const t = Date.parse(m.ts);
-    if (Number.isFinite(t) && t > (answered.get(noteId) ?? Number.NEGATIVE_INFINITY))
-      answered.set(noteId, t);
-  });
-  const out = [];
-  for (const d of docs)
-    for (const n of d.notes) {
-      if (n.resolved)
-        continue;
-      const wrote = humanWroteAt(n);
-      const last = answered.get(n.id) ?? Number.NEGATIVE_INFINITY;
-      if (wrote === null || last > Date.parse(wrote))
-        continue;
-      const since = askAnsweredAt(chat, lastAsk.get(n.id), Date.parse(wrote)) ?? wrote;
-      out.push({
-        w: { doc: d.slug, noteId: n.id, since, ...badgeFor(since, now, opts) },
-        t: at(since, now)
-      });
-    }
-  return out.sort((a, b) => a.t - b.t).map((o) => o.w);
-}
-function askAnsweredAt(chat, askAt, wroteAt) {
-  if (askAt === undefined)
-    return null;
-  const asked = Date.parse(chat[askAt]?.ts ?? "");
-  if (!Number.isFinite(asked) || Number.isFinite(wroteAt) && asked < wroteAt)
-    return null;
-  for (let i = askAt + 1;i < chat.length; i++) {
-    const m = chat[i];
-    if (m?.from === "agent" && Date.parse(m.ts) > asked)
-      return m.ts;
-  }
-  return null;
-}
-function askOutstanding(note, chat) {
-  if (note.resolved)
-    return false;
-  let askedAt = Number.NaN;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (m?.from === "human" && m.via === "ask" && m.about?.noteId === note.id) {
-      askedAt = Date.parse(m.ts);
-      break;
-    }
-  }
-  if (!Number.isFinite(askedAt))
-    return false;
-  for (const w of [note.editedAt, note.reopenedAt])
-    if (w !== undefined && Date.parse(w) > askedAt)
-      return false;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (m?.from === "agent" && Date.parse(m.ts) > askedAt)
-      return false;
-  }
-  return true;
-}
-function attentionKey(w, notes = []) {
-  return [
-    w ? `${w.messageId}:${w.badge}${w.acknowledged ? ":ack" : ""}` : "-",
-    ...notes.map((n) => `${n.doc}/${n.noteId}:${n.badge}${n.acknowledged ? ":ack" : ""}`)
-  ].join("|");
-}
-var NOTE_TEXT_MAX = 1000;
-function noteEventFacts(slug, note, lines, session) {
-  const close = `note-resolve ${note.id} --session ${session} --doc ${slug}`;
-  const read = `notes --session ${session} --doc ${slug}`;
-  const reply = `\`note-reply ${note.id} --session ${session} --doc ${slug} "<answer>"\` (the note keeps their words)`;
-  const place = lines ? { lines } : { passage: "gone" };
-  const size = [...note.quote].length + [...note.body].length;
-  if (size <= NOTE_TEXT_MAX)
-    return {
-      ...place,
-      quote: note.quote,
-      body: note.body,
-      hint: lines ? `answer it with ${reply} or act on it, then \`${close}\` when it is dealt with` : `its passage is no longer in the active version; see \`${read}\`, then answer it with ${reply} or act on it, and \`${close}\` when it is dealt with`
-    };
-  return {
-    ...place,
-    hint: `too long to carry${lines ? "" : ", and its passage is no longer in the active version"}; read it with \`${read}\`, answer it with ${reply} or act on it, then \`${close}\``
-  };
-}
-function replyHint(session) {
-  return `\`say "<reply>" --session ${session}\` if a reply is all it needs; \`task "<what you are doing>" --session ${session}\` if it is work that outlasts a reply (${POSTS}); both, say first and then task, if you can answer part now and the rest is work`;
-}
-var POSTS = "it posts to the chat for you";
-function waitingHint(session) {
-  return `reply with \`say "<reply>" --session ${session}\`, start the work with \`task "<what you are doing>" --session ${session}\` (${POSTS}), or \`working --session ${session}\` to say you are still on it`;
-}
-
 // src/kit/workspace/server.ts
 function createWorkspaceDaemon(opts) {
   const app = checkApp(opts.app);
@@ -29926,57 +30151,22 @@ function createWorkspaceDaemon(opts) {
         wiki: o.wiki.map((w) => ({ ...w, shown: session.display(w.path) }))
       };
     };
-    const sockets = new Set;
-    const surfaceIds = new WeakMap;
-    let surfaceSeq = 0;
-    const surfaceId = (ws) => {
-      let id = surfaceIds.get(ws);
-      if (!id) {
-        id = `s${++surfaceSeq}`;
-        surfaceIds.set(ws, id);
-      }
-      return id;
-    };
-    const log = createEventLog({ epoch: crypto.randomUUID() });
-    const sseClients = new Set;
     let agentTails = 0;
     let agentHeldUntil = 0;
     let agentGraceTimer = null;
-    let presenceShown = false;
     const agentGraceMs = opts.agentGraceMs ?? AGENT_GRACE_MS;
     const agentOnceGraceMs = opts.agentOnceGraceMs ?? AGENT_ONCE_GRACE_MS;
     const agentListening = () => agentTails > 0 || performance.now() < agentHeldUntil;
-    let lastActivity = performance.now();
-    const touch = () => {
-      lastActivity = performance.now();
-    };
-    const send = (frame) => {
-      const s = JSON.stringify(frame);
-      for (const ws of sockets) {
-        try {
-          ws.send(s);
-        } catch {}
-      }
-    };
-    const emit = (type, fields = {}, o = {}) => {
-      const rule = tailRules.get(type);
-      if (rule === undefined)
-        throw new Error(`unknown event "${type}": kit events are fixed, and ${app.name} declares ${appEvents.size === 0 ? "none" : [...appEvents.keys()].join(", ")}`);
-      const quiet = !(o.wake ?? rule === "wake");
-      log.emit({ ...fields, type, ...quiet ? { [QUIET]: true } : {} });
-    };
-    let closed = false;
-    let broadcastState = () => {};
-    let editTimer = null;
-    const scheduleEditBroadcast = () => {
-      if (editTimer)
-        return;
-      editTimer = setTimeout(() => {
-        editTimer = null;
-        if (!closed)
-          broadcastState();
-      }, 250);
-    };
+    const core = createCore({
+      app,
+      appEvents,
+      tailRules,
+      opts,
+      agentListening,
+      viewState: () => views.viewState(),
+      sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames)
+    });
+    const { log, sseClients, send, emit, broadcastState, scheduleEditBroadcast, touch, surfaceId } = core;
     const engine = new TaskEngine(session, opts.runners ?? {}, {
       emit,
       say: (m) => {
@@ -29987,131 +30177,34 @@ function createWorkspaceDaemon(opts) {
       context: () => ctx
     });
     const appCtx = () => ctx;
-    const viewState = (pre) => {
-      const base = session.view();
-      return {
-        app: app.name,
-        ...app.title ? { appTitle: app.title } : {},
-        sessionId,
-        dir: session.dir,
-        ...session.hasHome ? { workspace: session.workspace } : {},
-        mode,
-        agentListening: agentListening(),
-        context: base.context,
-        docs: base.docs,
-        openDoc: base.openDoc,
-        openImage: base.openImage,
-        selection: heldSelection(),
-        chat: base.chat,
-        tasks: engine.view(),
-        waiting: waitingOn(base.chat, Date.now(), { acknowledgedUntil, stallMs: opts.stallMs }),
-        notesWaiting: notesWaiting(session.noteFacts(), session.messages(), Date.now(), {
-          acknowledgedUntil,
-          stallMs: opts.stallMs
-        }),
-        history: history.view(),
-        ...((offer) => offer ? { relink: offer } : {})(relinkView()),
-        prefs: readPrefs(),
-        userHome,
-        picker: hasPicker,
-        ...app.launcher ? { launcher: app.launcher } : {},
-        appState: pre ? pre.appState : opts.appState?.(appCtx()) ?? null
-      };
-    };
-    const viewSent = new WeakMap;
-    const sendState = (ws, state, view, frames) => {
-      const same = view !== null && viewSent.get(ws) === view;
-      let text;
-      if (same) {
-        if (frames.same === undefined) {
-          const { appState: _, ...rest } = state;
-          const marked = { ...rest, appStateUnchanged: true };
-          frames.same = JSON.stringify({ op: "state", state: marked });
-        }
-        text = frames.same;
-      } else {
-        const whole = state;
-        frames.full ??= JSON.stringify({ op: "state", state: whole });
-        text = frames.full;
-      }
-      try {
-        const n = ws.send(text);
-        if (view === null || n === 0)
-          viewSent.delete(ws);
-        else
-          viewSent.set(ws, view);
-      } catch {
-        viewSent.delete(ws);
-      }
-    };
-    broadcastState = () => {
-      presenceShown = agentListening();
-      const state = viewState();
-      const view = opts.appState ? JSON.stringify(state.appState) : null;
-      const frames = {};
-      for (const ws of sockets)
-        sendState(ws, state, view, frames);
-    };
-    const refreshAppView = () => {
-      if (!opts.appState || sockets.size === 0)
-        return;
-      let appState;
-      try {
-        appState = opts.appState(appCtx()) ?? null;
-      } catch (e) {
-        process.stderr.write(`${app.name}: appState: ${e}
-`);
-        return;
-      }
-      const view = JSON.stringify(appState);
-      let stale = false;
-      for (const ws of sockets)
-        if (viewSent.get(ws) !== view)
-          stale = true;
-      if (!stale)
-        return;
-      presenceShown = agentListening();
-      const state = viewState({ appState });
-      const frames = {};
-      for (const ws of sockets)
-        sendState(ws, state, view, frames);
-    };
+    const views = createViews({
+      core,
+      session,
+      opts,
+      app,
+      sessionId,
+      mode,
+      platform,
+      agentListening,
+      heldSelection,
+      engine,
+      acknowledgedUntil: () => acknowledgedUntil,
+      history,
+      relinkView,
+      readPrefs,
+      userHome,
+      hasPicker,
+      appCtx
+    });
+    const { viewState, sendState, refreshAppView, line, announce, revealPath } = views;
     const docName = (slug) => {
       const d = session.findDoc(slug);
       return d ? session.display(d.original) : slug;
-    };
-    const line = (text, about) => {
-      const m = session.addMessage({
-        from: "system",
-        type: "info",
-        text,
-        ...about ? { about } : {}
-      });
-      broadcastState();
-      return m;
     };
     const refuseMissingDir = (cmd) => {
       const r = missingDir(app, cmd);
       if (r)
         throw new SessionError(r.message, 400, undefined, r.hint);
-    };
-    const announce = (text, fact = {}, agentText = text) => {
-      const m = session.addMessage({ from: "system", type: "info", text });
-      emit("system", { text: agentText, ts: m.ts, ...fact });
-      broadcastState();
-    };
-    const revealPath = (raw) => {
-      const target = session.revealTarget(raw);
-      const argv = revealCommand(platform, target);
-      if (!argv)
-        throw new SessionError(`no file manager to reveal in on this system (${platform})`, 409);
-      if (opts.reveal)
-        opts.reveal(argv);
-      else {
-        const [cmd, ...args] = argv;
-        Bun.spawn([cmd, ...args], { stdio: ["ignore", "ignore", "ignore"] }).unref();
-      }
-      return target;
     };
     const pushAppAct = (act) => {
       const label = typeof act.label === "string" ? act.label.trim() : "";
@@ -30172,7 +30265,7 @@ function createWorkspaceDaemon(opts) {
       const capLeft = contextChangedSince + CONTEXT_CHANGED_MAX_WAIT_MS - performance.now();
       contextChanged = setTimeout(() => {
         contextChanged = null;
-        if (closed)
+        if (core.closed())
           return;
         send({ op: "context.changed" });
         pruneImageThumbs();
@@ -30207,7 +30300,7 @@ function createWorkspaceDaemon(opts) {
           clearTimeout(prev);
         rechecks.set(abs, setTimeout(() => {
           rechecks.delete(abs);
-          if (closed)
+          if (core.closed())
             return;
           try {
             for (const gone of session.originalsUnder(abs))
@@ -30226,7 +30319,7 @@ function createWorkspaceDaemon(opts) {
         clearTimeout(resync);
       resync = setTimeout(() => {
         resync = null;
-        if (!closed)
+        if (!core.closed())
           syncWatchers();
       }, CONTEXT_CHANGED_SETTLE_MS);
       resync.unref();
@@ -30540,7 +30633,7 @@ function createWorkspaceDaemon(opts) {
     const tellArrival = (doc) => {
       const a = arrivals.get(doc);
       arrivals.delete(doc);
-      if (!a || closed)
+      if (!a || core.closed())
         return;
       const how = a.how.size > 1 ? "both" : a.how.has("drop") ? "drop" : "paste";
       const what = a.images.length === 1 ? "An image" : `${a.images.length} images`;
@@ -31344,7 +31437,7 @@ function createWorkspaceDaemon(opts) {
         ...rev !== undefined ? { rev } : {}
       };
       const head = JSON.stringify(frame).slice(0, -1);
-      for (const ws of sockets) {
+      for (const ws of core.sockets()) {
         if (ws === from && rev === undefined)
           continue;
         try {
@@ -32021,7 +32114,7 @@ function createWorkspaceDaemon(opts) {
       }
       send({ op: "show", ...target });
       line(said);
-      return { doc: d.slug, version: d.active, ...answer, surfaces: sockets.size };
+      return { doc: d.slug, version: d.active, ...answer, surfaces: core.sockets().size };
     };
     const handleAgentCmd = async (cmd) => {
       if (isStructureOp(cmd))
@@ -32350,11 +32443,11 @@ function createWorkspaceDaemon(opts) {
       return Response.json({ ok: false, error: String(e) }, { status: 500 });
     };
     const presenceMaybeChanged = () => {
-      if (!closed && agentListening() !== presenceShown)
+      if (!core.closed() && agentListening() !== core.presenceShown())
         broadcastState();
     };
     const holdAgent = (ms) => {
-      if (closed)
+      if (core.closed())
         return;
       agentHeldUntil = Math.max(agentHeldUntil, performance.now() + ms);
       if (agentGraceTimer)
@@ -32579,7 +32672,7 @@ function createWorkspaceDaemon(opts) {
       },
       websocket: {
         open(ws) {
-          sockets.add(ws);
+          core.addSocket(ws);
           touch();
           const state = viewState();
           sendState(ws, state, opts.appState ? JSON.stringify(state.appState) : null, {});
@@ -32620,8 +32713,8 @@ function createWorkspaceDaemon(opts) {
           }
         },
         close(ws) {
-          sockets.delete(ws);
-          const id = surfaceIds.get(ws);
+          core.dropSocket(ws);
+          const id = core.surfaceIdOf(ws);
           if (id && opts.hooks?.onSurfaceClose) {
             try {
               opts.hooks.onSurfaceClose(id, ctx);
@@ -32747,14 +32840,14 @@ function createWorkspaceDaemon(opts) {
       });
     }, opts.attentionMs ?? 1000);
     const stopHousekeeping = startHousekeeping({
-      subscriberCount: () => sockets.size + sseClients.size,
-      idleMs: () => performance.now() - lastActivity,
+      subscriberCount: () => core.sockets().size + sseClients.size,
+      idleMs: () => performance.now() - core.lastActivity(),
       touch,
       timeoutMs: timeoutS * 1000,
       onIdleClose: () => resolveDone({ code: 124, reason: "timeout", by: "timeout" })
     });
     const close = async (by, announce) => {
-      if (closed)
+      if (core.closed())
         return;
       try {
         opts.hooks?.beforeClose?.(ctx);
@@ -32762,11 +32855,10 @@ function createWorkspaceDaemon(opts) {
         process.stderr.write(`${app.name}: beforeClose failed: ${messageOf(e)}
 `);
       }
-      closed = true;
+      core.markClosed();
       stopHousekeeping();
       clearInterval(attentionTimer);
-      if (editTimer)
-        clearTimeout(editTimer);
+      core.stop();
       if (agentGraceTimer)
         clearTimeout(agentGraceTimer);
       for (const a of arrivals.values())
@@ -32802,7 +32894,7 @@ function createWorkspaceDaemon(opts) {
       await drainAndStop({
         server,
         clients: sseClients,
-        sockets,
+        sockets: core.sockets(),
         ...opts.drainGraceMs !== undefined ? { graceMs: opts.drainGraceMs } : {}
       });
       unlock();

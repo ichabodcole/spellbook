@@ -220,8 +220,12 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
     why: "the same lock removed at teardown, and only while it still carries this daemon's nonce",
   },
   "src/kit/workspace/server.ts::Bun…spawn": {
-    uses: 2,
-    why: "the file manager's reveal (`revealCommand`, an argv with no shell) and the native file picker (`pickerCommand`): both only show or choose a path; neither writes one",
+    uses: 1,
+    why: "the native file picker (`pickerCommand`, an argv with no shell): it only chooses a path; it writes none",
+  },
+  "src/kit/workspace/daemon/views.ts::Bun…spawn": {
+    uses: 1,
+    why: "the file manager's reveal (`revealCommand`, an argv with no shell; moved from server.ts at D2): it only shows a path; it writes none",
   },
   "src/kit/workspace/trash.ts::Bun…spawn": {
     uses: 1,
