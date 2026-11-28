@@ -498,6 +498,8 @@ export const DAEMON_TIERS: Record<string, number> = {
   prefs: 2,
   presence: 2,
   messages: 2,
+  // Tier 2: the watching (D4).
+  watching: 2,
 };
 
 /** The kernel: it imports no part, only tier 0. */
