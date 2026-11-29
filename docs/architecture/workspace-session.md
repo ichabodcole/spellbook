@@ -1212,7 +1212,7 @@ out of `boot()`. None of them owns a timer, so `close` is unchanged.
   ES library's types and `performance`, a global in `server.ts` too.
 - **Departures from Story Studio's map**: ours has no `@studio` guard, nested
   walks, `structureAsking`, thumbnails, `followMerge`, re-rooted offers or
-  piecewise undo, so the parts are smaller (320, 565 and 64 lines against their
+  piecewise undo, so the parts are smaller (322, 567 and 64 lines against their
   716, 1,211 and 490). Their `appWork` also holds the app's words and the
   agent's image work; ours is `pushAppAct` alone. Their `structure` hands
   `linkFollow` a whole move's fixes (`acceptFixes`); ours calls the rewriting
@@ -1235,8 +1235,10 @@ out of `boot()`. None of them owns a timer, so `close` is unchanged.
   structure's `brokenText` arrow, the redo's fresh offer) each failed the DoD
   tests; `pushAppAct`'s `history.did` dropped failed
   `history.app.server.test.ts`. Dropping `structure`'s `clearRelinkOffer()` or
-  `clearRedoBroke()`'s body fails no test (the offer is also ended by its act
-  leaving the top of the stack).
+  `clearRedoBroke()`'s body fails no test, though either is observable: an op
+  that pushes no undo entry (such as `workspace.set`) after a move that broke
+  links would leave the offer up, and a second redo that breaks nothing would
+  offer the first one's links (filed as `link-follow-test-gaps`).
 
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
