@@ -5,7 +5,7 @@ description:
   Starting and stopping the daemon and the tail move to verbs/lifecycle.ts and
   verbs/tail.ts, importing nothing verbs.ts doesn't import today.
 status: stable
-lifecycle: backlog
+lifecycle: active
 id: 01a20f86-97fd-7563-9968-df77ad20baf0
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
