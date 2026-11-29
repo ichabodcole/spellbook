@@ -16274,8 +16274,8 @@ function commandLine(argv) {
 }
 
 // src/kit/workspace/server.ts
-import { closeSync as closeSync8, existsSync as existsSync13, readFileSync as readFileSync20, statSync as statSync21, unlinkSync as unlinkSync4 } from "fs";
-import { basename as basename24, dirname as dirname28, isAbsolute as isAbsolute17, join as join28 } from "path";
+import { closeSync as closeSync8, existsSync as existsSync13, readFileSync as readFileSync21, statSync as statSync21, unlinkSync as unlinkSync4 } from "fs";
+import { basename as basename26, dirname as dirname30, isAbsolute as isAbsolute17, join as join28 } from "path";
 import { parseArgs as nodeParseArgs } from "util";
 
 // src/kit/lib/bundles.ts
@@ -17730,320 +17730,12 @@ function linesOf(text, from, to) {
   return { from: lineAt(text, from), to: lineAt(text, Math.max(from, to - 1)) };
 }
 
-// src/kit/wire/eventLog.ts
-var REPLAY_BUFFER_SIZE = 1000;
-function createEventLog(opts = {}) {
-  const bufferSize = opts.bufferSize ?? REPLAY_BUFFER_SIZE;
-  const epoch = opts.epoch;
-  const buffer = [];
-  const listeners = new Set;
-  let seq = 0;
-  return {
-    epoch,
-    emit(msg) {
-      seq += 1;
-      const frame = { id: seq, ...msg };
-      frame.id = seq;
-      if (epoch !== undefined)
-        frame.epoch = epoch;
-      buffer.push(frame);
-      if (buffer.length > bufferSize)
-        buffer.shift();
-      for (const listener of listeners)
-        listener(frame);
-      return frame;
-    },
-    subscribe(since, listener) {
-      const from = !Number.isFinite(since) || since > seq ? -1 : since;
-      for (const frame of buffer) {
-        if (frame.id > from)
-          listener(frame);
-      }
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    cursor() {
-      return seq;
-    }
-  };
-}
+// src/kit/workspace/daemon/appWork.ts
+import { readFileSync as readFileSync19 } from "fs";
 
-// src/kit/workspace/session/errors.ts
-class SessionError extends Error {
-  status;
-  choices;
-  hint;
-  constructor(message, status, choices, hint) {
-    super(message);
-    this.status = status;
-    this.choices = choices;
-    this.hint = hint;
-  }
-}
-
-class GoneError extends SessionError {
-}
-
-class UnseenChangeError extends SessionError {
-  event;
-  constructor(message, event, hint) {
-    super(message, 409, undefined, hint);
-    this.event = event;
-  }
-}
-
-// src/kit/workspace/daemon/rules.ts
-class ImageTakenError extends SessionError {
-  takenName;
-  constructor(e, takenName) {
-    super(e.message, e.status, e.choices, e.hint);
-    this.takenName = takenName;
-  }
-}
-
-class SessionLockedError extends SessionError {
-  pid;
-  constructor(sessionId, pid, lockPath) {
-    super(`session ${sessionId} is already running in another daemon (pid ${pid})`, 409, undefined, `use it: state --session ${sessionId}. If no daemon is running, the lock is stale: ${lockPath}`);
-    this.pid = pid;
-  }
-}
-var RELINK_FOLLOW_MS = 5000;
-var AGENT_CMD_FIELDS = {
-  say: { text: ["text"], optStr: ["via"] },
-  reveal: { str: ["path"] },
-  "context.add": { strs: ["paths"] },
-  "version.new": { optStr: ["doc", "label"], optNum: ["from"] },
-  activate: { optStr: ["doc"], num: ["version"] },
-  "version.delete": { optStr: ["doc"], num: ["version"] },
-  "note.add": { str: ["quote", "body"], optStr: ["doc"] },
-  notes: { optStr: ["doc"] },
-  "note.edit": { str: ["id", "body"], optStr: ["doc"] },
-  "note.reply": { str: ["id"], text: ["body"], optStr: ["doc"] },
-  "note.resolve": { str: ["id"], optStr: ["doc"], bool: ["resolved"] },
-  working: { optNum: ["seconds"] },
-  "task.create": { str: ["title"], optStr: ["detail", "parent"] },
-  "task.status": { str: ["id", "detail"] },
-  "task.done": { str: ["id"], optStr: ["outcome"] },
-  "task.cancel": { str: ["id"] },
-  diff: { optStr: ["doc"], optNum: ["context"] },
-  merge: { optStr: ["doc"] },
-  show: { optStr: ["doc", "quote", "heading"], optNum: ["hunk"] },
-  search: { str: ["query"], optNum: ["limit"] },
-  backlinks: { optStr: ["doc"] },
-  profile: { optStr: ["doc"] },
-  "image.describe": { str: ["image"], optStr: ["source", "label"] },
-  "doc.create": { str: ["dir"], optStr: ["name", "text"] },
-  "folder.create": { str: ["dir"], optStr: ["name"] },
-  "folder.add": { str: ["path"] },
-  "set.make": { str: ["path"] },
-  "bundle.create": { str: ["dir"], optStr: ["extension", "name"] },
-  duplicate: { str: ["path"] },
-  move: { str: ["path", "into"] },
-  rename: { str: ["path", "name"] },
-  import: { str: ["name", "text"], optStr: ["dir"] },
-  "workspace.set": { str: ["path"] }
-};
-function checkAgentCmd(cmd) {
-  const spec = typeof cmd.op === "string" ? AGENT_CMD_FIELDS[cmd.op] : undefined;
-  if (!spec)
-    return;
-  const bad = (field, what) => new SessionError(`${cmd.op}: ${field} must be ${what}: nothing was applied`, 400);
-  for (const f of spec.text ?? [])
-    if (typeof cmd[f] !== "string" || !cmd[f].trim())
-      throw bad(f, "non-empty text");
-  for (const f of spec.str ?? [])
-    if (typeof cmd[f] !== "string")
-      throw bad(f, "a string");
-  for (const f of spec.optStr ?? [])
-    if (cmd[f] != null && typeof cmd[f] !== "string")
-      throw bad(f, "a string when given");
-  for (const f of spec.num ?? [])
-    if (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f]))
-      throw bad(f, "a number");
-  for (const f of spec.optNum ?? [])
-    if (cmd[f] != null && (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f])))
-      throw bad(f, "a number when given");
-  for (const f of spec.bool ?? [])
-    if (typeof cmd[f] !== "boolean")
-      throw bad(f, "true or false");
-  for (const f of spec.strs ?? [])
-    if (!Array.isArray(cmd[f]) || !cmd[f].every((p) => typeof p === "string"))
-      throw bad(f, "a list of strings");
-}
-var STRUCTURE_OPS = new Set([
-  "doc.create",
-  "folder.create",
-  "folder.add",
-  "set.make",
-  "bundle.create",
-  "duplicate",
-  "move",
-  "rename",
-  "import",
-  "workspace.set"
-]);
-var isStructureOp = (m) => STRUCTURE_OPS.has(m.op);
-var AGENT_GRACE_MS = 60000;
-var LATE_EDIT_MS = 3000;
-var IMAGE_ARRIVAL_SETTLE_MS = 400;
-var AGENT_ONCE_GRACE_MS = 5 * 60000;
-var WATCH_SETTLE_MS = 60;
-var MISSING_RECHECK_MS = 400;
-var CONTEXT_CHANGED_SETTLE_MS = 400;
-var CONTEXT_CHANGED_MAX_WAIT_MS = 2000;
-var messageOf = (e) => e instanceof Error ? e.message : String(e);
-
-class PartialUndo extends GoneError {
-}
-var QUIET = Symbol("quiet");
-var findingsKey = (list) => list.map((f) => `${f.kind}:${f.count ?? ""}:${f.message}`).join(`
-`);
-var historyRefusal = (e, which = "undo") => e instanceof GoneError ? `${e.message}; it has been taken off the ${which} list.` : messageOf(e);
-var SURFACE_OPS = [
-  "open",
-  "open.doc",
-  "image.close",
-  "edit",
-  "select",
-  "history.undo",
-  "history.redo",
-  "say",
-  "activate",
-  "version.new",
-  "version.delete",
-  "note.add",
-  "note.edit",
-  "note.resolve",
-  "note.remove",
-  "task.create",
-  "task.cancel",
-  "task.remove",
-  "tasks.clear",
-  "save",
-  "revert",
-  "context.add",
-  "context.remove",
-  "fs.list",
-  "fs.same",
-  "read",
-  "diff",
-  "merge",
-  "prefs.set",
-  "reveal",
-  "reveal.version",
-  "pick",
-  "search",
-  "link.open",
-  "link.targets",
-  "link.headings",
-  "link.embeds",
-  "link.drop",
-  "link.backlinks",
-  "profile",
-  "link.check",
-  "link.graph",
-  "close",
-  "doc.close",
-  "trash.preview",
-  "trash",
-  "relink",
-  "relink.leave"
-];
-var CLIENT_OPS = [...SURFACE_OPS, ...STRUCTURE_OPS];
-
-// src/kit/workspace/daemon/core.ts
-function createCore(n) {
-  const { app, appEvents, tailRules, opts, agentListening, viewState, sendState } = n;
-  const sockets = new Set;
-  const surfaceIds = new WeakMap;
-  let surfaceSeq = 0;
-  const surfaceId = (ws) => {
-    let id = surfaceIds.get(ws);
-    if (!id) {
-      id = `s${++surfaceSeq}`;
-      surfaceIds.set(ws, id);
-    }
-    return id;
-  };
-  const log = createEventLog({ epoch: crypto.randomUUID() });
-  const sseClients = new Set;
-  let presenceShown = false;
-  let lastActivity = performance.now();
-  const touch = () => {
-    lastActivity = performance.now();
-  };
-  const send = (frame) => {
-    const s = JSON.stringify(frame);
-    for (const ws of sockets) {
-      try {
-        ws.send(s);
-      } catch {}
-    }
-  };
-  const emit = (type, fields = {}, o = {}) => {
-    const rule = tailRules.get(type);
-    if (rule === undefined)
-      throw new Error(`unknown event "${type}": kit events are fixed, and ${app.name} declares ${appEvents.size === 0 ? "none" : [...appEvents.keys()].join(", ")}`);
-    const quiet = !(o.wake ?? rule === "wake");
-    log.emit({ ...fields, type, ...quiet ? { [QUIET]: true } : {} });
-  };
-  let closed = false;
-  let editTimer = null;
-  const scheduleEditBroadcast = () => {
-    if (editTimer)
-      return;
-    editTimer = setTimeout(() => {
-      editTimer = null;
-      if (!closed)
-        broadcastState();
-    }, 250);
-  };
-  const broadcastState = () => {
-    presenceShown = agentListening();
-    const state = viewState();
-    const view = opts.appState ? JSON.stringify(state.appState) : null;
-    const frames = {};
-    for (const ws of sockets)
-      sendState(ws, state, view, frames);
-  };
-  return {
-    log,
-    sseClients,
-    send,
-    emit,
-    broadcastState,
-    scheduleEditBroadcast,
-    touch,
-    surfaceId,
-    surfaceIdOf: (ws) => surfaceIds.get(ws),
-    addSocket: (ws) => {
-      sockets.add(ws);
-    },
-    dropSocket: (ws) => {
-      sockets.delete(ws);
-    },
-    sockets: () => sockets,
-    lastActivity: () => lastActivity,
-    presenceShown: () => presenceShown,
-    markPresenceShown: () => {
-      presenceShown = agentListening();
-    },
-    closed: () => closed,
-    markClosed: () => {
-      closed = true;
-    },
-    stop() {
-      if (editTimer)
-        clearTimeout(editTimer);
-    }
-  };
-}
-
-// src/kit/workspace/daemon/imagesIn.ts
-import { basename as basename23, dirname as dirname26, extname as extname7, relative as relative18, sep as sep26 } from "path";
+// src/kit/workspace/session.ts
+import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync18 } from "fs";
+import { basename as basename22, isAbsolute as isAbsolute14, join as join25, resolve as resolve15, sep as sep25 } from "path";
 
 // src/kit/workspace/images.ts
 import { randomUUID } from "crypto";
@@ -19312,10 +19004,6 @@ function pruneThumbs(sessionDir, keep, now = Date.now()) {
   return gone;
 }
 
-// src/kit/workspace/session.ts
-import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync18 } from "fs";
-import { basename as basename22, isAbsolute as isAbsolute14, join as join25, resolve as resolve15, sep as sep25 } from "path";
-
 // src/kit/workspace/manifestMigrate.ts
 import { join as join6 } from "path";
 var PRE_MIGRATE_FILE = "manifest.pre-migrate.json";
@@ -19875,6 +19563,30 @@ async function sameFileAt(path, size, sha256, open = (p) => Bun.file(p).stream()
   for (let r = await reader.read();!r.done; r = await reader.read())
     hasher.update(r.value);
   return { exists: true, same: hasher.digest("hex") === sha256.toLowerCase() };
+}
+
+// src/kit/workspace/session/errors.ts
+class SessionError extends Error {
+  status;
+  choices;
+  hint;
+  constructor(message, status, choices, hint) {
+    super(message);
+    this.status = status;
+    this.choices = choices;
+    this.hint = hint;
+  }
+}
+
+class GoneError extends SessionError {
+}
+
+class UnseenChangeError extends SessionError {
+  event;
+  constructor(message, event, hint) {
+    super(message, 409, undefined, hint);
+    this.event = event;
+  }
 }
 
 // src/kit/workspace/session/names.ts
@@ -28851,7 +28563,332 @@ class WorkspaceSession {
   }
 }
 
+// src/kit/workspace/daemon/appWork.ts
+function createAppWork(n) {
+  const { core, session, history } = n;
+  const { broadcastState } = core;
+  const pushAppAct = (act) => {
+    const label = typeof act.label === "string" ? act.label.trim() : "";
+    if (!label)
+      throw new SessionError("history.push: an act needs a label", 400);
+    if (typeof act.undo !== "function")
+      throw new SessionError("history.push: an act needs an undo", 400);
+    const creates = (act.creates ?? []).map((c) => {
+      try {
+        return {
+          path: c.path,
+          dir: c.dir,
+          unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync19(c.path, "utf8"))
+        };
+      } catch {
+        throw new SessionError(`history.push: ${session.places.display(c.path)} is not there`, 400);
+      }
+    });
+    history.did({
+      label,
+      inverse: {
+        kind: "app",
+        label,
+        undo: act.undo,
+        ...act.redo && creates.length === 0 ? { redo: act.redo } : {},
+        ...creates.length > 0 ? { creates } : {}
+      }
+    });
+    broadcastState();
+  };
+  return { pushAppAct };
+}
+
+// src/kit/wire/eventLog.ts
+var REPLAY_BUFFER_SIZE = 1000;
+function createEventLog(opts = {}) {
+  const bufferSize = opts.bufferSize ?? REPLAY_BUFFER_SIZE;
+  const epoch = opts.epoch;
+  const buffer = [];
+  const listeners = new Set;
+  let seq = 0;
+  return {
+    epoch,
+    emit(msg) {
+      seq += 1;
+      const frame = { id: seq, ...msg };
+      frame.id = seq;
+      if (epoch !== undefined)
+        frame.epoch = epoch;
+      buffer.push(frame);
+      if (buffer.length > bufferSize)
+        buffer.shift();
+      for (const listener of listeners)
+        listener(frame);
+      return frame;
+    },
+    subscribe(since, listener) {
+      const from = !Number.isFinite(since) || since > seq ? -1 : since;
+      for (const frame of buffer) {
+        if (frame.id > from)
+          listener(frame);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    cursor() {
+      return seq;
+    }
+  };
+}
+
+// src/kit/workspace/daemon/rules.ts
+class ImageTakenError extends SessionError {
+  takenName;
+  constructor(e, takenName) {
+    super(e.message, e.status, e.choices, e.hint);
+    this.takenName = takenName;
+  }
+}
+
+class SessionLockedError extends SessionError {
+  pid;
+  constructor(sessionId, pid, lockPath) {
+    super(`session ${sessionId} is already running in another daemon (pid ${pid})`, 409, undefined, `use it: state --session ${sessionId}. If no daemon is running, the lock is stale: ${lockPath}`);
+    this.pid = pid;
+  }
+}
+var RELINK_FOLLOW_MS = 5000;
+var AGENT_CMD_FIELDS = {
+  say: { text: ["text"], optStr: ["via"] },
+  reveal: { str: ["path"] },
+  "context.add": { strs: ["paths"] },
+  "version.new": { optStr: ["doc", "label"], optNum: ["from"] },
+  activate: { optStr: ["doc"], num: ["version"] },
+  "version.delete": { optStr: ["doc"], num: ["version"] },
+  "note.add": { str: ["quote", "body"], optStr: ["doc"] },
+  notes: { optStr: ["doc"] },
+  "note.edit": { str: ["id", "body"], optStr: ["doc"] },
+  "note.reply": { str: ["id"], text: ["body"], optStr: ["doc"] },
+  "note.resolve": { str: ["id"], optStr: ["doc"], bool: ["resolved"] },
+  working: { optNum: ["seconds"] },
+  "task.create": { str: ["title"], optStr: ["detail", "parent"] },
+  "task.status": { str: ["id", "detail"] },
+  "task.done": { str: ["id"], optStr: ["outcome"] },
+  "task.cancel": { str: ["id"] },
+  diff: { optStr: ["doc"], optNum: ["context"] },
+  merge: { optStr: ["doc"] },
+  show: { optStr: ["doc", "quote", "heading"], optNum: ["hunk"] },
+  search: { str: ["query"], optNum: ["limit"] },
+  backlinks: { optStr: ["doc"] },
+  profile: { optStr: ["doc"] },
+  "image.describe": { str: ["image"], optStr: ["source", "label"] },
+  "doc.create": { str: ["dir"], optStr: ["name", "text"] },
+  "folder.create": { str: ["dir"], optStr: ["name"] },
+  "folder.add": { str: ["path"] },
+  "set.make": { str: ["path"] },
+  "bundle.create": { str: ["dir"], optStr: ["extension", "name"] },
+  duplicate: { str: ["path"] },
+  move: { str: ["path", "into"] },
+  rename: { str: ["path", "name"] },
+  import: { str: ["name", "text"], optStr: ["dir"] },
+  "workspace.set": { str: ["path"] }
+};
+function checkAgentCmd(cmd) {
+  const spec = typeof cmd.op === "string" ? AGENT_CMD_FIELDS[cmd.op] : undefined;
+  if (!spec)
+    return;
+  const bad = (field, what) => new SessionError(`${cmd.op}: ${field} must be ${what}: nothing was applied`, 400);
+  for (const f of spec.text ?? [])
+    if (typeof cmd[f] !== "string" || !cmd[f].trim())
+      throw bad(f, "non-empty text");
+  for (const f of spec.str ?? [])
+    if (typeof cmd[f] !== "string")
+      throw bad(f, "a string");
+  for (const f of spec.optStr ?? [])
+    if (cmd[f] != null && typeof cmd[f] !== "string")
+      throw bad(f, "a string when given");
+  for (const f of spec.num ?? [])
+    if (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f]))
+      throw bad(f, "a number");
+  for (const f of spec.optNum ?? [])
+    if (cmd[f] != null && (typeof cmd[f] !== "number" || !Number.isFinite(cmd[f])))
+      throw bad(f, "a number when given");
+  for (const f of spec.bool ?? [])
+    if (typeof cmd[f] !== "boolean")
+      throw bad(f, "true or false");
+  for (const f of spec.strs ?? [])
+    if (!Array.isArray(cmd[f]) || !cmd[f].every((p) => typeof p === "string"))
+      throw bad(f, "a list of strings");
+}
+var STRUCTURE_OPS = new Set([
+  "doc.create",
+  "folder.create",
+  "folder.add",
+  "set.make",
+  "bundle.create",
+  "duplicate",
+  "move",
+  "rename",
+  "import",
+  "workspace.set"
+]);
+var isStructureOp = (m) => STRUCTURE_OPS.has(m.op);
+var AGENT_GRACE_MS = 60000;
+var LATE_EDIT_MS = 3000;
+var IMAGE_ARRIVAL_SETTLE_MS = 400;
+var AGENT_ONCE_GRACE_MS = 5 * 60000;
+var WATCH_SETTLE_MS = 60;
+var MISSING_RECHECK_MS = 400;
+var CONTEXT_CHANGED_SETTLE_MS = 400;
+var CONTEXT_CHANGED_MAX_WAIT_MS = 2000;
+var messageOf = (e) => e instanceof Error ? e.message : String(e);
+
+class PartialUndo extends GoneError {
+}
+var QUIET = Symbol("quiet");
+var findingsKey = (list) => list.map((f) => `${f.kind}:${f.count ?? ""}:${f.message}`).join(`
+`);
+var historyRefusal = (e, which = "undo") => e instanceof GoneError ? `${e.message}; it has been taken off the ${which} list.` : messageOf(e);
+var SURFACE_OPS = [
+  "open",
+  "open.doc",
+  "image.close",
+  "edit",
+  "select",
+  "history.undo",
+  "history.redo",
+  "say",
+  "activate",
+  "version.new",
+  "version.delete",
+  "note.add",
+  "note.edit",
+  "note.resolve",
+  "note.remove",
+  "task.create",
+  "task.cancel",
+  "task.remove",
+  "tasks.clear",
+  "save",
+  "revert",
+  "context.add",
+  "context.remove",
+  "fs.list",
+  "fs.same",
+  "read",
+  "diff",
+  "merge",
+  "prefs.set",
+  "reveal",
+  "reveal.version",
+  "pick",
+  "search",
+  "link.open",
+  "link.targets",
+  "link.headings",
+  "link.embeds",
+  "link.drop",
+  "link.backlinks",
+  "profile",
+  "link.check",
+  "link.graph",
+  "close",
+  "doc.close",
+  "trash.preview",
+  "trash",
+  "relink",
+  "relink.leave"
+];
+var CLIENT_OPS = [...SURFACE_OPS, ...STRUCTURE_OPS];
+
+// src/kit/workspace/daemon/core.ts
+function createCore(n) {
+  const { app, appEvents, tailRules, opts, agentListening, viewState, sendState } = n;
+  const sockets = new Set;
+  const surfaceIds = new WeakMap;
+  let surfaceSeq = 0;
+  const surfaceId = (ws) => {
+    let id = surfaceIds.get(ws);
+    if (!id) {
+      id = `s${++surfaceSeq}`;
+      surfaceIds.set(ws, id);
+    }
+    return id;
+  };
+  const log = createEventLog({ epoch: crypto.randomUUID() });
+  const sseClients = new Set;
+  let presenceShown = false;
+  let lastActivity = performance.now();
+  const touch = () => {
+    lastActivity = performance.now();
+  };
+  const send = (frame) => {
+    const s = JSON.stringify(frame);
+    for (const ws of sockets) {
+      try {
+        ws.send(s);
+      } catch {}
+    }
+  };
+  const emit = (type, fields = {}, o = {}) => {
+    const rule = tailRules.get(type);
+    if (rule === undefined)
+      throw new Error(`unknown event "${type}": kit events are fixed, and ${app.name} declares ${appEvents.size === 0 ? "none" : [...appEvents.keys()].join(", ")}`);
+    const quiet = !(o.wake ?? rule === "wake");
+    log.emit({ ...fields, type, ...quiet ? { [QUIET]: true } : {} });
+  };
+  let closed = false;
+  let editTimer = null;
+  const scheduleEditBroadcast = () => {
+    if (editTimer)
+      return;
+    editTimer = setTimeout(() => {
+      editTimer = null;
+      if (!closed)
+        broadcastState();
+    }, 250);
+  };
+  const broadcastState = () => {
+    presenceShown = agentListening();
+    const state = viewState();
+    const view = opts.appState ? JSON.stringify(state.appState) : null;
+    const frames = {};
+    for (const ws of sockets)
+      sendState(ws, state, view, frames);
+  };
+  return {
+    log,
+    sseClients,
+    send,
+    emit,
+    broadcastState,
+    scheduleEditBroadcast,
+    touch,
+    surfaceId,
+    surfaceIdOf: (ws) => surfaceIds.get(ws),
+    addSocket: (ws) => {
+      sockets.add(ws);
+    },
+    dropSocket: (ws) => {
+      sockets.delete(ws);
+    },
+    sockets: () => sockets,
+    lastActivity: () => lastActivity,
+    presenceShown: () => presenceShown,
+    markPresenceShown: () => {
+      presenceShown = agentListening();
+    },
+    closed: () => closed,
+    markClosed: () => {
+      closed = true;
+    },
+    stop() {
+      if (editTimer)
+        clearTimeout(editTimer);
+    }
+  };
+}
+
 // src/kit/workspace/daemon/imagesIn.ts
+import { basename as basename23, dirname as dirname26, extname as extname7, relative as relative18, sep as sep26 } from "path";
 function createImagesIn(n) {
   const { core, session, opts, history, announce, readPrefs, syncWatchers, trash } = n;
   const { emit, broadcastState } = core;
@@ -29212,6 +29249,485 @@ function expandHome(p) {
   if (p.startsWith("~/"))
     return join26(homeDir(), p.slice(2));
   return resolve16(p);
+}
+
+// src/kit/workspace/daemon/linkFollow.ts
+import { basename as basename24, dirname as dirname27 } from "path";
+
+// src/kit/workspace/history.ts
+class FollowError extends Error {
+  follow;
+  constructor(message, follow) {
+    super(message);
+    this.follow = follow;
+    this.name = "FollowError";
+  }
+}
+function reverseLinkEdits(edits) {
+  return edits.map((e) => ({
+    at: e.was,
+    was: e.at,
+    swaps: e.swaps.map(([a, b]) => [b, a])
+  }));
+}
+var base = (p) => p.split("/").pop() ?? p;
+var parent = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || "/";
+function planInverse(op, after) {
+  const fromName = (p) => after.names?.from ?? base(p ?? "");
+  const toName = (p) => after.names?.to ?? base(p ?? "");
+  switch (op.op) {
+    case "doc.create":
+      return {
+        label: `created ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: false }
+      };
+    case "folder.create":
+      return {
+        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true }
+      };
+    case "folder.add":
+      return {
+        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true }
+      };
+    case "set.make":
+      return after.inverse ? { label: after.inverse.label, inverse: after.inverse } : null;
+    case "import":
+      return {
+        label: `copied in ${base(after.path ?? "")}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: false }
+      };
+    case "bundle.create":
+      if (after.hash === undefined)
+        return null;
+      return {
+        label: `created ${toName(after.path)}`,
+        inverse: { kind: "delete", path: after.path ?? "", dir: true, unchanged: after.hash }
+      };
+    case "duplicate":
+      if (after.hash === undefined)
+        return null;
+      return {
+        label: `duplicated ${fromName(after.from)} as ${toName(after.path)}`,
+        inverse: {
+          kind: "delete",
+          path: after.path ?? "",
+          dir: after.dir === true,
+          unchanged: after.hash
+        }
+      };
+    case "workspace.set":
+      return null;
+    case "move": {
+      if (after.path === undefined || after.from === undefined)
+        return null;
+      return {
+        label: `moved ${fromName(after.from)} into ${base(parent(after.path))}`,
+        inverse: { kind: "move", path: after.path, into: parent(after.from) }
+      };
+    }
+    case "rename": {
+      if (after.path === undefined || after.from === undefined)
+        return null;
+      return {
+        label: `renamed ${fromName(after.from)} to ${toName(after.path)}`,
+        inverse: {
+          kind: "rename",
+          path: after.path,
+          name: base(after.from),
+          ...after.title ? { title: { ...after.title.from !== undefined ? { to: after.title.from } : {} } } : {}
+        }
+      };
+    }
+  }
+}
+function deletesOf(act) {
+  const inv = act?.inverse;
+  if (inv?.kind === "delete")
+    return { path: inv.path, dir: inv.dir };
+  if (inv?.kind !== "app" || !inv.creates || inv.creates.length === 0)
+    return;
+  const [first, ...rest] = inv.creates;
+  return {
+    path: first.path,
+    dir: first.dir,
+    ...rest.length > 0 ? { also: rest.map((c) => c.path) } : {}
+  };
+}
+
+class History {
+  undos = [];
+  redos = [];
+  did(act) {
+    if (!act)
+      return;
+    this.undos.push(act);
+    this.redos = [];
+  }
+  peekUndo() {
+    return this.undos[this.undos.length - 1] ?? null;
+  }
+  peekRedo() {
+    return this.redos[this.redos.length - 1] ?? null;
+  }
+  tookUndo(redo) {
+    const act = this.undos.pop();
+    if (!act)
+      return;
+    if (redo)
+      this.redos.push(redo);
+  }
+  tookRedo(undo) {
+    const act = this.redos.pop();
+    if (!act)
+      return;
+    if (undo)
+      this.undos.push(undo);
+  }
+  dropUndo() {
+    return this.undos.pop() ?? null;
+  }
+  dropRedo() {
+    return this.redos.pop() ?? null;
+  }
+  view() {
+    const undo = this.peekUndo();
+    const redo = this.peekRedo();
+    const deletes = deletesOf(undo);
+    return {
+      canUndo: undo !== null,
+      canRedo: redo !== null,
+      ...undo ? { undoLabel: undo.label } : {},
+      ...redo ? { redoLabel: redo.label } : {},
+      ...deletes ? { undoDeletes: deletes } : {}
+    };
+  }
+  depth() {
+    return { undo: this.undos.length, redo: this.redos.length };
+  }
+}
+
+// src/kit/workspace/daemon/linkFollow.ts
+function createLinkFollow(n) {
+  const {
+    core,
+    session,
+    opts,
+    app,
+    ctx,
+    history,
+    announce,
+    handleFileEvent,
+    trash,
+    isBundleRoot,
+    nameOf,
+    renamedNames
+  } = n;
+  const { send, broadcastState } = core;
+  const { trashMade } = trash;
+  let relinkOffer = null;
+  const relinkView = () => {
+    const o = relinkOffer;
+    if (!o || history.peekUndo() !== o.act)
+      return null;
+    return {
+      what: o.what,
+      by: o.by,
+      count: o.fixes.reduce((n, d) => n + d.fixes.length, 0),
+      docs: o.fixes.map((d) => ({
+        path: d.path,
+        shown: d.noun ? session.documents.itemName(dirname27(d.path)) : session.places.display(d.path),
+        fixes: d.fixes,
+        ...d.noun ? { noun: d.noun } : {}
+      })),
+      wiki: o.wiki.map((w) => ({ ...w, shown: session.places.display(w.path) }))
+    };
+  };
+  const clearRelinkOffer = () => {
+    relinkOffer = null;
+  };
+  const setRelinkOffer = (o) => {
+    relinkOffer = o;
+  };
+  const carriesLinks = (inv) => inv.kind === "move" || inv.kind === "rename" || inv.kind === "app";
+  const carryLinks = (inv, back, what) => {
+    if (inv.kind === "move" || inv.kind === "rename")
+      inv.links = back;
+    else if (inv.kind === "app")
+      inv.links = { edits: back, what };
+  };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const points = (n) => n === 1 ? "points" : "point";
+  const linkCount = (fixes) => fixes.reduce((n, d) => n + d.fixes.length, 0);
+  const brokenText = (fixes, wiki, what) => fixes.length === 0 ? `${plural(wiki.length, "wiki link")} still ${points(wiki.length)} at where ${what} was, and cannot be updated: ${wiki.length === 1 ? "it names" : "they name"} a page, not a path.` : `${plural(linkCount(fixes), "link")} in ${linkPlacesText(fixes)} still ${points(linkCount(fixes))} at where ${what} was${wiki.length > 0 ? `, and ${plural(wiki.length, "wiki link")} it can't update` : ""}.`;
+  const wikiNote = (wiki, what) => wiki.length > 0 ? ` ${plural(wiki.length, "wiki link")} still ${points(wiki.length)} at where ${what} was, and cannot be updated.` : "";
+  const brokenFact = (fixes, wiki) => ({
+    count: linkCount(fixes),
+    docs: fixes.map((d) => ({
+      path: d.path,
+      ...d.noun ? { noun: d.noun } : {},
+      links: d.fixes.map(fixFact)
+    })),
+    ...wiki.length > 0 ? { wiki } : {},
+    hint: fixes.length > 0 ? "`relink` updates them all in one act (one undo); the human may update or leave them from the context sidebar. Left, the link check lists them. Wiki links are never rewritten." : "Wiki links name a page, not a path, and are never rewritten; the link check lists them."
+  });
+  const fixFact = (f) => ({
+    line: f.line,
+    ...f.id !== undefined ? { id: f.id } : {},
+    from: f.from,
+    to: f.to
+  });
+  const linkEditsOf = (fixes) => fixes.map((d) => ({
+    at: d.path,
+    was: d.was,
+    swaps: [...new Map(d.fixes.map((f) => [f.from, f.to])).entries()]
+  }));
+  const applyLinkEdits = (edits, what) => {
+    const held = opts.hooks?.rewriteHeld;
+    const done = session.relinkOnMove.rewriteLinks(edits.map((e) => ({ path: e.at, swaps: e.swaps })), held ? { held: (doc, swaps) => held(doc, swaps, ctx) } : {});
+    for (const ev of done.events)
+      handleFileEvent(ev);
+    for (const t of done.texts) {
+      const original = session.views.doc(t.doc).original;
+      const rev = followRewrite(t, edits.find((e) => e.at === original)?.swaps ?? [], what);
+      send({
+        op: "version.text",
+        doc: t.doc,
+        version: t.version,
+        text: t.text,
+        origin: "remote",
+        rev
+      });
+    }
+    return done;
+  };
+  const linkFollow = new Map;
+  let textRev = 0;
+  const followRewrite = (t, swaps, what) => {
+    const rev = ++textRev;
+    const prev = linkFollow.get(t.doc);
+    const stacked = prev && prev.version === t.version && prev.post === t.was && performance.now() - prev.at < RELINK_FOLLOW_MS;
+    const next = new Map(swaps);
+    if (stacked)
+      for (const [a, b] of prev.swaps) {
+        const c = next.get(b) ?? b;
+        if (a !== c)
+          next.set(a, c);
+        else
+          next.delete(a);
+      }
+    linkFollow.set(t.doc, {
+      version: t.version,
+      rev,
+      pre: stacked ? prev.pre : t.was,
+      post: t.text,
+      swaps: next,
+      what,
+      at: performance.now()
+    });
+    return rev;
+  };
+  const forgetRewrite = (slug) => linkFollow.delete(slug);
+  const followedEdit = (slug, version, text, base) => {
+    const f = linkFollow.get(slug);
+    if (!f)
+      return { text, rev: null };
+    if (f.version !== version || performance.now() - f.at >= RELINK_FOLLOW_MS) {
+      linkFollow.delete(slug);
+      return { text, rev: null };
+    }
+    if ((base ?? 0) >= f.rev) {
+      linkFollow.delete(slug);
+      return { text, rev: null };
+    }
+    const rebased = rebaseLines(f.pre, f.post, text, f.swaps);
+    const rev = ++textRev;
+    linkFollow.set(slug, { ...f, rev, pre: text, post: rebased.text });
+    if (rebased.kept.length > 0) {
+      const d = session.views.doc(slug);
+      const lines = [...new Set(rebased.kept.map((k) => k.line))].join(", ");
+      announce(`An edit to ${session.places.display(d.original)} typed over its old text kept ${plural(rebased.kept.length, "link")} to where ${f.what} was (line ${lines}); the link check lists ${rebased.kept.length === 1 ? "it" : "them"}.`, { fact: "relink.kept", doc: slug, path: d.original, links: rebased.kept });
+    }
+    return { text: rebased.text, rev };
+  };
+  const linksDone = (done) => `${plural(done.count, "link")} in ${linkPlacesText(done.docs)}${done.skipped.length > 0 ? ` (left ${done.skipped.map((x) => `${session.places.display(x.path)}: ${x.reason}`).join("; ")})` : ""}`;
+  const linksFactOf = (done, fixes) => ({
+    count: done.count,
+    docs: done.docs.map((d) => ({
+      path: d.path,
+      ...d.noun ? { noun: d.noun } : {},
+      links: (fixes.find((f) => f.path === d.path)?.fixes ?? []).map(fixFact)
+    })),
+    ...done.skipped.length > 0 ? { skipped: done.skipped } : {}
+  });
+  const relink = (by) => {
+    const offer = relinkOffer;
+    relinkOffer = null;
+    if (!offer || history.peekUndo() !== offer.act)
+      throw new SessionError("no links to update: the offer lasts until the next change to the context's shape (a move, a rename, an undo). Run `link-check` for what is broken now", 409);
+    const inverse = offer.act.inverse;
+    if (!carriesLinks(inverse))
+      throw new SessionError("no links to update", 409);
+    const edits = linkEditsOf(offer.fixes);
+    const done = applyLinkEdits(edits, offer.what);
+    carryLinks(inverse, reverseLinkEdits(edits), offer.what);
+    offer.act.label += `, updating ${plural(done.count, "link")}`;
+    const who = by === "agent" ? "Agent" : "You";
+    const fact = linksFactOf(done, offer.fixes);
+    announce(`${who} updated ${linksDone(done)} to follow ${offer.what}.`, {
+      fact: "relink",
+      by,
+      ...fact
+    });
+    broadcastState();
+    return fact;
+  };
+  let linkNote = "";
+  let redoBroke = null;
+  const redoBrokeNow = () => redoBroke;
+  const clearLinkNote = () => {
+    linkNote = "";
+  };
+  const clearRedoBroke = () => {
+    redoBroke = null;
+  };
+  const followLinks = (edits, what) => {
+    const done = applyLinkEdits(edits, what);
+    linkNote = ` Links: ${linksDone(done)} followed it.`;
+    return { back: reverseLinkEdits(edits), label: `, with ${plural(done.count, "link")}` };
+  };
+  const noteRedoBroke = (m, dir) => {
+    if (dir !== "redo")
+      return;
+    const fixes = m.links ?? [];
+    const wiki = m.wiki ?? [];
+    if (fixes.length === 0 && wiki.length === 0)
+      return;
+    const what = basename24(m.from);
+    redoBroke = { fixes, wiki, what };
+    linkNote = ` ${brokenText(fixes, wiki, what)}`;
+  };
+  const runFollow = (f) => {
+    try {
+      return f();
+    } catch (e) {
+      linkNote += ` ${app.title ?? app.name} could not follow it: ${messageOf(e)}.`;
+      return e instanceof FollowError ? e.follow : undefined;
+    }
+  };
+  const withoutLinkCount = (label) => label.replace(/, (?:updating|with) \d+ links?$/, "");
+  const applyInverse = async (inv, dir = "undo") => {
+    switch (inv.kind) {
+      case "move": {
+        const m = session.structure.move(inv.path, inv.into, {
+          back: true,
+          links: !inv.links && dir === "redo"
+        });
+        noteRedoBroke(m, dir);
+        const what = nameOf(m.path);
+        const links = inv.links ? followLinks(inv.links, what) : null;
+        const follow = inv.follow ? runFollow(inv.follow) : undefined;
+        return {
+          label: `moved ${what} back into ${basename24(dirname27(m.path))}${links?.label ?? ""}`,
+          inverse: {
+            kind: "move",
+            path: m.path,
+            into: dirname27(m.from),
+            ...links ? { links: links.back } : {},
+            ...follow ? { follow } : {}
+          }
+        };
+      }
+      case "rename": {
+        const m = session.structure.rename(inv.path, inv.name, {
+          links: !inv.links && dir === "redo",
+          ...inv.title ? { title: inv.title.to ?? null } : {}
+        });
+        noteRedoBroke(m, dir);
+        const n = isBundleRoot(m.path) ? renamedNames(m) : { from: basename24(m.from), to: basename24(m.path) };
+        const links = inv.links ? followLinks(inv.links, n.from) : null;
+        const follow = inv.follow ? runFollow(inv.follow) : undefined;
+        return {
+          label: `renamed ${n.from} back to ${n.to}${links?.label ?? ""}`,
+          inverse: {
+            kind: "rename",
+            path: m.path,
+            name: basename24(m.from),
+            ...links ? { links: links.back } : {},
+            ...follow ? { follow } : {},
+            ...m.title ? { title: m.title.from !== undefined ? { to: m.title.from } : {} } : {}
+          }
+        };
+      }
+      case "delete": {
+        if (inv.unchanged === undefined) {
+          session.relinkOnMove.removeCreated(inv.path, inv.dir);
+          return null;
+        }
+        session.imageImport.unchangedOrDie(inv.path, inv.unchanged);
+        await trashMade(inv.path);
+        return null;
+      }
+      case "app": {
+        const made = inv.creates ?? [];
+        for (const c of made)
+          session.imageImport.unchangedOrDie(c.path, c.unchanged);
+        if (made.length > 0 && trash.trashing())
+          throw new SessionError("a move to the Trash is already running", 409);
+        await inv.undo();
+        const links = inv.links ? followLinks(inv.links.edits, inv.links.what) : null;
+        if (links)
+          redoBroke = null;
+        const gone = [];
+        for (const c of made) {
+          try {
+            session.imageImport.unchangedOrDie(c.path, c.unchanged);
+            await trashMade(c.path);
+            gone.push(c.path);
+          } catch (e) {
+            const left = made.filter((m) => !gone.includes(m.path));
+            throw new PartialUndo(`undoing "${inv.label}" was done only in part: ${gone.length > 0 ? `${gone.map((p) => session.places.display(p)).join(", ")} went to the Trash, but ` : ""}${left.map((m) => session.places.display(m.path)).join(", ")} did not (${messageOf(e)}), and ${left.length === 1 ? "stays" : "stay"} where ${left.length === 1 ? "it is" : "they are"}`, 409);
+          }
+        }
+        return inv.redo && made.length === 0 ? {
+          label: `${inv.label}${links?.label ?? ""}`,
+          inverse: {
+            kind: "app",
+            label: inv.label,
+            undo: inv.redo,
+            redo: inv.undo,
+            ...links && inv.links ? { links: { edits: links.back, what: inv.links.what } } : {}
+          }
+        } : null;
+      }
+    }
+  };
+  return {
+    relinkView,
+    clearRelinkOffer,
+    setRelinkOffer,
+    carriesLinks,
+    carryLinks,
+    plural,
+    brokenText,
+    wikiNote,
+    brokenFact,
+    linkEditsOf,
+    applyLinkEdits,
+    forgetRewrite,
+    followedEdit,
+    linksDone,
+    linksFactOf,
+    relink,
+    linkNote: () => linkNote,
+    clearLinkNote,
+    clearRedoBroke,
+    redoBrokeNow,
+    noteRedoBroke,
+    withoutLinkCount,
+    applyInverse
+  };
 }
 
 // src/kit/workspace/messageParts.ts
@@ -29773,7 +30289,7 @@ function createPicker(n) {
 }
 
 // src/kit/workspace/daemon/prefs.ts
-import { readFileSync as readFileSync19 } from "fs";
+import { readFileSync as readFileSync20 } from "fs";
 function createPrefs(n) {
   const { core, prefsFile } = n;
   const PREF_KEY = /^[a-z][a-z0-9:._-]{0,63}$/;
@@ -29782,7 +30298,7 @@ function createPrefs(n) {
   const readPrefs = () => {
     const out = {};
     try {
-      const raw = JSON.parse(readFileSync19(prefsFile, "utf8"));
+      const raw = JSON.parse(readFileSync20(prefsFile, "utf8"));
       if (raw && typeof raw === "object" && !Array.isArray(raw)) {
         for (const [k, v] of Object.entries(raw))
           if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX)
@@ -30007,6 +30523,211 @@ function createSaving(n) {
   };
 }
 
+// src/kit/workspace/daemon/structure.ts
+import { basename as basename25, dirname as dirname28 } from "path";
+function createStructure(n) {
+  const {
+    core,
+    session,
+    opts,
+    app,
+    ctx,
+    history,
+    announce,
+    syncWatchers,
+    noteRedoBroke,
+    clearRelinkOffer,
+    setRelinkOffer,
+    carriesLinks,
+    carryLinks,
+    linkEditsOf,
+    applyLinkEdits,
+    plural,
+    linksDone,
+    linksFactOf,
+    wikiNote,
+    brokenText,
+    brokenFact
+  } = n;
+  const { send, broadcastState } = core;
+  const isBundleRoot = (p) => bundleOf(p)?.inner === "";
+  const nameOf = (p, title) => isBundleRoot(p) ? title ? bundleDisplayName(basename25(p), title.was) : session.documents.itemName(p) : basename25(p);
+  const named = (p, name) => {
+    const type = isBundleRoot(p) ? bundleTypeOf(p) : null;
+    return type ? `the ${type.label} ${name ?? nameOf(p)}` : session.places.display(p);
+  };
+  const placeOf = (p, word = "in") => session.places.isWorkspace(dirname28(p)) ? `${word} the workspace` : `${word} ${session.places.display(dirname28(p))}`;
+  const renamedNames = (m) => {
+    const before = m.title ? m.title.from : session.documents.bundleTitleAt(m.path);
+    const after = m.title ? m.title.to : session.documents.bundleTitleAt(m.path);
+    return {
+      from: nameOf(m.from, { was: before }),
+      to: nameOf(m.path, { was: after })
+    };
+  };
+  const setMakeInverse = (from, at) => {
+    let now = at;
+    const undo = () => {
+      now = session.sets.unmakeSet(now).path;
+    };
+    const redo = () => {
+      const m = session.sets.makeSet(now, { links: true });
+      now = m.path;
+      noteRedoBroke(m, "redo");
+    };
+    return { kind: "app", label: `turned ${basename25(from)} into a set`, undo, redo };
+  };
+  const structure = (op, by) => {
+    const who = by === "agent" ? "Agent" : "You";
+    const shown = (p) => session.places.display(p);
+    let r;
+    let text;
+    let fixes = [];
+    let wiki = [];
+    let hash;
+    let names;
+    let madeSet = false;
+    let own;
+    switch (op.op) {
+      case "doc.create":
+        r = session.structure.createDoc(op.dir, op.name, {
+          ...typeof op.text === "string" ? { text: op.text } : {},
+          ...op.free === true ? { free: true } : {}
+        });
+        text = `${who} created ${shown(r.path)}.`;
+        break;
+      case "folder.create":
+        r = session.structure.createFolder(op.dir, op.name);
+        madeSet = session.context.some((e) => e.root === r.path);
+        text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path)}.`;
+        break;
+      case "folder.add":
+        r = session.sets.addFolder(op.path);
+        madeSet = r.set === true;
+        text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path)}.`;
+        break;
+      case "set.make": {
+        const { links, wiki: w, ...m } = session.sets.makeSet(op.path, { links: true });
+        fixes = links ?? [];
+        wiki = w ?? [];
+        r = m;
+        text = `${who} turned ${basename25(m.from)} into a set: ${shown(m.folder)}.`;
+        own = { inverse: setMakeInverse(m.from, m.path) };
+        break;
+      }
+      case "bundle.create": {
+        const { hash: h, ...made } = session.structure.createBundle(op.dir, op.extension, op.name);
+        hash = h;
+        r = made;
+        names = { to: nameOf(made.path) };
+        text = `${who} created ${named(made.path)} ${placeOf(made.path)}.`;
+        break;
+      }
+      case "duplicate": {
+        const { hash: h, dir, ...made } = session.structure.duplicate(op.path);
+        hash = h;
+        r = made;
+        if (dir) {
+          names = { from: nameOf(made.from), to: nameOf(made.path) };
+          text = `${who} duplicated ${named(made.from)} as ${names.to}.`;
+          r = { ...made, dir };
+        } else
+          text = `${who} duplicated ${shown(made.from)} as ${shown(made.path)}.`;
+        break;
+      }
+      case "move": {
+        const { links, wiki: w, ...m } = session.structure.move(op.path, op.into, { links: true });
+        fixes = links ?? [];
+        wiki = w ?? [];
+        r = m;
+        if (isBundleRoot(m.path)) {
+          names = { from: nameOf(m.path), to: nameOf(m.path) };
+          text = `${who} moved ${named(m.path)} ${placeOf(m.path, "to")}.`;
+        } else {
+          const where = session.places.isWorkspace(dirname28(m.path)) ? "the workspace" : shown(m.path);
+          text = `${who} moved ${shown(m.from)} to ${where}${m.sidecar ? ", with its description" : ""}.`;
+        }
+        break;
+      }
+      case "rename": {
+        const {
+          seeded,
+          links,
+          wiki: w,
+          ...m
+        } = session.structure.rename(op.path, op.name, {
+          links: true
+        });
+        fixes = links ?? [];
+        wiki = w ?? [];
+        r = m;
+        if (seeded)
+          send({ op: "version.text", ...seeded, origin: "remote" });
+        if (isBundleRoot(m.path)) {
+          names = renamedNames(m);
+          text = `${who} renamed ${named(m.from, names.from)} to ${names.to}.`;
+        } else
+          text = `${who} renamed ${shown(m.from)} to ${shown(m.path)}${m.sidecar ? ", with its description" : ""}.`;
+        break;
+      }
+      case "import":
+        r = session.structure.importText(op.name, op.text, op.dir);
+        text = `${who} copied ${op.name} in as ${shown(r.path)}.`;
+        break;
+      case "workspace.set":
+        r = session.workspacePart.setWorkspace(op.path);
+        text = `${who} set the workspace to ${shown(r.path)}.`;
+        break;
+    }
+    syncWatchers();
+    clearRelinkOffer();
+    let follow;
+    let followNote = "";
+    if ((op.op === "move" || op.op === "rename") && r.from !== r.path && opts.hooks?.followMove)
+      try {
+        follow = opts.hooks.followMove({ op: op.op, from: r.from, to: r.path, by }, ctx);
+      } catch (e) {
+        if (e instanceof FollowError)
+          follow = e.follow;
+        followNote = ` ${app.title ?? app.name} could not follow it: ${messageOf(e)}.`;
+      }
+    const act = planInverse(op, {
+      ...r,
+      ...hash !== undefined ? { hash } : {},
+      ...names ? { names } : {},
+      ...madeSet ? { set: true } : {},
+      ...own ? { inverse: own.inverse } : {}
+    });
+    if (follow && (act?.inverse.kind === "move" || act?.inverse.kind === "rename"))
+      act.inverse.follow = follow;
+    let linkFact = {};
+    if ((fixes.length > 0 || wiki.length > 0) && act && carriesLinks(act.inverse)) {
+      const what = names?.from ?? basename25(r.from);
+      if (fixes.length > 0 && "updateLinks" in op && op.updateLinks) {
+        const edits = linkEditsOf(fixes);
+        const done = applyLinkEdits(edits, what);
+        carryLinks(act.inverse, reverseLinkEdits(edits), what);
+        act.label += `, updating ${plural(done.count, "link")}`;
+        text = `${text.slice(0, -1)}, updating ${linksDone(done)}.${wikiNote(wiki, what)}`;
+        linkFact = {
+          links: linksFactOf(done, fixes),
+          ...wiki.length > 0 ? { broken: brokenFact([], wiki) } : {}
+        };
+      } else {
+        if (fixes.length > 0)
+          setRelinkOffer({ act, fixes, wiki, what, by });
+        text += ` ${brokenText(fixes, wiki, what)}`;
+        linkFact = { broken: brokenFact(fixes, wiki) };
+      }
+    }
+    history.did(act);
+    announce(text + followNote, { fact: op.op, by, ...r, ...linkFact });
+    broadcastState();
+    return { ...r, ...linkFact };
+  };
+  return { isBundleRoot, nameOf, named, placeOf, renamedNames, structure };
+}
+
 // src/kit/workspace/trash.ts
 import { existsSync as existsSync12 } from "fs";
 import { isAbsolute as isAbsolute16 } from "path";
@@ -30131,12 +30852,12 @@ function createTrash(n) {
 }
 
 // src/kit/workspace/reveal.ts
-import { dirname as dirname27 } from "path";
+import { dirname as dirname29 } from "path";
 function revealCommand(platform, path) {
   if (platform === "darwin")
     return ["open", "-R", path];
   if (platform === "linux")
-    return ["xdg-open", dirname27(path)];
+    return ["xdg-open", dirname29(path)];
   return null;
 }
 
@@ -30555,160 +31276,6 @@ var AGENT_ONCE_PARAM = "once";
 var AGENT_ALL_PARAM = "all";
 var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
 
-// src/kit/workspace/history.ts
-class FollowError extends Error {
-  follow;
-  constructor(message, follow) {
-    super(message);
-    this.follow = follow;
-    this.name = "FollowError";
-  }
-}
-function reverseLinkEdits(edits) {
-  return edits.map((e) => ({
-    at: e.was,
-    was: e.at,
-    swaps: e.swaps.map(([a, b]) => [b, a])
-  }));
-}
-var base = (p) => p.split("/").pop() ?? p;
-var parent = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/"))) || "/";
-function planInverse(op, after) {
-  const fromName = (p) => after.names?.from ?? base(p ?? "");
-  const toName = (p) => after.names?.to ?? base(p ?? "");
-  switch (op.op) {
-    case "doc.create":
-      return {
-        label: `created ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: false }
-      };
-    case "folder.create":
-      return {
-        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true }
-      };
-    case "folder.add":
-      return {
-        label: `created the ${after.set ? "set" : "folder"} ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true }
-      };
-    case "set.make":
-      return after.inverse ? { label: after.inverse.label, inverse: after.inverse } : null;
-    case "import":
-      return {
-        label: `copied in ${base(after.path ?? "")}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: false }
-      };
-    case "bundle.create":
-      if (after.hash === undefined)
-        return null;
-      return {
-        label: `created ${toName(after.path)}`,
-        inverse: { kind: "delete", path: after.path ?? "", dir: true, unchanged: after.hash }
-      };
-    case "duplicate":
-      if (after.hash === undefined)
-        return null;
-      return {
-        label: `duplicated ${fromName(after.from)} as ${toName(after.path)}`,
-        inverse: {
-          kind: "delete",
-          path: after.path ?? "",
-          dir: after.dir === true,
-          unchanged: after.hash
-        }
-      };
-    case "workspace.set":
-      return null;
-    case "move": {
-      if (after.path === undefined || after.from === undefined)
-        return null;
-      return {
-        label: `moved ${fromName(after.from)} into ${base(parent(after.path))}`,
-        inverse: { kind: "move", path: after.path, into: parent(after.from) }
-      };
-    }
-    case "rename": {
-      if (after.path === undefined || after.from === undefined)
-        return null;
-      return {
-        label: `renamed ${fromName(after.from)} to ${toName(after.path)}`,
-        inverse: {
-          kind: "rename",
-          path: after.path,
-          name: base(after.from),
-          ...after.title ? { title: { ...after.title.from !== undefined ? { to: after.title.from } : {} } } : {}
-        }
-      };
-    }
-  }
-}
-function deletesOf(act) {
-  const inv = act?.inverse;
-  if (inv?.kind === "delete")
-    return { path: inv.path, dir: inv.dir };
-  if (inv?.kind !== "app" || !inv.creates || inv.creates.length === 0)
-    return;
-  const [first, ...rest] = inv.creates;
-  return {
-    path: first.path,
-    dir: first.dir,
-    ...rest.length > 0 ? { also: rest.map((c) => c.path) } : {}
-  };
-}
-
-class History {
-  undos = [];
-  redos = [];
-  did(act) {
-    if (!act)
-      return;
-    this.undos.push(act);
-    this.redos = [];
-  }
-  peekUndo() {
-    return this.undos[this.undos.length - 1] ?? null;
-  }
-  peekRedo() {
-    return this.redos[this.redos.length - 1] ?? null;
-  }
-  tookUndo(redo) {
-    const act = this.undos.pop();
-    if (!act)
-      return;
-    if (redo)
-      this.redos.push(redo);
-  }
-  tookRedo(undo) {
-    const act = this.redos.pop();
-    if (!act)
-      return;
-    if (undo)
-      this.undos.push(undo);
-  }
-  dropUndo() {
-    return this.undos.pop() ?? null;
-  }
-  dropRedo() {
-    return this.redos.pop() ?? null;
-  }
-  view() {
-    const undo = this.peekUndo();
-    const redo = this.peekRedo();
-    const deletes = deletesOf(undo);
-    return {
-      canUndo: undo !== null,
-      canRedo: redo !== null,
-      ...undo ? { undoLabel: undo.label } : {},
-      ...redo ? { redoLabel: redo.label } : {},
-      ...deletes ? { undoDeletes: deletes } : {}
-    };
-  }
-  depth() {
-    return { undo: this.undos.length, redo: this.redos.length };
-  }
-}
-
 // src/kit/workspace/protocol/frames.ts
 var PICK_WANTS = [
   "context-file",
@@ -31055,29 +31622,11 @@ function createWorkspaceDaemon(opts) {
       session.setLinkCheck(opts.linkCheck);
     if (opts.appHome !== undefined)
       session.setAppHome(opts.appHome);
-    const prefsFile = join28(dirname28(opts.sessionsRoot), "prefs.json");
+    const prefsFile = join28(dirname30(opts.sessionsRoot), "prefs.json");
     const userHome = homeDir();
     const zenity = platform === "linux" ? Bun.which("zenity") : null;
     const hasPicker = opts.pick !== undefined || pickerCommand(platform, "folder", "", zenity) !== null;
     const history = new History;
-    let relinkOffer = null;
-    const relinkView = () => {
-      const o = relinkOffer;
-      if (!o || history.peekUndo() !== o.act)
-        return null;
-      return {
-        what: o.what,
-        by: o.by,
-        count: o.fixes.reduce((n, d) => n + d.fixes.length, 0),
-        docs: o.fixes.map((d) => ({
-          path: d.path,
-          shown: d.noun ? session.itemName(dirname28(d.path)) : session.display(d.path),
-          fixes: d.fixes,
-          ...d.noun ? { noun: d.noun } : {}
-        })),
-        wiki: o.wiki.map((w) => ({ ...w, shown: session.display(w.path) }))
-      };
-    };
     const core = createCore({
       app,
       appEvents,
@@ -31124,7 +31673,7 @@ function createWorkspaceDaemon(opts) {
       engine,
       acknowledgedUntil: messages.acknowledgedUntil,
       history,
-      relinkView,
+      relinkView: () => linkFollow.relinkView(),
       readPrefs,
       userHome,
       hasPicker,
@@ -31140,35 +31689,8 @@ function createWorkspaceDaemon(opts) {
       if (r)
         throw new SessionError(r.message, 400, undefined, r.hint);
     };
-    const pushAppAct = (act) => {
-      const label = typeof act.label === "string" ? act.label.trim() : "";
-      if (!label)
-        throw new SessionError("history.push: an act needs a label", 400);
-      if (typeof act.undo !== "function")
-        throw new SessionError("history.push: an act needs an undo", 400);
-      const creates = (act.creates ?? []).map((c) => {
-        try {
-          return {
-            path: c.path,
-            dir: c.dir,
-            unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync20(c.path, "utf8"))
-          };
-        } catch {
-          throw new SessionError(`history.push: ${session.display(c.path)} is not there`, 400);
-        }
-      });
-      history.did({
-        label,
-        inverse: {
-          kind: "app",
-          label,
-          undo: act.undo,
-          ...act.redo && creates.length === 0 ? { redo: act.redo } : {},
-          ...creates.length > 0 ? { creates } : {}
-        }
-      });
-      broadcastState();
-    };
+    const appWork = createAppWork({ core, session, history });
+    const { pushAppAct } = appWork;
     const ctx = {
       app: app.name,
       session,
@@ -31217,7 +31739,7 @@ function createWorkspaceDaemon(opts) {
       syncWatchers,
       placeOf: (p, word) => placeOf(p, word)
     });
-    const { trashForHuman, trashMade } = trash;
+    const { trashForHuman } = trash;
     const imagesIn = createImagesIn({
       core,
       session,
@@ -31249,428 +31771,60 @@ function createWorkspaceDaemon(opts) {
       editActive,
       editLeft
     } = saving;
-    const isBundleRoot = (p) => bundleOf(p)?.inner === "";
-    const nameOf = (p, title) => isBundleRoot(p) ? title ? bundleDisplayName(basename24(p), title.was) : session.itemName(p) : basename24(p);
-    const named = (p, name) => {
-      const type = isBundleRoot(p) ? bundleTypeOf(p) : null;
-      return type ? `the ${type.label} ${name ?? nameOf(p)}` : session.display(p);
-    };
-    const placeOf = (p, word = "in") => session.isWorkspace(dirname28(p)) ? `${word} the workspace` : `${word} ${session.display(dirname28(p))}`;
-    const renamedNames = (m) => {
-      const before = m.title ? m.title.from : session.bundleTitleAt(m.path);
-      const after = m.title ? m.title.to : session.bundleTitleAt(m.path);
-      return {
-        from: nameOf(m.from, { was: before }),
-        to: nameOf(m.path, { was: after })
-      };
-    };
-    const setMakeInverse = (from, at) => {
-      let now = at;
-      const undo = () => {
-        now = session.unmakeSet(now).path;
-      };
-      const redo = () => {
-        const m = session.makeSet(now, { links: true });
-        now = m.path;
-        noteRedoBroke(m, "redo");
-      };
-      return { kind: "app", label: `turned ${basename24(from)} into a set`, undo, redo };
-    };
-    const structure = (op, by) => {
-      const who = by === "agent" ? "Agent" : "You";
-      const shown = (p) => session.display(p);
-      let r;
-      let text;
-      let fixes = [];
-      let wiki = [];
-      let hash;
-      let names;
-      let madeSet = false;
-      let own;
-      switch (op.op) {
-        case "doc.create":
-          r = session.createDoc(op.dir, op.name, {
-            ...typeof op.text === "string" ? { text: op.text } : {},
-            ...op.free === true ? { free: true } : {}
-          });
-          text = `${who} created ${shown(r.path)}.`;
-          break;
-        case "folder.create":
-          r = session.createFolder(op.dir, op.name);
-          madeSet = session.context.some((e) => e.root === r.path);
-          text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path)}.`;
-          break;
-        case "folder.add":
-          r = session.addFolder(op.path);
-          madeSet = r.set === true;
-          text = `${who} created the ${madeSet ? "set" : "folder"} ${shown(r.path)}.`;
-          break;
-        case "set.make": {
-          const { links, wiki: w, ...m } = session.makeSet(op.path, { links: true });
-          fixes = links ?? [];
-          wiki = w ?? [];
-          r = m;
-          text = `${who} turned ${basename24(m.from)} into a set: ${shown(m.folder)}.`;
-          own = { inverse: setMakeInverse(m.from, m.path) };
-          break;
-        }
-        case "bundle.create": {
-          const { hash: h, ...made } = session.createBundle(op.dir, op.extension, op.name);
-          hash = h;
-          r = made;
-          names = { to: nameOf(made.path) };
-          text = `${who} created ${named(made.path)} ${placeOf(made.path)}.`;
-          break;
-        }
-        case "duplicate": {
-          const { hash: h, dir, ...made } = session.duplicate(op.path);
-          hash = h;
-          r = made;
-          if (dir) {
-            names = { from: nameOf(made.from), to: nameOf(made.path) };
-            text = `${who} duplicated ${named(made.from)} as ${names.to}.`;
-            r = { ...made, dir };
-          } else
-            text = `${who} duplicated ${shown(made.from)} as ${shown(made.path)}.`;
-          break;
-        }
-        case "move": {
-          const { links, wiki: w, ...m } = session.move(op.path, op.into, { links: true });
-          fixes = links ?? [];
-          wiki = w ?? [];
-          r = m;
-          if (isBundleRoot(m.path)) {
-            names = { from: nameOf(m.path), to: nameOf(m.path) };
-            text = `${who} moved ${named(m.path)} ${placeOf(m.path, "to")}.`;
-          } else {
-            const where = session.isWorkspace(dirname28(m.path)) ? "the workspace" : shown(m.path);
-            text = `${who} moved ${shown(m.from)} to ${where}${m.sidecar ? ", with its description" : ""}.`;
-          }
-          break;
-        }
-        case "rename": {
-          const {
-            seeded,
-            links,
-            wiki: w,
-            ...m
-          } = session.rename(op.path, op.name, {
-            links: true
-          });
-          fixes = links ?? [];
-          wiki = w ?? [];
-          r = m;
-          if (seeded)
-            send({ op: "version.text", ...seeded, origin: "remote" });
-          if (isBundleRoot(m.path)) {
-            names = renamedNames(m);
-            text = `${who} renamed ${named(m.from, names.from)} to ${names.to}.`;
-          } else
-            text = `${who} renamed ${shown(m.from)} to ${shown(m.path)}${m.sidecar ? ", with its description" : ""}.`;
-          break;
-        }
-        case "import":
-          r = session.importText(op.name, op.text, op.dir);
-          text = `${who} copied ${op.name} in as ${shown(r.path)}.`;
-          break;
-        case "workspace.set":
-          r = session.setWorkspace(op.path);
-          text = `${who} set the workspace to ${shown(r.path)}.`;
-          break;
-      }
-      syncWatchers();
-      relinkOffer = null;
-      let follow;
-      let followNote = "";
-      if ((op.op === "move" || op.op === "rename") && r.from !== r.path && opts.hooks?.followMove)
-        try {
-          follow = opts.hooks.followMove({ op: op.op, from: r.from, to: r.path, by }, ctx);
-        } catch (e) {
-          if (e instanceof FollowError)
-            follow = e.follow;
-          followNote = ` ${app.title ?? app.name} could not follow it: ${messageOf(e)}.`;
-        }
-      const act = planInverse(op, {
-        ...r,
-        ...hash !== undefined ? { hash } : {},
-        ...names ? { names } : {},
-        ...madeSet ? { set: true } : {},
-        ...own ? { inverse: own.inverse } : {}
-      });
-      if (follow && (act?.inverse.kind === "move" || act?.inverse.kind === "rename"))
-        act.inverse.follow = follow;
-      let linkFact = {};
-      if ((fixes.length > 0 || wiki.length > 0) && act && carriesLinks(act.inverse)) {
-        const what = names?.from ?? basename24(r.from);
-        if (fixes.length > 0 && "updateLinks" in op && op.updateLinks) {
-          const edits = linkEditsOf(fixes);
-          const done = applyLinkEdits(edits, what);
-          carryLinks(act.inverse, reverseLinkEdits(edits), what);
-          act.label += `, updating ${plural(done.count, "link")}`;
-          text = `${text.slice(0, -1)}, updating ${linksDone(done)}.${wikiNote(wiki, what)}`;
-          linkFact = {
-            links: linksFactOf(done, fixes),
-            ...wiki.length > 0 ? { broken: brokenFact([], wiki) } : {}
-          };
-        } else {
-          if (fixes.length > 0)
-            relinkOffer = { act, fixes, wiki, what, by };
-          text += ` ${brokenText(fixes, wiki, what)}`;
-          linkFact = { broken: brokenFact(fixes, wiki) };
-        }
-      }
-      history.did(act);
-      announce(text + followNote, { fact: op.op, by, ...r, ...linkFact });
-      broadcastState();
-      return { ...r, ...linkFact };
-    };
-    const carriesLinks = (inv) => inv.kind === "move" || inv.kind === "rename" || inv.kind === "app";
-    const carryLinks = (inv, back, what) => {
-      if (inv.kind === "move" || inv.kind === "rename")
-        inv.links = back;
-      else if (inv.kind === "app")
-        inv.links = { edits: back, what };
-    };
-    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-    const points = (n) => n === 1 ? "points" : "point";
-    const linkCount = (fixes) => fixes.reduce((n, d) => n + d.fixes.length, 0);
-    const brokenText = (fixes, wiki, what) => fixes.length === 0 ? `${plural(wiki.length, "wiki link")} still ${points(wiki.length)} at where ${what} was, and cannot be updated: ${wiki.length === 1 ? "it names" : "they name"} a page, not a path.` : `${plural(linkCount(fixes), "link")} in ${linkPlacesText(fixes)} still ${points(linkCount(fixes))} at where ${what} was${wiki.length > 0 ? `, and ${plural(wiki.length, "wiki link")} it can't update` : ""}.`;
-    const wikiNote = (wiki, what) => wiki.length > 0 ? ` ${plural(wiki.length, "wiki link")} still ${points(wiki.length)} at where ${what} was, and cannot be updated.` : "";
-    const brokenFact = (fixes, wiki) => ({
-      count: linkCount(fixes),
-      docs: fixes.map((d) => ({
-        path: d.path,
-        ...d.noun ? { noun: d.noun } : {},
-        links: d.fixes.map(fixFact)
-      })),
-      ...wiki.length > 0 ? { wiki } : {},
-      hint: fixes.length > 0 ? "`relink` updates them all in one act (one undo); the human may update or leave them from the context sidebar. Left, the link check lists them. Wiki links are never rewritten." : "Wiki links name a page, not a path, and are never rewritten; the link check lists them."
+    const structure = createStructure({
+      core,
+      session,
+      opts,
+      app,
+      ctx,
+      history,
+      announce,
+      syncWatchers,
+      noteRedoBroke: (m, dir) => linkFollow.noteRedoBroke(m, dir),
+      clearRelinkOffer: () => linkFollow.clearRelinkOffer(),
+      setRelinkOffer: (o) => linkFollow.setRelinkOffer(o),
+      carriesLinks: (inv) => linkFollow.carriesLinks(inv),
+      carryLinks: (inv, back, what) => linkFollow.carryLinks(inv, back, what),
+      linkEditsOf: (fixes) => linkFollow.linkEditsOf(fixes),
+      applyLinkEdits: (edits, what) => linkFollow.applyLinkEdits(edits, what),
+      plural: (count, word) => linkFollow.plural(count, word),
+      linksDone: (done) => linkFollow.linksDone(done),
+      linksFactOf: (done, fixes) => linkFollow.linksFactOf(done, fixes),
+      wikiNote: (wiki, what) => linkFollow.wikiNote(wiki, what),
+      brokenText: (fixes, wiki, what) => linkFollow.brokenText(fixes, wiki, what),
+      brokenFact: (fixes, wiki) => linkFollow.brokenFact(fixes, wiki)
     });
-    const fixFact = (f) => ({
-      line: f.line,
-      ...f.id !== undefined ? { id: f.id } : {},
-      from: f.from,
-      to: f.to
+    const { isBundleRoot, nameOf, renamedNames, placeOf } = structure;
+    const linkFollow = createLinkFollow({
+      core,
+      session,
+      opts,
+      app,
+      ctx,
+      history,
+      announce,
+      handleFileEvent,
+      trash,
+      isBundleRoot,
+      nameOf,
+      renamedNames
     });
-    const linkEditsOf = (fixes) => fixes.map((d) => ({
-      at: d.path,
-      was: d.was,
-      swaps: [...new Map(d.fixes.map((f) => [f.from, f.to])).entries()]
-    }));
-    const applyLinkEdits = (edits, what) => {
-      const held = opts.hooks?.rewriteHeld;
-      const done = session.rewriteLinks(edits.map((e) => ({ path: e.at, swaps: e.swaps })), held ? { held: (doc, swaps) => held(doc, swaps, ctx) } : {});
-      for (const ev of done.events)
-        handleFileEvent(ev);
-      for (const t of done.texts) {
-        const original = session.doc(t.doc).original;
-        const rev = followRewrite(t, edits.find((e) => e.at === original)?.swaps ?? [], what);
-        send({
-          op: "version.text",
-          doc: t.doc,
-          version: t.version,
-          text: t.text,
-          origin: "remote",
-          rev
-        });
-      }
-      return done;
-    };
-    const linkFollow = new Map;
-    let textRev = 0;
-    const followRewrite = (t, swaps, what) => {
-      const rev = ++textRev;
-      const prev = linkFollow.get(t.doc);
-      const stacked = prev && prev.version === t.version && prev.post === t.was && performance.now() - prev.at < RELINK_FOLLOW_MS;
-      const next = new Map(swaps);
-      if (stacked)
-        for (const [a, b] of prev.swaps) {
-          const c = next.get(b) ?? b;
-          if (a !== c)
-            next.set(a, c);
-          else
-            next.delete(a);
-        }
-      linkFollow.set(t.doc, {
-        version: t.version,
-        rev,
-        pre: stacked ? prev.pre : t.was,
-        post: t.text,
-        swaps: next,
-        what,
-        at: performance.now()
-      });
-      return rev;
-    };
-    const forgetRewrite = (slug) => linkFollow.delete(slug);
-    const followedEdit = (slug, version, text, base) => {
-      const f = linkFollow.get(slug);
-      if (!f)
-        return { text, rev: null };
-      if (f.version !== version || performance.now() - f.at >= RELINK_FOLLOW_MS) {
-        linkFollow.delete(slug);
-        return { text, rev: null };
-      }
-      if ((base ?? 0) >= f.rev) {
-        linkFollow.delete(slug);
-        return { text, rev: null };
-      }
-      const rebased = rebaseLines(f.pre, f.post, text, f.swaps);
-      const rev = ++textRev;
-      linkFollow.set(slug, { ...f, rev, pre: text, post: rebased.text });
-      if (rebased.kept.length > 0) {
-        const d = session.doc(slug);
-        const lines = [...new Set(rebased.kept.map((k) => k.line))].join(", ");
-        announce(`An edit to ${session.display(d.original)} typed over its old text kept ${plural(rebased.kept.length, "link")} to where ${f.what} was (line ${lines}); the link check lists ${rebased.kept.length === 1 ? "it" : "them"}.`, { fact: "relink.kept", doc: slug, path: d.original, links: rebased.kept });
-      }
-      return { text: rebased.text, rev };
-    };
-    const linksDone = (done) => `${plural(done.count, "link")} in ${linkPlacesText(done.docs)}${done.skipped.length > 0 ? ` (left ${done.skipped.map((x) => `${session.display(x.path)}: ${x.reason}`).join("; ")})` : ""}`;
-    const linksFactOf = (done, fixes) => ({
-      count: done.count,
-      docs: done.docs.map((d) => ({
-        path: d.path,
-        ...d.noun ? { noun: d.noun } : {},
-        links: (fixes.find((f) => f.path === d.path)?.fixes ?? []).map(fixFact)
-      })),
-      ...done.skipped.length > 0 ? { skipped: done.skipped } : {}
-    });
-    const relink = (by) => {
-      const offer = relinkOffer;
-      relinkOffer = null;
-      if (!offer || history.peekUndo() !== offer.act)
-        throw new SessionError("no links to update: the offer lasts until the next change to the context's shape (a move, a rename, an undo). Run `link-check` for what is broken now", 409);
-      const inverse = offer.act.inverse;
-      if (!carriesLinks(inverse))
-        throw new SessionError("no links to update", 409);
-      const edits = linkEditsOf(offer.fixes);
-      const done = applyLinkEdits(edits, offer.what);
-      carryLinks(inverse, reverseLinkEdits(edits), offer.what);
-      offer.act.label += `, updating ${plural(done.count, "link")}`;
-      const who = by === "agent" ? "Agent" : "You";
-      const fact = linksFactOf(done, offer.fixes);
-      announce(`${who} updated ${linksDone(done)} to follow ${offer.what}.`, {
-        fact: "relink",
-        by,
-        ...fact
-      });
-      broadcastState();
-      return fact;
-    };
-    let linkNote = "";
-    let redoBroke = null;
-    const redoBrokeNow = () => redoBroke;
-    const followLinks = (edits, what) => {
-      const done = applyLinkEdits(edits, what);
-      linkNote = ` Links: ${linksDone(done)} followed it.`;
-      return { back: reverseLinkEdits(edits), label: `, with ${plural(done.count, "link")}` };
-    };
-    const noteRedoBroke = (m, dir) => {
-      if (dir !== "redo")
-        return;
-      const fixes = m.links ?? [];
-      const wiki = m.wiki ?? [];
-      if (fixes.length === 0 && wiki.length === 0)
-        return;
-      const what = basename24(m.from);
-      redoBroke = { fixes, wiki, what };
-      linkNote = ` ${brokenText(fixes, wiki, what)}`;
-    };
-    const runFollow = (f) => {
-      try {
-        return f();
-      } catch (e) {
-        linkNote += ` ${app.title ?? app.name} could not follow it: ${messageOf(e)}.`;
-        return e instanceof FollowError ? e.follow : undefined;
-      }
-    };
-    const withoutLinkCount = (label) => label.replace(/, (?:updating|with) \d+ links?$/, "");
-    const applyInverse = async (inv, dir = "undo") => {
-      switch (inv.kind) {
-        case "move": {
-          const m = session.move(inv.path, inv.into, {
-            back: true,
-            links: !inv.links && dir === "redo"
-          });
-          noteRedoBroke(m, dir);
-          const what = nameOf(m.path);
-          const links = inv.links ? followLinks(inv.links, what) : null;
-          const follow = inv.follow ? runFollow(inv.follow) : undefined;
-          return {
-            label: `moved ${what} back into ${basename24(dirname28(m.path))}${links?.label ?? ""}`,
-            inverse: {
-              kind: "move",
-              path: m.path,
-              into: dirname28(m.from),
-              ...links ? { links: links.back } : {},
-              ...follow ? { follow } : {}
-            }
-          };
-        }
-        case "rename": {
-          const m = session.rename(inv.path, inv.name, {
-            links: !inv.links && dir === "redo",
-            ...inv.title ? { title: inv.title.to ?? null } : {}
-          });
-          noteRedoBroke(m, dir);
-          const n = isBundleRoot(m.path) ? renamedNames(m) : { from: basename24(m.from), to: basename24(m.path) };
-          const links = inv.links ? followLinks(inv.links, n.from) : null;
-          const follow = inv.follow ? runFollow(inv.follow) : undefined;
-          return {
-            label: `renamed ${n.from} back to ${n.to}${links?.label ?? ""}`,
-            inverse: {
-              kind: "rename",
-              path: m.path,
-              name: basename24(m.from),
-              ...links ? { links: links.back } : {},
-              ...follow ? { follow } : {},
-              ...m.title ? { title: m.title.from !== undefined ? { to: m.title.from } : {} } : {}
-            }
-          };
-        }
-        case "delete": {
-          if (inv.unchanged === undefined) {
-            session.removeCreated(inv.path, inv.dir);
-            return null;
-          }
-          session.unchangedOrDie(inv.path, inv.unchanged);
-          await trashMade(inv.path);
-          return null;
-        }
-        case "app": {
-          const made = inv.creates ?? [];
-          for (const c of made)
-            session.unchangedOrDie(c.path, c.unchanged);
-          if (made.length > 0 && trash.trashing())
-            throw new SessionError("a move to the Trash is already running", 409);
-          await inv.undo();
-          const links = inv.links ? followLinks(inv.links.edits, inv.links.what) : null;
-          if (links)
-            redoBroke = null;
-          const gone = [];
-          for (const c of made) {
-            try {
-              session.unchangedOrDie(c.path, c.unchanged);
-              await trashMade(c.path);
-              gone.push(c.path);
-            } catch (e) {
-              const left = made.filter((m) => !gone.includes(m.path));
-              throw new PartialUndo(`undoing "${inv.label}" was done only in part: ${gone.length > 0 ? `${gone.map((p) => session.display(p)).join(", ")} went to the Trash, but ` : ""}${left.map((m) => session.display(m.path)).join(", ")} did not (${messageOf(e)}), and ${left.length === 1 ? "stays" : "stay"} where ${left.length === 1 ? "it is" : "they are"}`, 409);
-            }
-          }
-          return inv.redo && made.length === 0 ? {
-            label: `${inv.label}${links?.label ?? ""}`,
-            inverse: {
-              kind: "app",
-              label: inv.label,
-              undo: inv.redo,
-              redo: inv.undo,
-              ...links && inv.links ? { links: { edits: links.back, what: inv.links.what } } : {}
-            }
-          } : null;
-        }
-      }
-    };
+    const {
+      relinkView,
+      clearRelinkOffer,
+      setRelinkOffer,
+      plural,
+      brokenFact,
+      forgetRewrite,
+      followedEdit,
+      relink,
+      linkNote,
+      clearLinkNote,
+      clearRedoBroke,
+      redoBrokeNow,
+      withoutLinkCount,
+      applyInverse
+    } = linkFollow;
     const picker = createPicker({
       core,
       session,
@@ -31752,7 +31906,7 @@ function createWorkspaceDaemon(opts) {
       const reply = (w, f) => replyRaw(w, f, rid);
       if (isStructureOp(msg)) {
         refuseMissingDir(msg);
-        const r = structure(anchorSurfacePaths(msg), "human");
+        const r = structure.structure(anchorSurfacePaths(msg), "human");
         if (typeof r.path === "string")
           reply(ws, {
             op: "structure.done",
@@ -31835,11 +31989,11 @@ function createWorkspaceDaemon(opts) {
             return;
           }
           try {
-            linkNote = "";
+            clearLinkNote();
             history.tookUndo(await applyInverse(act.inverse, "undo"));
-            relinkOffer = null;
+            clearRelinkOffer();
             syncWatchers();
-            announce(`You undid: ${withoutLinkCount(act.label)}.${linkNote}`, {
+            announce(`You undid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
               fact: "history.undo"
             });
             broadcastState();
@@ -31861,16 +32015,16 @@ function createWorkspaceDaemon(opts) {
           if (!act)
             return;
           try {
-            linkNote = "";
-            redoBroke = null;
+            clearLinkNote();
+            clearRedoBroke();
             const back = await applyInverse(act.inverse, "redo");
             history.tookRedo(back);
-            relinkOffer = null;
+            clearRelinkOffer();
             const broke = redoBrokeNow();
             if (broke && back && broke.fixes.length > 0)
-              relinkOffer = { act: back, ...broke, by: "human" };
+              setRelinkOffer({ act: back, ...broke, by: "human" });
             syncWatchers();
-            announce(`You redid: ${withoutLinkCount(act.label)}.${linkNote}`, {
+            announce(`You redid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
               fact: "history.redo",
               ...broke ? { broken: brokenFact(broke.fixes, broke.wiki) } : {}
             });
@@ -32108,7 +32262,7 @@ function createWorkspaceDaemon(opts) {
           return;
         case "relink.leave": {
           const offer = relinkView();
-          relinkOffer = null;
+          clearRelinkOffer();
           if (offer)
             announce(`You left ${plural(offer.count, "link")} pointing at where ${offer.what} was; the link check lists ${offer.count === 1 ? "it" : "them"}.`, { fact: "relink.left", by: "human", count: offer.count });
           return;
@@ -32304,17 +32458,17 @@ function createWorkspaceDaemon(opts) {
         throw new SessionError(`show: ${String(cmd.hunk)} is not a hunk id`, 400);
       if (cmd.doc && isAbsolute17(cmd.doc) && !session.findDoc(cmd.doc)) {
         if (byHunk)
-          throw new SessionError(`${basename24(cmd.doc)} is not open in this session, so it has no changes to show`, 404, undefined, "run: version-new --doc <path>, write the version, then diff and show");
+          throw new SessionError(`${basename26(cmd.doc)} is not open in this session, so it has no changes to show`, 404, undefined, "run: version-new --doc <path>, write the version, then diff and show");
         let onDisk;
         try {
-          onDisk = readFileSync20(cmd.doc, "utf8");
+          onDisk = readFileSync21(cmd.doc, "utf8");
         } catch {
           throw new SessionError(`no document at ${cmd.doc}`, 404);
         }
         if (byHeading)
-          headingIn(onDisk, basename24(cmd.doc));
+          headingIn(onDisk, basename26(cmd.doc));
         else if (!onDisk.includes(cmd.quote))
-          throw new SessionError(`${basename24(cmd.doc)} does not contain that text: quote it exactly as it appears`, 404);
+          throw new SessionError(`${basename26(cmd.doc)} does not contain that text: quote it exactly as it appears`, 404);
         const o = session.openPath(cmd.doc, { focus: false });
         syncWatchers();
         if (o.created)
@@ -32374,7 +32528,7 @@ function createWorkspaceDaemon(opts) {
     };
     const handleAgentCmd = async (cmd) => {
       if (isStructureOp(cmd))
-        return structure(anchorSurfacePaths(cmd), "agent");
+        return structure.structure(anchorSurfacePaths(cmd), "agent");
       switch (cmd.op) {
         case "doctor": {
           const list = session.checkup();
@@ -32433,7 +32587,7 @@ function createWorkspaceDaemon(opts) {
           const made = session.describeImage(cmd.image, source);
           syncWatchers();
           history.did({
-            label: `created ${basename24(made.path)}`,
+            label: `created ${basename26(made.path)}`,
             inverse: { kind: "delete", path: made.path, dir: false, unchanged: made.hash }
           });
           announce(`Agent started a description of ${session.display(made.image)}, in ${session.display(made.path)}.`, { fact: "image.describe", by: "agent", path: made.path, image: made.image });
@@ -32978,7 +33132,7 @@ function createWorkspaceDaemon(opts) {
         publishOwnPointer(false);
     };
     try {
-      recordLastOpened(dirname28(opts.sessionsRoot), sessionId);
+      recordLastOpened(dirname30(opts.sessionsRoot), sessionId);
     } catch {}
     syncWatchers();
     emit("ready", {
@@ -33218,7 +33372,7 @@ var scriptoriumApp = {
 
 // src/scriptorium/backend/kit/convert.ts
 import { readdirSync as readdirSync13, realpathSync as realpathSync7, statSync as statSync22 } from "fs";
-import { basename as basename25, dirname as dirname29, isAbsolute as isAbsolute18, join as join30, sep as sep27 } from "path";
+import { basename as basename27, dirname as dirname31, isAbsolute as isAbsolute18, join as join30, sep as sep27 } from "path";
 var isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 var WORKSPACE_ENTRY_ID = "c-workspace";
 function isShippedManifest(raw) {
@@ -33401,7 +33555,7 @@ function workspaceEntry(workspace, context, at) {
   if (!isAbsolute18(workspace))
     return { skipped: `its workspace ${JSON.stringify(workspace)} is not a full path` };
   const real = realOr4(workspace);
-  const notWhole = notAddedWhole(workspace, at.sessionsRoot, dirname29(at.sessionsRoot));
+  const notWhole = notAddedWhole(workspace, at.sessionsRoot, dirname31(at.sessionsRoot));
   if (notWhole !== null)
     return { skipped: notWhole };
   let isDir = false;
@@ -33424,7 +33578,7 @@ function workspaceEntry(workspace, context, at) {
   return {
     entry: {
       id: WORKSPACE_ENTRY_ID,
-      label: basename25(workspace) || workspace,
+      label: basename27(workspace) || workspace,
       root: workspace,
       membership: "mirrored",
       nodes: []
@@ -33679,7 +33833,7 @@ for (const ext of SCRIPTORIUM_DOC_EXTENSIONS)
 
 // src/scriptorium/backend/kit/hide.ts
 import { existsSync as existsSync14, statSync as statSync23 } from "fs";
-import { basename as basename26 } from "path";
+import { basename as basename28 } from "path";
 function fullPathOrDie(path, verb) {
   try {
     return surfacePath(path);
@@ -33761,7 +33915,7 @@ function listAct(s, label, entryId, was, after = () => {}) {
 }
 var who = (from) => from === "agent" ? "Agent" : "You";
 var by = (from) => from === "agent" ? "agent" : "human";
-var hideLabel = (path) => `removed ${basename26(path)} from the context`;
+var hideLabel = (path) => `removed ${basename28(path)} from the context`;
 var unhideLabel = (n) => `brought back ${n} hidden item${n === 1 ? "" : "s"}`;
 var hideVerbs = {
   "scriptorium.hide": (ctx, args, call) => {
@@ -33791,7 +33945,7 @@ var hideVerbs = {
 
 // src/scriptorium/backend/kit/links.ts
 import { existsSync as existsSync15 } from "fs";
-import { basename as basename27, dirname as dirname30, extname as extname8, join as join31, normalize as normalize2, sep as sep28 } from "path";
+import { basename as basename29, dirname as dirname32, extname as extname8, join as join31, normalize as normalize2, sep as sep28 } from "path";
 
 // src/scriptorium/backend/kit/fieldRefs.ts
 var EXTERNAL = /^[a-z][a-z0-9+.-]*:/i;
@@ -33848,13 +34002,13 @@ function frontmatterEdges(frontmatter) {
     key: r.key
   }));
 }
-var stem2 = (p) => basename27(p, extname8(p));
+var stem2 = (p) => basename29(p, extname8(p));
 function gitRootOf(dir) {
   let at = dir;
   for (;; ) {
     if (existsSync15(join31(at, ".git")))
       return at;
-    const up = dirname30(at);
+    const up = dirname32(at);
     if (up === at)
       return null;
     at = up;
@@ -33914,8 +34068,8 @@ function scriptoriumLinkSlot() {
 }
 
 // src/scriptorium/backend/kit/wiki.ts
-import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync21, readSync as readSync3, statSync as statSync24 } from "fs";
-import { basename as basename28, dirname as dirname32 } from "path";
+import { closeSync as closeSync9, openSync as openSync4, readFileSync as readFileSync22, readSync as readSync3, statSync as statSync24 } from "fs";
+import { basename as basename30, dirname as dirname34 } from "path";
 
 // src/scriptorium/backend/kit/frontmatter.ts
 var META_SCAN_CAP = 500;
@@ -34102,13 +34256,13 @@ function setKey(text, key, value) {
 
 // src/scriptorium/backend/kit/gitRoot.ts
 import { existsSync as existsSync16 } from "fs";
-import { dirname as dirname31, join as join32 } from "path";
+import { dirname as dirname33, join as join32 } from "path";
 function gitRootOf2(dir) {
   let at = dir;
   for (;; ) {
     if (existsSync16(join32(at, ".git")))
       return at;
-    const up = dirname31(at);
+    const up = dirname33(at);
     if (up === at)
       return null;
     at = up;
@@ -34211,7 +34365,7 @@ function noFrontmatter(s) {
     if (!hit || hit.stamp !== stamp) {
       let none = false;
       try {
-        none = splitFrontmatter2(readFileSync21(path, "utf8")).raw === null;
+        none = splitFrontmatter2(readFileSync22(path, "utf8")).raw === null;
       } catch {
         none = true;
       }
@@ -34276,18 +34430,18 @@ function filterOf(raw) {
 }
 function suggestMeta(s, rawPath, by) {
   const abs = shownOrDie(s, rawPath);
-  const text = readFileSync21(abs, "utf8");
+  const text = readFileSync22(abs, "utf8");
   if (splitFrontmatter2(text).raw !== null)
-    throw new SessionError(`${basename28(abs)} already has frontmatter`, 409);
-  const folder = dirname32(abs);
+    throw new SessionError(`${basename30(abs)} already has frontmatter`, 409);
+  const folder = dirname34(abs);
   const siblings = [];
   for (const { abs: p } of contextDocs(s))
-    if (p !== abs && dirname32(p) === folder) {
+    if (p !== abs && dirname34(p) === folder) {
       const t = readMeta(readHead(p))?.type;
       if (t)
         siblings.push(t);
     }
-  const type = guessType(siblings, basename28(folder));
+  const type = guessType(siblings, basename30(folder));
   const title = titleFromBody(text);
   return {
     path: abs,
@@ -34302,7 +34456,7 @@ function suggestMeta(s, rawPath, by) {
 function metaInit(s, rawPath, opts = {}) {
   const suggested = suggestMeta(s, rawPath, opts.by);
   const abs = suggested.path;
-  const text = readFileSync21(abs, "utf8");
+  const text = readFileSync22(abs, "utf8");
   const title = titleFromBody(text);
   const block = opts.type ? buildBlock({
     type: opts.type,
@@ -34318,9 +34472,9 @@ function metaInit(s, rawPath, opts = {}) {
 }
 function metaSet(s, rawPath, pairs) {
   const abs = shownOrDie(s, rawPath);
-  let text = readFileSync21(abs, "utf8");
+  let text = readFileSync22(abs, "utf8");
   if (splitFrontmatter2(text).raw === null)
-    throw new SessionError(`${basename28(abs)} has no frontmatter \u2014 add it first (meta-init)`, 409);
+    throw new SessionError(`${basename30(abs)} has no frontmatter \u2014 add it first (meta-init)`, 409);
   for (const [key, value] of Object.entries(pairs)) {
     if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key))
       throw new SessionError(`"${key}" is not a frontmatter key`, 400);
@@ -34333,11 +34487,11 @@ function writeOriginal(s, abs, text) {
 }
 function movePlan(s, rawPath, rawInto) {
   const plan = s.movePlan(rawPath, rawInto);
-  const fromRepo = gitRootOf2(dirname32(plan.from));
+  const fromRepo = gitRootOf2(dirname34(plan.from));
   const intoRepo = gitRootOf2(plan.into);
   return {
     ...plan,
-    repo: fromRepo ? basename28(fromRepo) : null,
+    repo: fromRepo ? basename30(fromRepo) : null,
     leavesRepo: fromRepo !== null && fromRepo !== intoRepo
   };
 }

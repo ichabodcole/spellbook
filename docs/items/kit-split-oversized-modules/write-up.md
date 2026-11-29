@@ -666,7 +666,7 @@ Cole, 2026-11-24: all eight decisions as recommended.
    [D2](../kit-split-d2/item.md) (after S11 and D1),
    [D3](../kit-split-d3/item.md), [D4](../kit-split-d4/item.md),
    [D5](../kit-split-d5/item.md), [D6](../kit-split-d6/item.md),
-   [D7](../kit-split-d7.md), [D9](../kit-split-d9.md);
+   [D7](../kit-split-d7/item.md), [D9](../kit-split-d9.md);
    [R1](../kit-split-r1/item.md); [V1](../kit-split-v1/item.md) to
    [V4](../kit-split-v4.md); [W1](../kit-split-w1/item.md) to
    [W5](../kit-split-w5/item.md); [P1](../kit-split-p1/item.md) to

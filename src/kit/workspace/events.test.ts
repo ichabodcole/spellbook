@@ -81,7 +81,15 @@ test("the state snapshot type has the log's position and the chat's length", () 
 });
 
 test("every `fact` the daemon emits is in SYSTEM_FACTS", async () => {
-  const src = await Bun.file(new URL("./server.ts", import.meta.url)).text();
+  // The daemon is server.ts and its parts in daemon/ (the kit split's D steps).
+  const dir = new URL(".", import.meta.url).pathname;
+  const files = [
+    "server.ts",
+    ...[...new Bun.Glob("daemon/**/*.ts").scanSync(dir)]
+      .filter((f) => !f.endsWith(".test.ts"))
+      .sort(),
+  ];
+  const src = (await Promise.all(files.map((f) => Bun.file(`${dir}${f}`).text()))).join("\n");
   const used = [...src.matchAll(/fact: "([a-z.]+)"/g)].map((m) => m[1] as string);
   const via = [...src.matchAll(/fact: op\.op/g)].length;
   expect(via).toBe(1); // the structure ops, by name
