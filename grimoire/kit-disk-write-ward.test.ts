@@ -231,25 +231,25 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
     uses: 1,
     why: "the platform's Trash command (`trashCommand`, an argv with no shell), for the human's delete only: it moves a path to the Trash and writes none (never run under test)",
   },
-  "src/kit/workspace/verbs.ts::startDaemon": {
+  "src/kit/workspace/verbs/lifecycle.ts::startDaemon": {
     uses: 1,
-    why: "`open` starts the daemon (`src/kit/wire/detach.ts`), which writes only through this guard and the entries above",
+    why: "`open` starts the daemon (`src/kit/wire/detach.ts`), which writes only through this guard and the entries above; moved from verbs.ts at V3",
   },
-  "src/kit/workspace/verbs.ts::child_process.spawn": {
+  "src/kit/workspace/verbs/lifecycle.ts::child_process.spawn": {
     uses: 1,
-    why: "`open` opens the surface's URL in the browser (`open`/`xdg-open` with the URL as its one argument, no shell)",
+    why: "`open` opens the surface's URL in the browser (`open`/`xdg-open` with the URL as its one argument, no shell; moved from verbs.ts at V3)",
   },
   "src/kit/workspace/fixtures/tailRig.ts::Bun…spawn": {
     uses: 2,
     why: "a test rig: runs the CLI under test in the rig's own temp root",
   },
-  "src/kit/workspace/verbs.ts::mkdirSync": {
+  "src/kit/workspace/verbs/lifecycle.ts::mkdirSync": {
     uses: 1,
-    why: "the CLI's own log folder beside the sessions root (`<home>/<app>/logs`), made before the daemon starts",
+    why: "the CLI's own log folder beside the sessions root (`<home>/<app>/logs`), made before the daemon starts; moved from verbs.ts at V3",
   },
-  "src/kit/workspace/verbs.ts::unlinkSync": {
+  "src/kit/workspace/verbs/lifecycle.ts::unlinkSync": {
     uses: 1,
-    why: "pruning the CLI's own old daemon logs in that folder, by the fixed name pattern `daemon-<n>-<n>.log`",
+    why: "pruning the CLI's own old daemon logs in that folder, by the fixed name pattern `daemon-<n>-<n>.log`; moved from verbs.ts at V3",
   },
   "src/kit/workspace/testing.ts::mkdirSync": {
     uses: 5,
