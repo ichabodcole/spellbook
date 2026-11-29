@@ -124,21 +124,6 @@
       }
     },
     {
-      "includes": ["src/kit/workspace/verbs.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noExcessiveLinesPerFile": {
-              "level": "error",
-              "options": {
-                "maxLines": 969
-              }
-            }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/mind-mapper/backend/cli.ts"],
       "linter": {
         "rules": {
