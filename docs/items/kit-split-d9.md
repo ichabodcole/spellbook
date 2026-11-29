@@ -6,7 +6,7 @@ description:
   to daemon/surfaceOps/*, agentOps.ts and http.ts, and server.ts is left as the
   shell under 1,200 lines.
 status: stable
-lifecycle: backlog
+lifecycle: active
 id: 01a20f86-95ae-7357-8026-a46b53bb5192
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
