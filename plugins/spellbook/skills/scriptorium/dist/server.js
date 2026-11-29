@@ -16260,7 +16260,7 @@ var init_projection = __esm(() => {
 
 // src/scriptorium/backend/kit/server.ts
 import { existsSync as existsSync17 } from "fs";
-import { join as join33 } from "path";
+import { join as join34 } from "path";
 
 // src/kit/wire/tailHandoff.ts
 var MONITOR_CAP_MS = 1800000;
@@ -16274,9 +16274,493 @@ function commandLine(argv) {
 }
 
 // src/kit/workspace/server.ts
-import { closeSync as closeSync8, existsSync as existsSync13, readFileSync as readFileSync21, statSync as statSync21, unlinkSync as unlinkSync4 } from "fs";
-import { basename as basename26, dirname as dirname30, isAbsolute as isAbsolute17, join as join28 } from "path";
+import { existsSync as existsSync13, statSync as statSync21, unlinkSync as unlinkSync4 } from "fs";
+import { dirname as dirname30, join as join29 } from "path";
 import { parseArgs as nodeParseArgs } from "util";
+
+// src/kit/lib/home.ts
+import { homedir, userInfo } from "os";
+var SCRATCH_HOME = /\/spellbook-test\/run-\d+-[^/]+\/home$/;
+function underTest(env = process.env) {
+  return env.NODE_ENV === "test" || SCRATCH_HOME.test(env.HOME ?? "");
+}
+function homeDir() {
+  const home = process.env.HOME || homedir();
+  if (underTest() && !SCRATCH_HOME.test(home))
+    throw new Error(`refusing the real home folder (${home}) in a test run: no scratch HOME was preloaded. ` + "Run `bun test` from the repo root or a spell's folder, whose bunfig.toml preloads " + "src/kit/lib/scratchHome.ts, or pass --preload <repo>/src/kit/lib/scratchHome.ts.");
+  return home;
+}
+
+// src/kit/wire/daemonLock.ts
+import { randomBytes } from "crypto";
+import { linkSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import { join } from "path";
+var DAEMON_LOCK = "daemon.lock";
+var SESSION_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+var heldHere = new Set;
+var MAX_ROUNDS = 50;
+var REAP_WAIT_MS = 20;
+var MAX_REAP_DEPTH = 4;
+var START_SLACK_MS = 1500;
+function readRecord(path) {
+  let raw;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (e) {
+    return e.code === "ENOENT" ? "absent" : "unreadable";
+  }
+  try {
+    const r = JSON.parse(raw);
+    if (Number.isInteger(r.pid) && r.pid > 0 && typeof r.nonce === "string" && /^[a-f0-9]{8,64}$/.test(r.nonce) && typeof r.at === "number" && (r.session === undefined || typeof r.session === "string" && SESSION_ID.test(r.session)))
+      return {
+        pid: r.pid,
+        nonce: r.nonce,
+        at: r.at,
+        ...r.session !== undefined ? { session: r.session } : {}
+      };
+  } catch {}
+  return "unreadable";
+}
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function parseEtime(s) {
+  const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(s);
+  if (!m)
+    return null;
+  const [, d, h, mi, se] = m;
+  return ((Number(d ?? 0) * 24 + Number(h ?? 0)) * 60 + Number(mi)) * 60 + Number(se);
+}
+var elapsedSeconds = (pid) => {
+  try {
+    const ps = Bun.spawnSync(["ps", "-o", "etime=", "-p", String(pid)], {
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 2000
+    });
+    return parseEtime(ps.stdout.toString());
+  } catch {
+    return null;
+  }
+};
+function lockHeld(r, elapsed = elapsedSeconds, session) {
+  if (session !== undefined && r.session !== undefined && r.session !== session)
+    return false;
+  if (r.pid === process.pid)
+    return heldHere.has(r.nonce);
+  if (!alive(r.pid))
+    return false;
+  const e = elapsed(r.pid);
+  if (e === null)
+    return true;
+  return startedBy(e, r.at);
+}
+var startedBy = (elapsedS, at, now = Date.now()) => now - elapsedS * 1000 <= at + START_SLACK_MS;
+function newRecord(session) {
+  return {
+    pid: process.pid,
+    nonce: randomBytes(12).toString("hex"),
+    at: Date.now(),
+    ...session !== undefined ? { session } : {}
+  };
+}
+function createWhole(path, record) {
+  const tmp = `${path}.${randomBytes(8).toString("hex")}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(record)}
+`, { flag: "wx", mode: 384 });
+  try {
+    linkSync(tmp, path);
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST")
+      return false;
+    throw e;
+  } finally {
+    try {
+      unlinkSync(tmp);
+    } catch {}
+  }
+}
+var sameRecord = (path, nonce) => () => {
+  const now = readRecord(path);
+  return typeof now === "object" && now.nonce === nonce;
+};
+function reap(path, key, stillSame, elapsed, depth = 0) {
+  const guard = `${path}.reap-${key}`;
+  const mine = newRecord();
+  if (!createWhole(guard, mine)) {
+    const g = readRecord(guard);
+    if (typeof g === "object" && !lockHeld(g, elapsed)) {
+      if (depth < MAX_REAP_DEPTH)
+        reap(guard, g.nonce, sameRecord(guard, g.nonce), elapsed, depth + 1);
+    } else
+      Bun.sleepSync(REAP_WAIT_MS);
+    return;
+  }
+  heldHere.add(mine.nonce);
+  try {
+    if (stillSame())
+      unlinkSync(path);
+  } catch {} finally {
+    try {
+      unlinkSync(guard);
+    } catch {}
+    heldHere.delete(mine.nonce);
+  }
+}
+function takeDaemonLock(dir, elapsed = elapsedSeconds, session) {
+  if (session !== undefined && !SESSION_ID.test(session))
+    throw new Error(`invalid session id: ${session}`);
+  const path = join(dir, DAEMON_LOCK);
+  let last = null;
+  for (let round = 0;round < MAX_ROUNDS; round++) {
+    const record = newRecord(session);
+    if (createWhole(path, record)) {
+      heldHere.add(record.nonce);
+      tidyGuards(dir, elapsed);
+      return { ok: true, lock: { path, record } };
+    }
+    const seen = readRecord(path);
+    if (seen === "absent")
+      continue;
+    if (seen === "unreadable") {
+      let raw;
+      try {
+        raw = readFileSync(path);
+      } catch {
+        continue;
+      }
+      const same = () => {
+        try {
+          return readFileSync(path).equals(raw);
+        } catch {
+          return false;
+        }
+      };
+      reap(path, Bun.hash(raw).toString(16), same, elapsed);
+      continue;
+    }
+    if (lockHeld(seen, elapsed, session))
+      return { ok: false, holder: seen, path };
+    last = seen;
+    reap(path, seen.nonce, sameRecord(path, seen.nonce), elapsed);
+  }
+  const now = readRecord(path);
+  return { ok: false, holder: typeof now === "object" ? now : last ?? newRecord(), path };
+}
+function tidyGuards(dir, elapsed) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(`${DAEMON_LOCK}.reap-`) || name.endsWith(".tmp"))
+      continue;
+    const r = readRecord(join(dir, name));
+    if (typeof r === "object" && lockHeld(r, elapsed))
+      continue;
+    try {
+      unlinkSync(join(dir, name));
+    } catch {}
+  }
+}
+function releaseDaemonLock(lock) {
+  try {
+    if (sameRecord(lock.path, lock.record.nonce)())
+      unlinkSync(lock.path);
+  } catch {}
+  heldHere.delete(lock.record.nonce);
+}
+
+// src/kit/wire/discovery.ts
+import { randomBytes as randomBytes2 } from "crypto";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync2,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync as unlinkSync2,
+  writeFileSync as writeFileSync2
+} from "fs";
+import { tmpdir } from "os";
+import { join as join2 } from "path";
+var SPELL_NAME = /^[a-z][a-z0-9-]*$/;
+function pointerPath(spell, id, opts = {}) {
+  if (!SPELL_NAME.test(spell))
+    throw new Error(`invalid spell name for discovery: ${spell}`);
+  if (id !== undefined && (!/^[A-Za-z0-9_.-]+$/.test(id) || id.toLowerCase() === "latest")) {
+    throw new Error(`invalid session id for discovery: ${id}`);
+  }
+  return join2(opts.tmp ?? tmpdir(), `${spell}.${id ?? "latest"}.json`);
+}
+function publishPointer(spell, pointer, opts = {}, { latest: asLatest = true } = {}) {
+  const session = pointerPath(spell, pointer.session_id, opts);
+  const latest = pointerPath(spell, undefined, opts);
+  const text = JSON.stringify(pointer);
+  writePointerFile(session, text);
+  if (asLatest)
+    writePointerFile(latest, text);
+  return { session, latest };
+}
+function writePointerFile(target, text) {
+  const tmp = `${target}.${process.pid}.${randomBytes2(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync2(tmp, text, { flag: "wx", mode: 384 });
+    renameSync(tmp, target);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {}
+    throw err;
+  }
+}
+var LAST_OPENED = "last-opened.json";
+var SESSION_ID2 = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+function recordLastOpened(dir, sessionId) {
+  if (!SESSION_ID2.test(sessionId))
+    throw new Error(`invalid session id: ${sessionId}`);
+  writePointerFile(join2(dir, LAST_OPENED), `${JSON.stringify({ session_id: sessionId, at: new Date().toISOString() })}
+`);
+}
+function removePointer(spell, id, opts = {}) {
+  const session = pointerPath(spell, id, opts);
+  const latest = pointerPath(spell, undefined, opts);
+  unlinkIfMatches(session, id, pointerSessionId);
+  unlinkIfMatches(latest, id, pointerSessionId);
+}
+function pointerSessionId(raw) {
+  try {
+    const id = JSON.parse(raw).session_id;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
+}
+function writeFileAtomic(target, text) {
+  const tmp = `${target}.${process.pid}.tmp`;
+  try {
+    writeFileSync2(tmp, text);
+    renameSync(tmp, target);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {}
+    throw err;
+  }
+}
+function unlinkIfMatches(path, expected, identify = (raw) => raw.trim()) {
+  try {
+    if (!existsSync(path))
+      return false;
+    if (identify(readFileSync2(path, "utf8")) !== expected)
+      return false;
+    unlinkSync2(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// src/kit/wire/housekeeping.ts
+function shouldIdleClose(subscriberCount, idleMs, timeoutMs) {
+  if (timeoutMs <= 0)
+    return false;
+  if (subscriberCount > 0)
+    return false;
+  return idleMs >= timeoutMs;
+}
+function readSeconds(token) {
+  const t = token.trim();
+  if (!/^\d+(\.\d+)?$/.test(t) || !Number.isFinite(Number(t)))
+    return {
+      ok: false,
+      message: `"${token}" is not a number of seconds: write one such as 90 or 0.5 (0 or more, no sign or exponent)`
+    };
+  return { ok: true, seconds: Number(t) };
+}
+var TIMER_MAX_S = Math.floor((2 ** 31 - 1) / 1000);
+function startHousekeeping(opts) {
+  const tickMs = opts.tickMs ?? 250;
+  const snapshotMs = opts.snapshotMs ?? 1000;
+  const idleTimer = setInterval(() => {
+    const subscribers = opts.subscriberCount();
+    if (subscribers > 0)
+      opts.touch();
+    if (shouldIdleClose(subscribers, opts.idleMs(), opts.timeoutMs))
+      opts.onIdleClose();
+  }, tickMs);
+  const snap = opts.snapshot;
+  const snapTimer = snap ? setInterval(() => {
+    if (!snap.dirty())
+      return;
+    snap.clear();
+    snap.write();
+  }, snapshotMs) : null;
+  return () => {
+    clearInterval(idleTimer);
+    if (snapTimer !== null)
+      clearInterval(snapTimer);
+  };
+}
+async function drainAndStop(opts) {
+  const graceMs = opts.graceMs ?? 150;
+  const stopMs = opts.stopMs ?? 200;
+  const listeners = (opts.clients?.size ?? 0) + [...opts.sockets ?? []].length + (opts.server.pendingRequests ?? 0);
+  if (listeners > 0)
+    await new Promise((r) => setTimeout(r, graceMs));
+  if (opts.clients) {
+    for (const client of [...opts.clients])
+      client.close();
+  }
+  if (opts.sockets) {
+    for (const ws of [...opts.sockets]) {
+      try {
+        ws.close();
+      } catch {}
+    }
+  }
+  let raceTimer;
+  try {
+    await Promise.race([
+      Promise.resolve(opts.server.stop(true)),
+      new Promise((r) => {
+        raceTimer = setTimeout(r, stopMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(raceTimer);
+  }
+}
+
+// src/kit/wire/serveDist.ts
+import { existsSync as existsSync2, readFileSync as readFileSync3 } from "fs";
+import { join as join3 } from "path";
+function resolveMode(distDir) {
+  const override = process.env.SPELLBOOK_SURFACE_MODE;
+  if (override === "dev" || override === "release")
+    return override;
+  return existsSync2(join3(distDir, "index.html")) ? "release" : "dev";
+}
+var STATIC_CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png"
+};
+function contentTypeFor(nameOrExt) {
+  const dot = nameOrExt.lastIndexOf(".");
+  const ext = dot === -1 ? "" : nameOrExt.slice(dot);
+  return STATIC_CONTENT_TYPES[ext] ?? "application/octet-stream";
+}
+function serveFromDist(distDir, rel) {
+  if (!rel || rel.includes("..") || rel.includes("/"))
+    return null;
+  if (!surfaceWhitelist(distDir).has(rel))
+    return null;
+  const file = join3(distDir, rel);
+  if (!existsSync2(file))
+    return null;
+  return new Response(Bun.file(file), { headers: { "Content-Type": contentTypeFor(rel) } });
+}
+var ENTRY_REF_RE = /(?:src|href)\s*=\s*"(?:\.\/)?([^"]+)"/g;
+var RELATIVE_REF_RE = /["'(]\.\/([^"'()\s]+)["')]/g;
+var TRANSITIVE_EXTS = [".js", ".css"];
+var whitelistCache = new Map;
+function refsIn(text, re) {
+  return [...text.matchAll(re)].map(([, ref]) => ref).filter((ref) => !!ref && !ref.includes("/") && !ref.includes("..") && !ref.includes(":") && !ref.startsWith("#") && !ref.startsWith("?"));
+}
+function surfaceWhitelist(distDir) {
+  const cached = whitelistCache.get(distDir);
+  if (cached)
+    return cached;
+  const names = new Set;
+  const entry = join3(distDir, "index.html");
+  if (existsSync2(entry)) {
+    names.add("index.html");
+    const html = readFileSync3(entry, "utf8");
+    const pending = [...refsIn(html, ENTRY_REF_RE), ...refsIn(html, RELATIVE_REF_RE)];
+    while (pending.length > 0) {
+      const name = pending.pop();
+      if (names.has(name))
+        continue;
+      const file = join3(distDir, name);
+      if (!existsSync2(file))
+        continue;
+      names.add(name);
+      if (!TRANSITIVE_EXTS.some((ext) => name.endsWith(ext)))
+        continue;
+      pending.push(...refsIn(readFileSync3(file, "utf8"), RELATIVE_REF_RE));
+    }
+  }
+  whitelistCache.set(distDir, names);
+  return names;
+}
+
+// src/kit/workspace/daemon/agentOps.ts
+import { readFileSync as readFileSync19 } from "fs";
+import { basename as basename23, isAbsolute as isAbsolute16 } from "path";
+
+// src/kit/lib/fuzzy.ts
+function fold(text) {
+  const whole = text.toLowerCase();
+  if (whole.length === text.length)
+    return whole;
+  let out = "";
+  for (const ch of text) {
+    const low = ch.toLowerCase();
+    out += low.length === ch.length ? low : ch;
+  }
+  return out;
+}
+function isBoundary(ch) {
+  return ch === " " || ch === "-" || ch === "_" || ch === "/" || ch === "." || ch === "'";
+}
+function scoreName(name, query) {
+  const q = fold(query.trim()).replace(/\s+/g, " ");
+  if (q === "")
+    return null;
+  const hay = fold(name);
+  const matches = (ch, c) => ch === " " ? isBoundary(c) : ch === c;
+  let score = 0;
+  let at = 0;
+  let run = 0;
+  for (const ch of q) {
+    let found = -1;
+    for (let i = at;i < hay.length; i++) {
+      if (matches(ch, hay[i])) {
+        found = i;
+        break;
+      }
+    }
+    if (found === -1)
+      return null;
+    run = found === at && at > 0 ? run + 1 : 0;
+    score += 10 + run * 12;
+    if (found === 0 || isBoundary(hay[found - 1]))
+      score += 14;
+    score -= Math.min(found - at, 12);
+    at = found + 1;
+  }
+  const spaced = [...hay].map((c) => isBoundary(c) ? " " : c).join("");
+  if (hay.includes(q) || spaced.includes(q))
+    score += 40;
+  if (hay.startsWith(q) || spaced.startsWith(q))
+    score += 25;
+  score -= Math.min(name.length, 40) / 4;
+  return score;
+}
 
 // src/kit/lib/bundles.ts
 var registry = new Map;
@@ -16522,56 +17006,6 @@ function imageSize(head, type) {
       return null;
     }
   }
-}
-
-// src/kit/lib/fuzzy.ts
-function fold(text) {
-  const whole = text.toLowerCase();
-  if (whole.length === text.length)
-    return whole;
-  let out = "";
-  for (const ch of text) {
-    const low = ch.toLowerCase();
-    out += low.length === ch.length ? low : ch;
-  }
-  return out;
-}
-function isBoundary(ch) {
-  return ch === " " || ch === "-" || ch === "_" || ch === "/" || ch === "." || ch === "'";
-}
-function scoreName(name, query) {
-  const q = fold(query.trim()).replace(/\s+/g, " ");
-  if (q === "")
-    return null;
-  const hay = fold(name);
-  const matches = (ch, c) => ch === " " ? isBoundary(c) : ch === c;
-  let score = 0;
-  let at = 0;
-  let run = 0;
-  for (const ch of q) {
-    let found = -1;
-    for (let i = at;i < hay.length; i++) {
-      if (matches(ch, hay[i])) {
-        found = i;
-        break;
-      }
-    }
-    if (found === -1)
-      return null;
-    run = found === at && at > 0 ? run + 1 : 0;
-    score += 10 + run * 12;
-    if (found === 0 || isBoundary(hay[found - 1]))
-      score += 14;
-    score -= Math.min(found - at, 12);
-    at = found + 1;
-  }
-  const spaced = [...hay].map((c) => isBoundary(c) ? " " : c).join("");
-  if (hay.includes(q) || spaced.includes(q))
-    score += 40;
-  if (hay.startsWith(q) || spaced.startsWith(q))
-    score += 25;
-  score -= Math.min(name.length, 40) / 4;
-  return score;
 }
 
 // src/kit/lib/linkTarget.ts
@@ -16983,19 +17417,6 @@ function headingsOf(text) {
   });
 }
 
-// src/kit/lib/home.ts
-import { homedir, userInfo } from "os";
-var SCRATCH_HOME = /\/spellbook-test\/run-\d+-[^/]+\/home$/;
-function underTest(env = process.env) {
-  return env.NODE_ENV === "test" || SCRATCH_HOME.test(env.HOME ?? "");
-}
-function homeDir() {
-  const home = process.env.HOME || homedir();
-  if (underTest() && !SCRATCH_HOME.test(home))
-    throw new Error(`refusing the real home folder (${home}) in a test run: no scratch HOME was preloaded. ` + "Run `bun test` from the repo root or a spell's folder, whose bunfig.toml preloads " + "src/kit/lib/scratchHome.ts, or pass --preload <repo>/src/kit/lib/scratchHome.ts.");
-  return home;
-}
-
 // src/kit/lib/imageImport.ts
 var IMAGE_PREF_KEYS = {
   format: "images.format",
@@ -17159,525 +17580,6 @@ function sidecarSkeleton(imageName, source, now = new Date) {
 `;
 }
 
-// src/kit/wire/daemonLock.ts
-import { randomBytes } from "crypto";
-import { linkSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
-import { join } from "path";
-var DAEMON_LOCK = "daemon.lock";
-var SESSION_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-var heldHere = new Set;
-var MAX_ROUNDS = 50;
-var REAP_WAIT_MS = 20;
-var MAX_REAP_DEPTH = 4;
-var START_SLACK_MS = 1500;
-function readRecord(path) {
-  let raw;
-  try {
-    raw = readFileSync(path, "utf8");
-  } catch (e) {
-    return e.code === "ENOENT" ? "absent" : "unreadable";
-  }
-  try {
-    const r = JSON.parse(raw);
-    if (Number.isInteger(r.pid) && r.pid > 0 && typeof r.nonce === "string" && /^[a-f0-9]{8,64}$/.test(r.nonce) && typeof r.at === "number" && (r.session === undefined || typeof r.session === "string" && SESSION_ID.test(r.session)))
-      return {
-        pid: r.pid,
-        nonce: r.nonce,
-        at: r.at,
-        ...r.session !== undefined ? { session: r.session } : {}
-      };
-  } catch {}
-  return "unreadable";
-}
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
-function parseEtime(s) {
-  const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(s);
-  if (!m)
-    return null;
-  const [, d, h, mi, se] = m;
-  return ((Number(d ?? 0) * 24 + Number(h ?? 0)) * 60 + Number(mi)) * 60 + Number(se);
-}
-var elapsedSeconds = (pid) => {
-  try {
-    const ps = Bun.spawnSync(["ps", "-o", "etime=", "-p", String(pid)], {
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: 2000
-    });
-    return parseEtime(ps.stdout.toString());
-  } catch {
-    return null;
-  }
-};
-function lockHeld(r, elapsed = elapsedSeconds, session) {
-  if (session !== undefined && r.session !== undefined && r.session !== session)
-    return false;
-  if (r.pid === process.pid)
-    return heldHere.has(r.nonce);
-  if (!alive(r.pid))
-    return false;
-  const e = elapsed(r.pid);
-  if (e === null)
-    return true;
-  return startedBy(e, r.at);
-}
-var startedBy = (elapsedS, at, now = Date.now()) => now - elapsedS * 1000 <= at + START_SLACK_MS;
-function newRecord(session) {
-  return {
-    pid: process.pid,
-    nonce: randomBytes(12).toString("hex"),
-    at: Date.now(),
-    ...session !== undefined ? { session } : {}
-  };
-}
-function createWhole(path, record) {
-  const tmp = `${path}.${randomBytes(8).toString("hex")}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(record)}
-`, { flag: "wx", mode: 384 });
-  try {
-    linkSync(tmp, path);
-    return true;
-  } catch (e) {
-    if (e.code === "EEXIST")
-      return false;
-    throw e;
-  } finally {
-    try {
-      unlinkSync(tmp);
-    } catch {}
-  }
-}
-var sameRecord = (path, nonce) => () => {
-  const now = readRecord(path);
-  return typeof now === "object" && now.nonce === nonce;
-};
-function reap(path, key, stillSame, elapsed, depth = 0) {
-  const guard = `${path}.reap-${key}`;
-  const mine = newRecord();
-  if (!createWhole(guard, mine)) {
-    const g = readRecord(guard);
-    if (typeof g === "object" && !lockHeld(g, elapsed)) {
-      if (depth < MAX_REAP_DEPTH)
-        reap(guard, g.nonce, sameRecord(guard, g.nonce), elapsed, depth + 1);
-    } else
-      Bun.sleepSync(REAP_WAIT_MS);
-    return;
-  }
-  heldHere.add(mine.nonce);
-  try {
-    if (stillSame())
-      unlinkSync(path);
-  } catch {} finally {
-    try {
-      unlinkSync(guard);
-    } catch {}
-    heldHere.delete(mine.nonce);
-  }
-}
-function takeDaemonLock(dir, elapsed = elapsedSeconds, session) {
-  if (session !== undefined && !SESSION_ID.test(session))
-    throw new Error(`invalid session id: ${session}`);
-  const path = join(dir, DAEMON_LOCK);
-  let last = null;
-  for (let round = 0;round < MAX_ROUNDS; round++) {
-    const record = newRecord(session);
-    if (createWhole(path, record)) {
-      heldHere.add(record.nonce);
-      tidyGuards(dir, elapsed);
-      return { ok: true, lock: { path, record } };
-    }
-    const seen = readRecord(path);
-    if (seen === "absent")
-      continue;
-    if (seen === "unreadable") {
-      let raw;
-      try {
-        raw = readFileSync(path);
-      } catch {
-        continue;
-      }
-      const same = () => {
-        try {
-          return readFileSync(path).equals(raw);
-        } catch {
-          return false;
-        }
-      };
-      reap(path, Bun.hash(raw).toString(16), same, elapsed);
-      continue;
-    }
-    if (lockHeld(seen, elapsed, session))
-      return { ok: false, holder: seen, path };
-    last = seen;
-    reap(path, seen.nonce, sameRecord(path, seen.nonce), elapsed);
-  }
-  const now = readRecord(path);
-  return { ok: false, holder: typeof now === "object" ? now : last ?? newRecord(), path };
-}
-function tidyGuards(dir, elapsed) {
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    if (!name.startsWith(`${DAEMON_LOCK}.reap-`) || name.endsWith(".tmp"))
-      continue;
-    const r = readRecord(join(dir, name));
-    if (typeof r === "object" && lockHeld(r, elapsed))
-      continue;
-    try {
-      unlinkSync(join(dir, name));
-    } catch {}
-  }
-}
-function releaseDaemonLock(lock) {
-  try {
-    if (sameRecord(lock.path, lock.record.nonce)())
-      unlinkSync(lock.path);
-  } catch {}
-  heldHere.delete(lock.record.nonce);
-}
-
-// src/kit/wire/discovery.ts
-import { randomBytes as randomBytes2 } from "crypto";
-import {
-  existsSync,
-  lstatSync,
-  readdirSync as readdirSync2,
-  readFileSync as readFileSync2,
-  renameSync,
-  rmSync,
-  statSync,
-  unlinkSync as unlinkSync2,
-  writeFileSync as writeFileSync2
-} from "fs";
-import { tmpdir } from "os";
-import { join as join2 } from "path";
-var SPELL_NAME = /^[a-z][a-z0-9-]*$/;
-function pointerPath(spell, id, opts = {}) {
-  if (!SPELL_NAME.test(spell))
-    throw new Error(`invalid spell name for discovery: ${spell}`);
-  if (id !== undefined && (!/^[A-Za-z0-9_.-]+$/.test(id) || id.toLowerCase() === "latest")) {
-    throw new Error(`invalid session id for discovery: ${id}`);
-  }
-  return join2(opts.tmp ?? tmpdir(), `${spell}.${id ?? "latest"}.json`);
-}
-function publishPointer(spell, pointer, opts = {}, { latest: asLatest = true } = {}) {
-  const session = pointerPath(spell, pointer.session_id, opts);
-  const latest = pointerPath(spell, undefined, opts);
-  const text = JSON.stringify(pointer);
-  writePointerFile(session, text);
-  if (asLatest)
-    writePointerFile(latest, text);
-  return { session, latest };
-}
-function writePointerFile(target, text) {
-  const tmp = `${target}.${process.pid}.${randomBytes2(6).toString("hex")}.tmp`;
-  try {
-    writeFileSync2(tmp, text, { flag: "wx", mode: 384 });
-    renameSync(tmp, target);
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {}
-    throw err;
-  }
-}
-var LAST_OPENED = "last-opened.json";
-var SESSION_ID2 = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-function recordLastOpened(dir, sessionId) {
-  if (!SESSION_ID2.test(sessionId))
-    throw new Error(`invalid session id: ${sessionId}`);
-  writePointerFile(join2(dir, LAST_OPENED), `${JSON.stringify({ session_id: sessionId, at: new Date().toISOString() })}
-`);
-}
-function removePointer(spell, id, opts = {}) {
-  const session = pointerPath(spell, id, opts);
-  const latest = pointerPath(spell, undefined, opts);
-  unlinkIfMatches(session, id, pointerSessionId);
-  unlinkIfMatches(latest, id, pointerSessionId);
-}
-function pointerSessionId(raw) {
-  try {
-    const id = JSON.parse(raw).session_id;
-    return typeof id === "string" ? id : null;
-  } catch {
-    return null;
-  }
-}
-function writeFileAtomic(target, text) {
-  const tmp = `${target}.${process.pid}.tmp`;
-  try {
-    writeFileSync2(tmp, text);
-    renameSync(tmp, target);
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {}
-    throw err;
-  }
-}
-function unlinkIfMatches(path, expected, identify = (raw) => raw.trim()) {
-  try {
-    if (!existsSync(path))
-      return false;
-    if (identify(readFileSync2(path, "utf8")) !== expected)
-      return false;
-    unlinkSync2(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// src/kit/wire/housekeeping.ts
-function shouldIdleClose(subscriberCount, idleMs, timeoutMs) {
-  if (timeoutMs <= 0)
-    return false;
-  if (subscriberCount > 0)
-    return false;
-  return idleMs >= timeoutMs;
-}
-function readSeconds(token) {
-  const t = token.trim();
-  if (!/^\d+(\.\d+)?$/.test(t) || !Number.isFinite(Number(t)))
-    return {
-      ok: false,
-      message: `"${token}" is not a number of seconds: write one such as 90 or 0.5 (0 or more, no sign or exponent)`
-    };
-  return { ok: true, seconds: Number(t) };
-}
-var TIMER_MAX_S = Math.floor((2 ** 31 - 1) / 1000);
-function startHousekeeping(opts) {
-  const tickMs = opts.tickMs ?? 250;
-  const snapshotMs = opts.snapshotMs ?? 1000;
-  const idleTimer = setInterval(() => {
-    const subscribers = opts.subscriberCount();
-    if (subscribers > 0)
-      opts.touch();
-    if (shouldIdleClose(subscribers, opts.idleMs(), opts.timeoutMs))
-      opts.onIdleClose();
-  }, tickMs);
-  const snap = opts.snapshot;
-  const snapTimer = snap ? setInterval(() => {
-    if (!snap.dirty())
-      return;
-    snap.clear();
-    snap.write();
-  }, snapshotMs) : null;
-  return () => {
-    clearInterval(idleTimer);
-    if (snapTimer !== null)
-      clearInterval(snapTimer);
-  };
-}
-async function drainAndStop(opts) {
-  const graceMs = opts.graceMs ?? 150;
-  const stopMs = opts.stopMs ?? 200;
-  const listeners = (opts.clients?.size ?? 0) + [...opts.sockets ?? []].length + (opts.server.pendingRequests ?? 0);
-  if (listeners > 0)
-    await new Promise((r) => setTimeout(r, graceMs));
-  if (opts.clients) {
-    for (const client of [...opts.clients])
-      client.close();
-  }
-  if (opts.sockets) {
-    for (const ws of [...opts.sockets]) {
-      try {
-        ws.close();
-      } catch {}
-    }
-  }
-  let raceTimer;
-  try {
-    await Promise.race([
-      Promise.resolve(opts.server.stop(true)),
-      new Promise((r) => {
-        raceTimer = setTimeout(r, stopMs);
-      })
-    ]);
-  } finally {
-    clearTimeout(raceTimer);
-  }
-}
-
-// src/kit/wire/origin.ts
-function ours(port) {
-  if (typeof port !== "number" || !Number.isFinite(port))
-    return [];
-  return [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
-}
-function sameOrigin(req, port) {
-  const origin = req.headers.get("origin");
-  if (origin === null)
-    return true;
-  return ours(port).includes(origin);
-}
-function refuseForeignOrigin(req, port, boundHost) {
-  if (!ownHost(req, port, boundHost))
-    return Response.json({ ok: false, error: "foreign host refused" }, { status: 403 });
-  if (sameOrigin(req, port))
-    return null;
-  return Response.json({ ok: false, error: "foreign origin refused" }, { status: 403 });
-}
-function ownHost(req, port, boundHost) {
-  const host = req.headers.get("host");
-  if (host === null)
-    return true;
-  if (typeof port !== "number" || !Number.isFinite(port))
-    return false;
-  const names = [`127.0.0.1:${port}`, `localhost:${port}`];
-  if (boundHost) {
-    const bound = boundHost.toLowerCase().replace(/^\[(.*)\]$/, "$1");
-    names.push(bound.includes(":") ? `[${bound}]:${port}` : `${bound}:${port}`);
-  }
-  return names.includes(host.toLowerCase());
-}
-
-// src/kit/wire/serveDist.ts
-import { existsSync as existsSync2, readFileSync as readFileSync3 } from "fs";
-import { join as join3 } from "path";
-function resolveMode(distDir) {
-  const override = process.env.SPELLBOOK_SURFACE_MODE;
-  if (override === "dev" || override === "release")
-    return override;
-  return existsSync2(join3(distDir, "index.html")) ? "release" : "dev";
-}
-var STATIC_CONTENT_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png"
-};
-function contentTypeFor(nameOrExt) {
-  const dot = nameOrExt.lastIndexOf(".");
-  const ext = dot === -1 ? "" : nameOrExt.slice(dot);
-  return STATIC_CONTENT_TYPES[ext] ?? "application/octet-stream";
-}
-function serveFromDist(distDir, rel) {
-  if (!rel || rel.includes("..") || rel.includes("/"))
-    return null;
-  if (!surfaceWhitelist(distDir).has(rel))
-    return null;
-  const file = join3(distDir, rel);
-  if (!existsSync2(file))
-    return null;
-  return new Response(Bun.file(file), { headers: { "Content-Type": contentTypeFor(rel) } });
-}
-var ENTRY_REF_RE = /(?:src|href)\s*=\s*"(?:\.\/)?([^"]+)"/g;
-var RELATIVE_REF_RE = /["'(]\.\/([^"'()\s]+)["')]/g;
-var TRANSITIVE_EXTS = [".js", ".css"];
-var whitelistCache = new Map;
-function refsIn(text, re) {
-  return [...text.matchAll(re)].map(([, ref]) => ref).filter((ref) => !!ref && !ref.includes("/") && !ref.includes("..") && !ref.includes(":") && !ref.startsWith("#") && !ref.startsWith("?"));
-}
-function surfaceWhitelist(distDir) {
-  const cached = whitelistCache.get(distDir);
-  if (cached)
-    return cached;
-  const names = new Set;
-  const entry = join3(distDir, "index.html");
-  if (existsSync2(entry)) {
-    names.add("index.html");
-    const html = readFileSync3(entry, "utf8");
-    const pending = [...refsIn(html, ENTRY_REF_RE), ...refsIn(html, RELATIVE_REF_RE)];
-    while (pending.length > 0) {
-      const name = pending.pop();
-      if (names.has(name))
-        continue;
-      const file = join3(distDir, name);
-      if (!existsSync2(file))
-        continue;
-      names.add(name);
-      if (!TRANSITIVE_EXTS.some((ext) => name.endsWith(ext)))
-        continue;
-      pending.push(...refsIn(readFileSync3(file, "utf8"), RELATIVE_REF_RE));
-    }
-  }
-  whitelistCache.set(distDir, names);
-  return names;
-}
-
-// src/kit/wire/sse.ts
-function sseResponse(opts) {
-  const { log, since, heartbeatMs, clients, signal, filter, openFrames, onOpen, onClose } = opts;
-  let unsubscribe = null;
-  let keepalive = null;
-  let closed = false;
-  const client = { close: () => {}, send: () => {} };
-  const teardown = () => {
-    if (closed)
-      return;
-    closed = true;
-    if (keepalive !== null)
-      clearInterval(keepalive);
-    unsubscribe?.();
-    clients?.delete(client);
-    onClose?.();
-  };
-  const stream = new ReadableStream({
-    start(controller) {
-      const encoder = new TextEncoder;
-      const safeEnqueue = (chunk) => {
-        if (closed)
-          return;
-        try {
-          controller.enqueue(encoder.encode(chunk));
-        } catch {
-          teardown();
-        }
-      };
-      client.close = () => {
-        teardown();
-        try {
-          controller.close();
-        } catch {}
-      };
-      client.send = safeEnqueue;
-      safeEnqueue(`: connected
-
-`);
-      if (openFrames)
-        for (const chunk of openFrames())
-          safeEnqueue(chunk);
-      unsubscribe = log.subscribe(since, (frame) => {
-        if (filter && !filter(frame))
-          return;
-        safeEnqueue(`data: ${JSON.stringify(frame)}
-
-`);
-      });
-      keepalive = setInterval(() => safeEnqueue(`: hb
-
-`), heartbeatMs);
-      signal?.addEventListener("abort", teardown, { once: true });
-      clients?.add(client);
-      onOpen?.();
-    },
-    cancel() {
-      teardown();
-    }
-  });
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive"
-    }
-  });
-}
-
 // src/kit/workspace/anchors.ts
 var CONTEXT_CHARS = 48;
 var ORPHANED = { from: null, to: null, how: "orphaned" };
@@ -17730,8 +17632,246 @@ function linesOf(text, from, to) {
   return { from: lineAt(text, from), to: lineAt(text, Math.max(from, to - 1)) };
 }
 
-// src/kit/workspace/daemon/appWork.ts
-import { readFileSync as readFileSync19 } from "fs";
+// src/kit/workspace/diff.ts
+function splitLines(text) {
+  return text.split(`
+`);
+}
+var MAX_EDITS = 3000;
+function myersTrace(a, b) {
+  const n = a.length;
+  const m = b.length;
+  const max = Math.min(n + m, MAX_EDITS);
+  const size = 2 * max + 1;
+  const offset = max;
+  let v = new Int32Array(size);
+  const trace = [];
+  for (let d = 0;d <= max; d++) {
+    trace.push(v.slice());
+    for (let k = -d;k <= d; k += 2) {
+      const down = v[offset + k + 1];
+      const right = v[offset + k - 1];
+      let x;
+      if (k === -d || k !== d && right < down)
+        x = down;
+      else
+        x = right + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) {
+        x++;
+        y++;
+      }
+      v[offset + k] = x;
+      if (x >= n && y >= m)
+        return trace;
+    }
+    v = v.slice();
+  }
+  return null;
+}
+function backtrack(a, b, trace) {
+  const offset = Math.min(a.length + b.length, MAX_EDITS);
+  const out = [];
+  let x = a.length;
+  let y = b.length;
+  for (let d = trace.length - 1;d >= 0; d--) {
+    const v = trace[d];
+    const k = x - y;
+    let prevK;
+    if (k === -d || k !== d && v[offset + k - 1] < v[offset + k + 1])
+      prevK = k + 1;
+    else
+      prevK = k - 1;
+    const prevX = v[offset + prevK];
+    const prevY = prevX - prevK;
+    while (x > prevX && y > prevY) {
+      x--;
+      y--;
+      out.push({ op: "same", a: x, b: y, text: a[x] });
+    }
+    if (d === 0)
+      break;
+    if (x > prevX) {
+      x--;
+      out.push({ op: "del", a: x, text: a[x] });
+    } else {
+      y--;
+      out.push({ op: "add", b: y, text: b[y] });
+    }
+  }
+  out.reverse();
+  return out;
+}
+function coarseLines(a, b) {
+  return [
+    ...a.map((text, i) => ({ op: "del", a: i, text })),
+    ...b.map((text, i) => ({ op: "add", b: i, text }))
+  ];
+}
+function collect(lines) {
+  const hunks = [];
+  let i = 0;
+  let id = 1;
+  while (i < lines.length) {
+    if (lines[i].op === "same") {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < lines.length && lines[i].op !== "same")
+      i++;
+    const run = lines.slice(start, i);
+    const del = run.filter((l) => l.op === "del");
+    const add = run.filter((l) => l.op === "add");
+    const aFrom = del.length ? del[0].a : nextIndex(lines, start, "a");
+    const bFrom = add.length ? add[0].b : nextIndex(lines, start, "b");
+    hunks.push({
+      id: id++,
+      aFrom,
+      aTo: aFrom + del.length,
+      bFrom,
+      bTo: bFrom + add.length,
+      del: del.map((l) => l.text),
+      add: add.map((l) => l.text)
+    });
+  }
+  return hunks;
+}
+function nextIndex(lines, from, side) {
+  for (let i = from;i < lines.length; i++) {
+    const at = lines[i][side];
+    if (at !== undefined)
+      return at;
+  }
+  let last = -1;
+  for (const l of lines) {
+    const at = l[side];
+    if (at !== undefined && at > last)
+      last = at;
+  }
+  return last + 1;
+}
+function words(line) {
+  return line.match(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]+/gu) ?? [];
+}
+function refine(before, after) {
+  const a = words(before);
+  const b = words(after);
+  const trace = myersTrace(a, b);
+  if (!trace)
+    return { del: [{ text: before, changed: true }], add: [{ text: after, changed: true }] };
+  const ops = backtrack(a, b, trace);
+  const del = [];
+  const add = [];
+  for (const op of ops) {
+    if (op.op === "same") {
+      push2(del, op.text, false);
+      push2(add, op.text, false);
+    } else if (op.op === "del")
+      push2(del, op.text, true);
+    else
+      push2(add, op.text, true);
+  }
+  return { del, add };
+}
+function push2(spans, text, changed) {
+  const last = spans[spans.length - 1];
+  if (last && last.changed === changed)
+    last.text += text;
+  else
+    spans.push({ text, changed });
+}
+function refineHunk(lines, hunk) {
+  if (hunk.del.length !== hunk.add.length || hunk.del.length === 0)
+    return;
+  const dels = lines.filter((l) => l.op === "del" && inRange(l.a, hunk.aFrom, hunk.aTo));
+  const adds = lines.filter((l) => l.op === "add" && inRange(l.b, hunk.bFrom, hunk.bTo));
+  for (let i = 0;i < dels.length && i < adds.length; i++) {
+    const d = dels[i];
+    const ad = adds[i];
+    const { del, add } = refine(d.text, ad.text);
+    d.spans = del;
+    ad.spans = add;
+  }
+}
+function inRange(at, from, to) {
+  return at !== undefined && at >= from && at < to;
+}
+function diffText(before, after) {
+  if (before === after) {
+    const lines = splitLines(before).map((text, i) => ({
+      op: "same",
+      a: i,
+      b: i,
+      text
+    }));
+    return { lines, hunks: [], same: true, coarse: false };
+  }
+  const a = splitLines(before);
+  const b = splitLines(after);
+  const trace = myersTrace(a, b);
+  const coarse = trace === null;
+  const lines = trace ? backtrack(a, b, trace) : coarseLines(a, b);
+  const hunks = collect(lines);
+  for (const h of hunks)
+    refineHunk(lines, h);
+  return { lines, hunks, same: false, coarse };
+}
+function applyHunks(before, hunks, take) {
+  const wanted = new Set(take);
+  const chosen = hunks.filter((h) => wanted.has(h.id)).sort((x, y) => y.aFrom - x.aFrom);
+  const lines = splitLines(before);
+  for (const h of chosen)
+    lines.splice(h.aFrom, h.aTo - h.aFrom, ...h.add);
+  return lines.join(`
+`);
+}
+function unified(diff, opts = { from: "a", to: "b" }) {
+  if (diff.same)
+    return "";
+  const context = opts.context ?? 3;
+  const out = [`--- ${opts.from}`, `+++ ${opts.to}`];
+  const groups = [];
+  for (const h of diff.hunks) {
+    const last = groups[groups.length - 1];
+    const prev = last?.[last.length - 1];
+    if (prev && h.aFrom - prev.aTo <= context * 2)
+      last.push(h);
+    else
+      groups.push([h]);
+  }
+  const a = splitLines(sideText(diff, "a"));
+  const b = splitLines(sideText(diff, "b"));
+  for (const group of groups) {
+    const first = group[0];
+    const last = group[group.length - 1];
+    const aStart = Math.max(0, first.aFrom - context);
+    const aEnd = Math.min(a.length, last.aTo + context);
+    const bStart = Math.max(0, first.bFrom - context);
+    const bEnd = Math.min(b.length, last.bTo + context);
+    out.push(`@@ -${aStart + 1},${aEnd - aStart} +${bStart + 1},${bEnd - bStart} @@`);
+    let at = aStart;
+    for (const h of group) {
+      for (;at < h.aFrom; at++)
+        out.push(` ${a[at]}`);
+      for (const line of h.del)
+        out.push(`-${line}`);
+      for (const line of h.add)
+        out.push(`+${line}`);
+      at = h.aTo;
+    }
+    for (;at < aEnd; at++)
+      out.push(` ${a[at]}`);
+  }
+  return `${out.join(`
+`)}
+`;
+}
+function sideText(diff, side) {
+  const skip = side === "a" ? "add" : "del";
+  return diff.lines.filter((l) => l.op !== skip).map((l) => l.text).join(`
+`);
+}
 
 // src/kit/workspace/session.ts
 import { closeSync as closeSync7, existsSync as existsSync11, fstatSync as fstatSync2, readdirSync as readdirSync12, readFileSync as readFileSync18 } from "fs";
@@ -19906,247 +20046,6 @@ function jsonProblem(text) {
 }
 function describeJsonProblem(p) {
   return `line ${p.line}, column ${p.column}: ${p.problem}`;
-}
-
-// src/kit/workspace/diff.ts
-function splitLines(text) {
-  return text.split(`
-`);
-}
-var MAX_EDITS = 3000;
-function myersTrace(a, b) {
-  const n = a.length;
-  const m = b.length;
-  const max = Math.min(n + m, MAX_EDITS);
-  const size = 2 * max + 1;
-  const offset = max;
-  let v = new Int32Array(size);
-  const trace = [];
-  for (let d = 0;d <= max; d++) {
-    trace.push(v.slice());
-    for (let k = -d;k <= d; k += 2) {
-      const down = v[offset + k + 1];
-      const right = v[offset + k - 1];
-      let x;
-      if (k === -d || k !== d && right < down)
-        x = down;
-      else
-        x = right + 1;
-      let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
-        x++;
-        y++;
-      }
-      v[offset + k] = x;
-      if (x >= n && y >= m)
-        return trace;
-    }
-    v = v.slice();
-  }
-  return null;
-}
-function backtrack(a, b, trace) {
-  const offset = Math.min(a.length + b.length, MAX_EDITS);
-  const out = [];
-  let x = a.length;
-  let y = b.length;
-  for (let d = trace.length - 1;d >= 0; d--) {
-    const v = trace[d];
-    const k = x - y;
-    let prevK;
-    if (k === -d || k !== d && v[offset + k - 1] < v[offset + k + 1])
-      prevK = k + 1;
-    else
-      prevK = k - 1;
-    const prevX = v[offset + prevK];
-    const prevY = prevX - prevK;
-    while (x > prevX && y > prevY) {
-      x--;
-      y--;
-      out.push({ op: "same", a: x, b: y, text: a[x] });
-    }
-    if (d === 0)
-      break;
-    if (x > prevX) {
-      x--;
-      out.push({ op: "del", a: x, text: a[x] });
-    } else {
-      y--;
-      out.push({ op: "add", b: y, text: b[y] });
-    }
-  }
-  out.reverse();
-  return out;
-}
-function coarseLines(a, b) {
-  return [
-    ...a.map((text, i) => ({ op: "del", a: i, text })),
-    ...b.map((text, i) => ({ op: "add", b: i, text }))
-  ];
-}
-function collect(lines) {
-  const hunks = [];
-  let i = 0;
-  let id = 1;
-  while (i < lines.length) {
-    if (lines[i].op === "same") {
-      i++;
-      continue;
-    }
-    const start = i;
-    while (i < lines.length && lines[i].op !== "same")
-      i++;
-    const run = lines.slice(start, i);
-    const del = run.filter((l) => l.op === "del");
-    const add = run.filter((l) => l.op === "add");
-    const aFrom = del.length ? del[0].a : nextIndex(lines, start, "a");
-    const bFrom = add.length ? add[0].b : nextIndex(lines, start, "b");
-    hunks.push({
-      id: id++,
-      aFrom,
-      aTo: aFrom + del.length,
-      bFrom,
-      bTo: bFrom + add.length,
-      del: del.map((l) => l.text),
-      add: add.map((l) => l.text)
-    });
-  }
-  return hunks;
-}
-function nextIndex(lines, from, side) {
-  for (let i = from;i < lines.length; i++) {
-    const at = lines[i][side];
-    if (at !== undefined)
-      return at;
-  }
-  let last = -1;
-  for (const l of lines) {
-    const at = l[side];
-    if (at !== undefined && at > last)
-      last = at;
-  }
-  return last + 1;
-}
-function words(line) {
-  return line.match(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]+/gu) ?? [];
-}
-function refine(before, after) {
-  const a = words(before);
-  const b = words(after);
-  const trace = myersTrace(a, b);
-  if (!trace)
-    return { del: [{ text: before, changed: true }], add: [{ text: after, changed: true }] };
-  const ops = backtrack(a, b, trace);
-  const del = [];
-  const add = [];
-  for (const op of ops) {
-    if (op.op === "same") {
-      push2(del, op.text, false);
-      push2(add, op.text, false);
-    } else if (op.op === "del")
-      push2(del, op.text, true);
-    else
-      push2(add, op.text, true);
-  }
-  return { del, add };
-}
-function push2(spans, text, changed) {
-  const last = spans[spans.length - 1];
-  if (last && last.changed === changed)
-    last.text += text;
-  else
-    spans.push({ text, changed });
-}
-function refineHunk(lines, hunk) {
-  if (hunk.del.length !== hunk.add.length || hunk.del.length === 0)
-    return;
-  const dels = lines.filter((l) => l.op === "del" && inRange(l.a, hunk.aFrom, hunk.aTo));
-  const adds = lines.filter((l) => l.op === "add" && inRange(l.b, hunk.bFrom, hunk.bTo));
-  for (let i = 0;i < dels.length && i < adds.length; i++) {
-    const d = dels[i];
-    const ad = adds[i];
-    const { del, add } = refine(d.text, ad.text);
-    d.spans = del;
-    ad.spans = add;
-  }
-}
-function inRange(at, from, to) {
-  return at !== undefined && at >= from && at < to;
-}
-function diffText(before, after) {
-  if (before === after) {
-    const lines = splitLines(before).map((text, i) => ({
-      op: "same",
-      a: i,
-      b: i,
-      text
-    }));
-    return { lines, hunks: [], same: true, coarse: false };
-  }
-  const a = splitLines(before);
-  const b = splitLines(after);
-  const trace = myersTrace(a, b);
-  const coarse = trace === null;
-  const lines = trace ? backtrack(a, b, trace) : coarseLines(a, b);
-  const hunks = collect(lines);
-  for (const h of hunks)
-    refineHunk(lines, h);
-  return { lines, hunks, same: false, coarse };
-}
-function applyHunks(before, hunks, take) {
-  const wanted = new Set(take);
-  const chosen = hunks.filter((h) => wanted.has(h.id)).sort((x, y) => y.aFrom - x.aFrom);
-  const lines = splitLines(before);
-  for (const h of chosen)
-    lines.splice(h.aFrom, h.aTo - h.aFrom, ...h.add);
-  return lines.join(`
-`);
-}
-function unified(diff, opts = { from: "a", to: "b" }) {
-  if (diff.same)
-    return "";
-  const context = opts.context ?? 3;
-  const out = [`--- ${opts.from}`, `+++ ${opts.to}`];
-  const groups = [];
-  for (const h of diff.hunks) {
-    const last = groups[groups.length - 1];
-    const prev = last?.[last.length - 1];
-    if (prev && h.aFrom - prev.aTo <= context * 2)
-      last.push(h);
-    else
-      groups.push([h]);
-  }
-  const a = splitLines(sideText(diff, "a"));
-  const b = splitLines(sideText(diff, "b"));
-  for (const group of groups) {
-    const first = group[0];
-    const last = group[group.length - 1];
-    const aStart = Math.max(0, first.aFrom - context);
-    const aEnd = Math.min(a.length, last.aTo + context);
-    const bStart = Math.max(0, first.bFrom - context);
-    const bEnd = Math.min(b.length, last.bTo + context);
-    out.push(`@@ -${aStart + 1},${aEnd - aStart} +${bStart + 1},${bEnd - bStart} @@`);
-    let at = aStart;
-    for (const h of group) {
-      for (;at < h.aFrom; at++)
-        out.push(` ${a[at]}`);
-      for (const line of h.del)
-        out.push(`-${line}`);
-      for (const line of h.add)
-        out.push(`+${line}`);
-      at = h.aTo;
-    }
-    for (;at < aEnd; at++)
-      out.push(` ${a[at]}`);
-  }
-  return `${out.join(`
-`)}
-`;
-}
-function sideText(diff, side) {
-  const skip = side === "a" ? "add" : "del";
-  return diff.lines.filter((l) => l.op !== skip).map((l) => l.text).join(`
-`);
 }
 
 // src/kit/workspace/session/compare.ts
@@ -28125,17 +28024,11 @@ class WorkspaceSession {
   persist() {
     this.core.persist();
   }
-  isWorkspace(abs) {
-    return this.places.isWorkspace(abs);
-  }
   display(abs) {
     return this.places.display(abs);
   }
   shownFolderOrDie(dir) {
     return this.places.shownFolderOrDie(dir);
-  }
-  namedAsContext(path) {
-    return this.places.namedAsContext(path);
   }
   revealTarget(rawPath) {
     return this.places.revealTarget(rawPath);
@@ -28194,17 +28087,8 @@ class WorkspaceSession {
   shownAt(rawPath) {
     return this.contextPart.shownAt(rawPath);
   }
-  heldPaths() {
-    return this.documents.heldPaths();
-  }
   findDoc(key) {
     return this.documents.findDoc(key);
-  }
-  itemName(abs, title) {
-    return this.documents.itemName(abs, title);
-  }
-  bundleTitleAt(abs) {
-    return this.documents.bundleTitleAt(abs);
   }
   openPath(rawPath, opts = {}) {
     return this.documents.openPath(rawPath, opts);
@@ -28221,14 +28105,8 @@ class WorkspaceSession {
   edit(slug, n, text) {
     return this.documents.edit(slug, n, text);
   }
-  editLeft(slug, n, text) {
-    return this.documents.editLeft(slug, n, text);
-  }
   newVersion(opts) {
     return this.documents.newVersion(opts);
-  }
-  checkDeletable(opts) {
-    return this.documents.checkDeletable(opts);
   }
   deleteVersion(opts) {
     return this.documents.deleteVersion(opts);
@@ -28247,9 +28125,6 @@ class WorkspaceSession {
   }
   noteLines(doc, note) {
     return this.notes.noteLines(doc, note);
-  }
-  noteDoc(id) {
-    return this.notes.noteDoc(id);
   }
   notesOf(opts) {
     return this.notes.notesOf(opts);
@@ -28280,9 +28155,6 @@ class WorkspaceSession {
   }
   forgetDoc(ref) {
     return this.reconcile.forgetDoc(ref);
-  }
-  imageFile(rawPath) {
-    return this.media.imageFile(rawPath);
   }
   openImage(rawPath) {
     if (!isAbsolute14(rawPath))
@@ -28340,35 +28212,11 @@ class WorkspaceSession {
       closeSync7(fd);
     }
   }
-  sidecarDocOf(abs, index) {
-    return this.sidecars.sidecarDocOf(abs, index);
-  }
-  imageOfDoc(path, index) {
-    return this.sidecars.imageOfDoc(path, index);
-  }
-  imageDescription(abs, index) {
-    return this.sidecars.imageDescription(abs, index);
-  }
-  sidecarFileOf(imageAbs) {
-    return this.sidecars.sidecarFileOf(imageAbs);
-  }
-  unchangedOrDie(path, hash) {
-    this.imageImport.unchangedOrDie(path, hash);
-  }
   describeImage(rawImage, source = "user") {
     return this.imageImport.describeImage(rawImage, source);
   }
-  imageNameIn(name) {
-    return this.imageImport.imageNameIn(name);
-  }
-  rememberImportName(abs, given) {
-    this.imageImport.rememberImportName(abs, given);
-  }
   importImage(name, bytes, opts) {
     return this.imageImport.importImage(name, bytes, opts);
-  }
-  importImageIntoBundle(rawBundle, name, bytes, how = "drop") {
-    return this.imageImport.importImageIntoBundle(rawBundle, name, bytes, how);
   }
   copyImageIntoBundle(rawImage, rawBundle) {
     return this.imageImport.copyImageIntoBundle(rawImage, rawBundle);
@@ -28376,27 +28224,12 @@ class WorkspaceSession {
   importImageBeside(rawDoc, name, bytes, how) {
     return this.imageImport.importImageBeside(rawDoc, name, bytes, how);
   }
-  replaceTargetOrDie(name, rawDir) {
-    return this.imageImport.replaceTargetOrDie(name, rawDir);
-  }
-  stageImage(target, name, bytes) {
-    return this.imageImport.stageImage(target, name, bytes);
-  }
-  placeStaged(staged, target) {
-    return this.imageImport.placeStaged(staged, target);
-  }
-  unstage(staged) {
-    this.imageImport.unstage(staged);
-  }
   static TRASH_COUNT_CAP = Trash.TRASH_COUNT_CAP;
   trashPreview(rawPath) {
     return this.trash.trashPreview(rawPath);
   }
   trashed(path) {
     return this.trash.trashed(path);
-  }
-  refreshBundle(abs) {
-    this.reconcile.refreshBundle(abs);
   }
   originalsUnder(abs) {
     return this.reconcile.originalsUnder(abs);
@@ -28430,9 +28263,6 @@ class WorkspaceSession {
   }
   rename(rawPath, name, opts = {}) {
     return this.structure.rename(rawPath, name, opts);
-  }
-  rebaseCopy(text, src, dest, copies) {
-    return this.relinkOnMove.rebaseCopy(text, src, dest, copies);
   }
   rewriteLinks(edits, opts = {}) {
     return this.relinkOnMove.rewriteLinks(edits, opts);
@@ -28480,9 +28310,6 @@ class WorkspaceSession {
   tasks() {
     return this.taskList.tasks();
   }
-  docView(d) {
-    return this.views.docView(d);
-  }
   doc(slug, opts = {}) {
     return this.views.doc(slug, opts);
   }
@@ -28491,9 +28318,6 @@ class WorkspaceSession {
   }
   searchEach(opts) {
     return this.searchPart.searchEach(opts);
-  }
-  linkHeadings(slug, path) {
-    return this.linkResolve.linkHeadings(slug, path);
   }
   linkTargets(slug) {
     return this.linkResolve.linkTargets(slug);
@@ -28507,12 +28331,6 @@ class WorkspaceSession {
   resolveLink(target, from, origin = "document") {
     return this.linkResolve.resolveLink(target, from, origin);
   }
-  droppedLinks(slug, paths) {
-    return this.linkResolve.droppedLinks(slug, paths);
-  }
-  embeds(slug, targets) {
-    return this.linkResolve.embeds(slug, targets);
-  }
   profiles() {
     return this.profilesPart.profiles();
   }
@@ -28524,12 +28342,6 @@ class WorkspaceSession {
   }
   linkCheck(opts = {}) {
     return this.linkCheckPart.linkCheck(opts);
-  }
-  contextDocs(paths) {
-    return this.linkResolve.contextDocs(paths);
-  }
-  contextDocEach(paths) {
-    return this.linkResolve.contextDocEach(paths);
   }
   linkGraph(opts = {}) {
     return this.linkReports.linkGraph(opts);
@@ -28563,80 +28375,317 @@ class WorkspaceSession {
   }
 }
 
-// src/kit/workspace/daemon/appWork.ts
-function createAppWork(n) {
-  const { core, session, history } = n;
-  const { broadcastState } = core;
-  const pushAppAct = (act) => {
-    const label = typeof act.label === "string" ? act.label.trim() : "";
-    if (!label)
-      throw new SessionError("history.push: an act needs a label", 400);
-    if (typeof act.undo !== "function")
-      throw new SessionError("history.push: an act needs an undo", 400);
-    const creates = (act.creates ?? []).map((c) => {
-      try {
-        return {
-          path: c.path,
-          dir: c.dir,
-          unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync19(c.path, "utf8"))
-        };
-      } catch {
-        throw new SessionError(`history.push: ${session.places.display(c.path)} is not there`, 400);
-      }
-    });
-    history.did({
-      label,
-      inverse: {
-        kind: "app",
-        label,
-        undo: act.undo,
-        ...act.redo && creates.length === 0 ? { redo: act.redo } : {},
-        ...creates.length > 0 ? { creates } : {}
-      }
-    });
-    broadcastState();
+// src/kit/workspace/waiting.ts
+var STALL_MS = 30000;
+var DEFAULT_SNOOZE_MS = 120000;
+var at = (ts, fallback) => {
+  const n = Date.parse(ts);
+  return Number.isFinite(n) ? n : fallback;
+};
+function waitingOn(chat, now, opts = {}) {
+  let pending = null;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (!m || m.from === "system")
+      continue;
+    if (m.from === "agent")
+      return null;
+    pending = m;
+    break;
+  }
+  if (!pending)
+    return null;
+  let since = pending.ts;
+  let messageId = pending.id;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (!m || m.from === "system")
+      continue;
+    if (m.from !== "human")
+      break;
+    since = m.ts;
+    messageId = m.id;
+  }
+  return { messageId, since, ...badgeFor(since, now, opts) };
+}
+function badgeFor(since, now, opts) {
+  const stallMs = opts.stallMs ?? STALL_MS;
+  const acknowledged = opts.acknowledgedUntil !== undefined && now < opts.acknowledgedUntil;
+  const stalled = now - at(since, now) >= stallMs && !acknowledged;
+  return {
+    badge: stalled ? "stalled" : "working",
+    ...acknowledged ? { acknowledged: true } : {}
   };
-  return { pushAppAct };
+}
+function humanWroteAt(n) {
+  const acts = [{ at: n.createdAt, by: n.by }];
+  if (n.editedAt !== undefined && n.editedBy)
+    acts.push({ at: n.editedAt, by: n.editedBy });
+  if (n.reopenedAt !== undefined && n.reopenedBy)
+    acts.push({ at: n.reopenedAt, by: n.reopenedBy });
+  let last = acts[0];
+  for (const a of acts)
+    if (Date.parse(a.at) >= Date.parse(last.at))
+      last = a;
+  return last.by === "human" ? last.at : null;
+}
+function notesWaiting(docs, chat, now, opts = {}) {
+  const answered = new Map;
+  const lastAsk = new Map;
+  chat.forEach((m, i) => {
+    const noteId = m.about?.noteId;
+    if (!noteId)
+      return;
+    if (m.from === "human" && m.via === "ask")
+      lastAsk.set(noteId, i);
+    if (m.from !== "agent")
+      return;
+    const t = Date.parse(m.ts);
+    if (Number.isFinite(t) && t > (answered.get(noteId) ?? Number.NEGATIVE_INFINITY))
+      answered.set(noteId, t);
+  });
+  const out = [];
+  for (const d of docs)
+    for (const n of d.notes) {
+      if (n.resolved)
+        continue;
+      const wrote = humanWroteAt(n);
+      const last = answered.get(n.id) ?? Number.NEGATIVE_INFINITY;
+      if (wrote === null || last > Date.parse(wrote))
+        continue;
+      const since = askAnsweredAt(chat, lastAsk.get(n.id), Date.parse(wrote)) ?? wrote;
+      out.push({
+        w: { doc: d.slug, noteId: n.id, since, ...badgeFor(since, now, opts) },
+        t: at(since, now)
+      });
+    }
+  return out.sort((a, b) => a.t - b.t).map((o) => o.w);
+}
+function askAnsweredAt(chat, askAt, wroteAt) {
+  if (askAt === undefined)
+    return null;
+  const asked = Date.parse(chat[askAt]?.ts ?? "");
+  if (!Number.isFinite(asked) || Number.isFinite(wroteAt) && asked < wroteAt)
+    return null;
+  for (let i = askAt + 1;i < chat.length; i++) {
+    const m = chat[i];
+    if (m?.from === "agent" && Date.parse(m.ts) > asked)
+      return m.ts;
+  }
+  return null;
+}
+function askOutstanding(note, chat) {
+  if (note.resolved)
+    return false;
+  let askedAt = Number.NaN;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (m?.from === "human" && m.via === "ask" && m.about?.noteId === note.id) {
+      askedAt = Date.parse(m.ts);
+      break;
+    }
+  }
+  if (!Number.isFinite(askedAt))
+    return false;
+  for (const w of [note.editedAt, note.reopenedAt])
+    if (w !== undefined && Date.parse(w) > askedAt)
+      return false;
+  for (let i = chat.length - 1;i >= 0; i--) {
+    const m = chat[i];
+    if (m?.from === "agent" && Date.parse(m.ts) > askedAt)
+      return false;
+  }
+  return true;
+}
+function attentionKey(w, notes = []) {
+  return [
+    w ? `${w.messageId}:${w.badge}${w.acknowledged ? ":ack" : ""}` : "-",
+    ...notes.map((n) => `${n.doc}/${n.noteId}:${n.badge}${n.acknowledged ? ":ack" : ""}`)
+  ].join("|");
+}
+var NOTE_TEXT_MAX = 1000;
+function noteEventFacts(slug, note, lines, session) {
+  const close = `note-resolve ${note.id} --session ${session} --doc ${slug}`;
+  const read = `notes --session ${session} --doc ${slug}`;
+  const reply = `\`note-reply ${note.id} --session ${session} --doc ${slug} "<answer>"\` (the note keeps their words)`;
+  const place = lines ? { lines } : { passage: "gone" };
+  const size = [...note.quote].length + [...note.body].length;
+  if (size <= NOTE_TEXT_MAX)
+    return {
+      ...place,
+      quote: note.quote,
+      body: note.body,
+      hint: lines ? `answer it with ${reply} or act on it, then \`${close}\` when it is dealt with` : `its passage is no longer in the active version; see \`${read}\`, then answer it with ${reply} or act on it, and \`${close}\` when it is dealt with`
+    };
+  return {
+    ...place,
+    hint: `too long to carry${lines ? "" : ", and its passage is no longer in the active version"}; read it with \`${read}\`, answer it with ${reply} or act on it, then \`${close}\``
+  };
+}
+function replyHint(session) {
+  return `\`say "<reply>" --session ${session}\` if a reply is all it needs; \`task "<what you are doing>" --session ${session}\` if it is work that outlasts a reply (${POSTS}); both, say first and then task, if you can answer part now and the rest is work`;
+}
+var POSTS = "it posts to the chat for you";
+function waitingHint(session) {
+  return `reply with \`say "<reply>" --session ${session}\`, start the work with \`task "<what you are doing>" --session ${session}\` (${POSTS}), or \`working --session ${session}\` to say you are still on it`;
 }
 
-// src/kit/wire/eventLog.ts
-var REPLAY_BUFFER_SIZE = 1000;
-function createEventLog(opts = {}) {
-  const bufferSize = opts.bufferSize ?? REPLAY_BUFFER_SIZE;
-  const epoch = opts.epoch;
-  const buffer = [];
-  const listeners = new Set;
-  let seq = 0;
+// src/kit/workspace/daemon/landings.ts
+import { isAbsolute as isAbsolute15, join as join26, resolve as resolve16 } from "path";
+function rebaseLines(pre, post, mine, swaps) {
+  const keptIn = (lines, from = 0) => lines.flatMap((text, i) => extractLinks(text).filter((l) => l.kind === "markdown" && swaps.has(l.raw)).map((l) => ({ line: from + i + 1, raw: l.raw })));
+  const postLines = splitLines(post);
+  const d = splitLines(pre).length === postLines.length ? diffText(pre, mine) : null;
+  if (!d || d.coarse)
+    return { text: mine, kept: keptIn(splitLines(mine)) };
+  const out = [];
+  const kept = [];
+  let i = 0;
+  while (i < d.lines.length) {
+    const l = d.lines[i];
+    if (l.op === "same") {
+      out.push(postLines[l.a]);
+      i++;
+      continue;
+    }
+    const was = [];
+    const typed = [];
+    for (;i < d.lines.length && d.lines[i].op !== "same"; i++) {
+      const x = d.lines[i];
+      (x.op === "del" ? was : typed).push(x.text);
+    }
+    const budget = new Map;
+    for (const line of was)
+      for (const link of extractLinks(line))
+        if (link.kind === "markdown" && swaps.has(link.raw))
+          budget.set(link.raw, (budget.get(link.raw) ?? 0) + 1);
+    const from = out.length;
+    for (const line of typed)
+      out.push(swapLinkTargets(line, (raw) => {
+        const left = budget.get(raw) ?? 0;
+        if (left === 0)
+          return;
+        budget.set(raw, left - 1);
+        return swaps.get(raw);
+      }).text);
+    kept.push(...keptIn(out.slice(from), from));
+  }
+  return { text: out.join(`
+`), kept };
+}
+function isDotPath(rel) {
+  return rel.split(/[\\/]/).some((seg) => seg.startsWith("."));
+}
+function headingLanding(opened, rawAnchor) {
+  const anchor = decodePath(rawAnchor);
+  const base = { anchor, doc: opened.slug, version: opened.version };
+  const m = findHeading(headingsOf(opened.text), anchor);
+  if (!m)
+    return base;
+  const { from, to } = lineRange(opened.text, m.heading.line);
   return {
-    epoch,
-    emit(msg) {
-      seq += 1;
-      const frame = { id: seq, ...msg };
-      frame.id = seq;
-      if (epoch !== undefined)
-        frame.epoch = epoch;
-      buffer.push(frame);
-      if (buffer.length > bufferSize)
-        buffer.shift();
-      for (const listener of listeners)
-        listener(frame);
-      return frame;
-    },
-    subscribe(since, listener) {
-      const from = !Number.isFinite(since) || since > seq ? -1 : since;
-      for (const frame of buffer) {
-        if (frame.id > from)
-          listener(frame);
-      }
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    cursor() {
-      return seq;
+    ...base,
+    found: {
+      text: headingPlainText(m.heading.text),
+      line: m.heading.line,
+      from,
+      to,
+      ...m.ambiguous ? { ambiguous: true } : {}
     }
   };
+}
+function graphOptions(raw) {
+  const out = {};
+  const strings = (key) => {
+    const v = raw[key];
+    if (v === undefined)
+      return;
+    if (!Array.isArray(v) || !v.every((x) => typeof x === "string"))
+      throw new SessionError(`graph: ${key} must be a list of names`, 400);
+    return v;
+  };
+  const count = (key) => {
+    const v = raw[key];
+    if (v === undefined)
+      return;
+    if (typeof v !== "number")
+      throw new SessionError(`graph: ${key} must be a number`, 400);
+    return v;
+  };
+  const text = (key) => {
+    const v = raw[key];
+    if (v === undefined)
+      return;
+    if (typeof v !== "string" || v === "")
+      throw new SessionError(`graph: ${key} must be a name or a path`, 400);
+    return v;
+  };
+  const focus = text("focus");
+  const within = text("within");
+  const hops = count("hops");
+  const limit = count("limit");
+  const rel = strings("rel");
+  const kind = strings("kind");
+  if (focus !== undefined)
+    out.focus = focus;
+  if (within !== undefined)
+    out.within = within;
+  if (hops !== undefined)
+    out.hops = hops;
+  if (limit !== undefined)
+    out.limit = limit;
+  if (rel !== undefined)
+    out.rel = rel;
+  if (kind !== undefined)
+    out.kind = kind;
+  if (raw.untyped !== undefined) {
+    if (typeof raw.untyped !== "boolean")
+      throw new SessionError("graph: untyped must be true or false", 400);
+    out.untyped = raw.untyped;
+  }
+  if (raw.kindless !== undefined) {
+    if (typeof raw.kindless !== "boolean")
+      throw new SessionError("graph: kindless must be true or false", 400);
+    out.kindless = raw.kindless;
+  }
+  if (raw.bundles !== undefined) {
+    if (typeof raw.bundles !== "boolean")
+      throw new SessionError("graph: bundles must be true or false", 400);
+    out.bundles = raw.bundles;
+  }
+  const edge = edgeKinds(raw.edge, "graph");
+  if (edge !== undefined)
+    out.edge = edge;
+  return out;
+}
+function edgeKinds(v, verb) {
+  if (v === undefined)
+    return;
+  if (!Array.isArray(v) || v.length === 0 || !v.every((x) => typeof x === "string" && x !== ""))
+    throw new SessionError(`${verb}: edge must be a list of edge kinds (link, or the app's)`, 400);
+  return v;
+}
+function surfacePath(p) {
+  const t = p.trim();
+  if (t === "~" || t.startsWith("~/"))
+    return expandHome(t);
+  if (!isAbsolute15(t))
+    throw new SessionError(`"${p}" is not a full path: start it with / or ~/`, 400);
+  return resolve16(t);
+}
+function anchorSurfacePaths(op) {
+  const out = { ...op };
+  for (const k of ["dir", "path", "into"])
+    if (typeof out[k] === "string")
+      out[k] = surfacePath(out[k]);
+  return out;
+}
+function expandHome(p) {
+  if (p === "~")
+    return homeDir();
+  if (p.startsWith("~/"))
+    return join26(homeDir(), p.slice(2));
+  return resolve16(p);
 }
 
 // src/kit/workspace/daemon/rules.ts
@@ -28799,6 +28848,535 @@ var SURFACE_OPS = [
 ];
 var CLIENT_OPS = [...SURFACE_OPS, ...STRUCTURE_OPS];
 
+// src/kit/workspace/daemon/agentOps.ts
+function createAgentOps(n) {
+  const {
+    core,
+    session,
+    opts,
+    ctx,
+    verbs,
+    engine,
+    history,
+    prefsFile,
+    line,
+    announce,
+    revealPath,
+    docName,
+    resolveDone,
+    prefs,
+    messages,
+    watching,
+    imagesIn,
+    saving,
+    structure,
+    linkFollow
+  } = n;
+  const { send, emit, broadcastState } = core;
+  const { readPrefs, setPrefs } = prefs;
+  const { viaOf } = messages;
+  const { syncWatchers, tellInvalidJson } = watching;
+  const { addPaths } = imagesIn;
+  const { activate, slugOf, mayDeleteVersion, afterDelete } = saving;
+  const { relink } = linkFollow;
+  const callVerb = async (name, args, call) => {
+    const handler = verbs.get(name);
+    if (!handler)
+      return null;
+    return { result: await handler(ctx, args, call) };
+  };
+  const showForAgent = (cmd) => {
+    const byHunk = cmd.hunk !== undefined;
+    const byQuote = typeof cmd.quote === "string" && cmd.quote !== "";
+    const byHeading = typeof cmd.heading === "string" && cmd.heading.trim() !== "";
+    if ([byHunk, byQuote, byHeading].filter(Boolean).length !== 1)
+      throw new SessionError("show needs one of hunk (a change), quote (a passage) or heading (a heading)", 400);
+    const headingIn = (text, where) => {
+      const hs = headingsOf(text);
+      const m = findHeading(hs, cmd.heading);
+      if (m)
+        return m;
+      const near = nearestHeading(hs, cmd.heading);
+      throw new SessionError(`${where} has no heading "${cmd.heading}"${near ? `; the nearest is "${headingPlainText(near.text)}"` : ""}`, 404, hs.map((h) => headingPlainText(h.text)));
+    };
+    if (byHunk && (!Number.isInteger(cmd.hunk) || cmd.hunk < 1))
+      throw new SessionError(`show: ${String(cmd.hunk)} is not a hunk id`, 400);
+    if (cmd.doc && isAbsolute16(cmd.doc) && !session.documents.findDoc(cmd.doc)) {
+      if (byHunk)
+        throw new SessionError(`${basename23(cmd.doc)} is not open in this session, so it has no changes to show`, 404, undefined, "run: version-new --doc <path>, write the version, then diff and show");
+      let onDisk;
+      try {
+        onDisk = readFileSync19(cmd.doc, "utf8");
+      } catch {
+        throw new SessionError(`no document at ${cmd.doc}`, 404);
+      }
+      if (byHeading)
+        headingIn(onDisk, basename23(cmd.doc));
+      else if (!onDisk.includes(cmd.quote))
+        throw new SessionError(`${basename23(cmd.doc)} does not contain that text: quote it exactly as it appears`, 404);
+      const o = session.documents.openPath(cmd.doc, { focus: false });
+      syncWatchers();
+      if (o.created)
+        emit("doc.opened", {
+          doc: o.slug,
+          path: session.documents.activePath(o.slug),
+          by: "agent"
+        });
+    }
+    const key = cmd.doc ?? session.openDocSlug;
+    if (!key)
+      throw new SessionError("no document is open: name one with --doc", 409);
+    const d = session.views.doc(slugOf(key), { takesPath: true });
+    let target;
+    let said;
+    let answer;
+    if (byHunk) {
+      const against = cmd.against ?? "original";
+      const p = session.comparePart.compare({ doc: d.slug, against });
+      const hunks = p.diff.hunks;
+      const i = hunks.findIndex((h) => h.id === cmd.hunk);
+      const side = sideName(against, d.name);
+      if (i === -1)
+        throw new SessionError(hunks.length === 0 ? `v${d.active} of ${d.slug} has no changes against ${side}` : `v${d.active} of ${d.slug} has no hunk ${cmd.hunk} against ${side}: run diff again for the ids`, 404, hunks.map((h) => String(h.id)));
+      const h = hunks[i];
+      target = { doc: d.slug, version: d.active, hunk: h.id, against };
+      said = `Agent is showing you change ${i + 1} of ${hunks.length} in ${docName(d.slug)}, v${d.active} compared with ${side}.`;
+      answer = { hunk: h.id, of: hunks.length, against, line: h.aFrom + 1 };
+    } else if (byHeading) {
+      const text = session.documents.readVersion(d.slug, d.active).text;
+      const m = headingIn(text, `v${d.active} of ${d.slug}`);
+      const { from, to } = lineRange(text, m.heading.line);
+      const quote = text.slice(from, to);
+      const name = headingPlainText(m.heading.text);
+      target = { doc: d.slug, version: d.active, from, to, quote };
+      said = `Agent is showing you the heading "${quoteLabel(name)}" in ${docName(d.slug)}.`;
+      answer = {
+        heading: name,
+        from,
+        to,
+        line: m.heading.line,
+        ...m.ambiguous ? { ambiguous: true } : {}
+      };
+    } else {
+      const quote = cmd.quote;
+      const text = session.documents.readVersion(d.slug, d.active).text;
+      const at = text.indexOf(quote);
+      if (at === -1)
+        throw new SessionError(`v${d.active} of ${d.slug} does not contain that text: quote it exactly as it appears`, 404);
+      target = { doc: d.slug, version: d.active, from: at, to: at + quote.length, quote };
+      said = `Agent is showing you "${quoteLabel(quote)}" in ${docName(d.slug)}.`;
+      answer = { quote, from: at, to: at + quote.length, line: linesOf(text, at, at + 1).from };
+    }
+    if (session.openDocSlug !== d.slug) {
+      session.documents.openSlug(d.slug);
+      broadcastState();
+    }
+    send({ op: "show", ...target });
+    line(said);
+    return { doc: d.slug, version: d.active, ...answer, surfaces: core.sockets().size };
+  };
+  const handleAgentCmd = async (cmd) => {
+    if (isStructureOp(cmd))
+      return structure.structure(anchorSurfacePaths(cmd), "agent");
+    switch (cmd.op) {
+      case "doctor": {
+        const list = session.views.checkup();
+        return { findings: list, count: list.length };
+      }
+      case "search":
+        return { ...session.searchPart.search(cmd) };
+      case "backlinks": {
+        const edge = edgeKinds(cmd.edge, "backlinks");
+        return { ...session.linkReports.backlinks(cmd.doc, edge ? { edge } : {}) };
+      }
+      case "link.check": {
+        const edge = edgeKinds(cmd.edge, "link-check");
+        return { ...session.linkCheckPart.linkCheck(edge ? { edge } : {}) };
+      }
+      case "graph": {
+        const { op: _op, ...opts } = cmd;
+        return { ...session.linkReports.linkGraph(graphOptions(opts)) };
+      }
+      case "profiles":
+        return { ...session.profilesPart.profiles() };
+      case "profile":
+        return { ...session.profilesPart.documentProfile(cmd.doc) };
+      case "profile.check":
+        return { ...session.profilesPart.profileCheck() };
+      case "relations":
+        return { ...session.relationsPart.relations() };
+      case "image.settings": {
+        const given = {};
+        for (const [field, key] of Object.entries(IMAGE_PREF_KEYS)) {
+          const v = cmd[field];
+          if (v !== undefined)
+            given[key] = String(v).trim();
+        }
+        const before = readImageImportSettings(readPrefs());
+        if (Object.keys(given).length > 0)
+          setPrefs(given);
+        const settings = readImageImportSettings(readPrefs());
+        const changed = JSON.stringify(before) !== JSON.stringify(settings);
+        if (changed) {
+          const what = [
+            ...before.format !== settings.format ? [settings.format === "webp" ? "convert to WebP" : "keep the format they come in"] : [],
+            ...before.quality !== settings.quality ? [`quality ${settings.quality}`] : [],
+            ...before.maxSide !== settings.maxSide ? [
+              settings.maxSide === null ? "no limit on size" : `longest side ${settings.maxSide} px`
+            ] : []
+          ];
+          line(`Agent changed the image import settings: ${what.join(", ")}. Images brought in are now ${describeImageImport(settings)}.`);
+        }
+        return { settings, summary: describeImageImport(settings), changed, file: prefsFile };
+      }
+      case "image.describe": {
+        const source = cmd.source ?? "user";
+        if (!IMAGE_SOURCES.includes(source))
+          throw new SessionError(`describe-image: --source must be one of ${IMAGE_SOURCES.join(", ")}`, 400, [...IMAGE_SOURCES]);
+        const made = session.imageImport.describeImage(cmd.image, source);
+        syncWatchers();
+        history.did({
+          label: `created ${basename23(made.path)}`,
+          inverse: { kind: "delete", path: made.path, dir: false, unchanged: made.hash }
+        });
+        announce(`Agent started a description of ${session.places.display(made.image)}, in ${session.places.display(made.path)}.`, { fact: "image.describe", by: "agent", path: made.path, image: made.image });
+        const o = session.documents.openPath(made.path, { focus: false });
+        if (o.created)
+          emit("doc.opened", {
+            doc: o.slug,
+            path: session.documents.activePath(o.slug),
+            by: "agent"
+          });
+        const label = cmd.label ?? "Description";
+        const v = session.documents.newVersion({ doc: o.slug, label, by: "agent" });
+        line(`Agent created v${v.version.n} of ${docName(v.slug)} from v${v.version.fromVersion}: ${label}.`);
+        emit("version.created", {
+          doc: v.slug,
+          version: v.version.n,
+          fromVersion: v.version.fromVersion,
+          label,
+          by: "agent",
+          path: v.version.path
+        });
+        broadcastState();
+        return {
+          image: made.image,
+          sidecar: made.path,
+          doc: v.slug,
+          version: v.version.n,
+          from: v.version.fromVersion,
+          path: v.version.path
+        };
+      }
+      case "reveal": {
+        const target = revealPath(cmd.path);
+        emit("system", { fact: "reveal", by: "agent", path: target, text: `Revealed ${target}` });
+        return { path: target, revealed: true };
+      }
+      case "version.delete": {
+        await mayDeleteVersion(cmd.doc, cmd.version, "agent");
+        const r = session.documents.deleteVersion({ doc: cmd.doc, version: cmd.version });
+        await afterDelete(r.slug, r.version, "agent");
+        line(`Agent deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`);
+        emit("version.deleted", { doc: r.slug, version: r.version, by: "agent" });
+        return { doc: r.slug, version: r.version, remaining: r.remaining };
+      }
+      case "note.add": {
+        const r = session.notes.addNote({
+          doc: cmd.doc,
+          body: cmd.body,
+          by: "agent",
+          quote: cmd.quote
+        });
+        line(`Agent noted "${quoteLabel(r.note.quote)}" on ${docName(r.slug)}.`);
+        emit("note.added", { doc: r.slug, note: r.note.id, by: "agent" }, { wake: false });
+        return { doc: r.slug, note: r.note.id, quote: r.note.quote };
+      }
+      case "notes": {
+        const r = session.notes.notesOf({ doc: cmd.doc, ...cmd.all ? { all: true } : {} });
+        return { doc: r.slug, notes: r.notes };
+      }
+      case "note.reply": {
+        const r = session.notes.replyToNote({ doc: cmd.doc, id: cmd.id, text: cmd.body });
+        broadcastState();
+        return { id: r.message.id, doc: r.slug, note: r.note.id };
+      }
+      case "note.edit": {
+        const r = session.notes.editNote({ doc: cmd.doc, id: cmd.id, body: cmd.body, by: "agent" });
+        if (!r.changed)
+          return { doc: r.slug, note: r.note.id, body: r.note.body, unchanged: true };
+        line(`Agent rewrote a note on ${docName(r.slug)}: "${quoteLabel(r.note.quote)}".`);
+        emit("system", { fact: "note.edited", doc: r.slug, note: r.note.id, by: "agent" }, { wake: false });
+        return { doc: r.slug, note: r.note.id, body: r.note.body };
+      }
+      case "note.resolve": {
+        const r = session.notes.resolveNote({
+          doc: cmd.doc,
+          id: cmd.id,
+          resolved: cmd.resolved,
+          by: "agent"
+        });
+        line(`Agent ${cmd.resolved ? "resolved" : "reopened"} a note on ${docName(r.slug)}: "${quoteLabel(r.note.quote)}".`);
+        emit("note.resolved", { doc: r.slug, note: r.note.id, by: "agent", resolved: r.note.resolved }, { wake: false });
+        return { doc: r.slug, note: r.note.id, resolved: r.note.resolved };
+      }
+      case "working": {
+        const ms = cmd.seconds !== undefined ? cmd.seconds * 1000 : DEFAULT_SNOOZE_MS;
+        const acknowledgedUntil = Date.now() + Math.max(0, ms);
+        messages.snooze(acknowledgedUntil);
+        const w = waitingOn(session.chats.messages(), Date.now(), {
+          acknowledgedUntil,
+          stallMs: opts.stallMs
+        });
+        if (w)
+          messages.nudge(w.messageId);
+        broadcastState();
+        return {
+          until: new Date(acknowledgedUntil).toISOString(),
+          seconds: Math.round(Math.max(0, ms) / 1000),
+          ...w ? { waiting: w.messageId } : {}
+        };
+      }
+      case "task.create": {
+        const title = cmd.title.trim();
+        if (!title)
+          throw new SessionError("a task needs to say what the work is", 400);
+        if (cmd.parent)
+          session.taskList.task(cmd.parent);
+        const m = session.chats.addMessage({ from: "agent", type: "message", text: title });
+        const t = engine.create({
+          title,
+          by: "agent",
+          status: "running",
+          messageId: m.id,
+          ...cmd.detail ? { detail: cmd.detail } : {},
+          ...cmd.parent ? { parent: cmd.parent } : {}
+        });
+        return { task: t.id, title: t.title, status: t.status, message_id: m.id };
+      }
+      case "task.status": {
+        const t = engine.setDetail(cmd.id, cmd.detail, "agent");
+        return { task: t.id, status: t.status, detail: t.detail };
+      }
+      case "task.done": {
+        const r = engine.finish(cmd.id, cmd.failed ? "failed" : "done", cmd.failed ? { detail: cmd.outcome } : { outcome: cmd.outcome }, "agent");
+        return { task: r.task.id, status: r.task.status, already: r.already };
+      }
+      case "task.cancel": {
+        const r = engine.cancel(cmd.id, "agent");
+        return { task: r.task.id, status: r.task.status, already: r.already };
+      }
+      case "diff": {
+        const p = session.comparePart.compare({ doc: cmd.doc, against: cmd.against });
+        return {
+          doc: p.doc,
+          active: p.active,
+          against: p.against,
+          same: p.diff.same,
+          coarse: p.diff.coarse,
+          hunks: p.diff.hunks,
+          unified: unified(p.diff, {
+            from: `v${p.active}`,
+            to: sideName(p.against, session.views.doc(p.doc).name),
+            ...cmd.context === undefined ? {} : { context: cmd.context }
+          })
+        };
+      }
+      case "merge": {
+        const r = session.comparePart.merge({
+          doc: cmd.doc,
+          against: cmd.against,
+          hunks: cmd.hunks,
+          json: "refuse"
+        });
+        send({
+          op: "version.text",
+          doc: r.slug,
+          version: r.version,
+          text: r.text,
+          origin: "remote"
+        });
+        line(`Agent took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(cmd.against, session.views.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`);
+        emit("merged", {
+          doc: r.slug,
+          version: r.version,
+          against: cmd.against,
+          hunks: cmd.hunks,
+          by: "agent"
+        });
+        return { doc: r.slug, version: r.version, applied: r.applied };
+      }
+      case "show":
+        return showForAgent(cmd);
+      case "context.add": {
+        const added = addPaths(cmd.paths);
+        return { entries: added.map((a) => ({ ...a.entry, added: a.added })) };
+      }
+      case "version.new": {
+        if (cmd.doc && isAbsolute16(cmd.doc) && !session.documents.findDoc(cmd.doc)) {
+          const o = session.documents.openPath(cmd.doc, { focus: false });
+          syncWatchers();
+          if (o.created)
+            emit("doc.opened", {
+              doc: o.slug,
+              path: session.documents.activePath(o.slug),
+              by: "agent"
+            });
+        }
+        if (cmd.body !== undefined && typeof cmd.body !== "string")
+          throw new SessionError("version.new: body must be text", 400);
+        const r = session.documents.newVersion({
+          doc: cmd.doc,
+          from: cmd.from,
+          label: cmd.label,
+          ...cmd.body !== undefined ? { body: cmd.body } : {},
+          by: "agent"
+        });
+        line(`Agent created v${r.version.n} of ${docName(r.slug)} from v${r.version.fromVersion}${cmd.label ? `: ${cmd.label}` : ""}.`);
+        if (cmd.body !== undefined)
+          tellInvalidJson(r.slug, r.version.n);
+        emit("version.created", {
+          doc: r.slug,
+          version: r.version.n,
+          fromVersion: r.version.fromVersion,
+          ...cmd.label ? { label: cmd.label } : {},
+          by: "agent",
+          path: r.version.path
+        });
+        return {
+          doc: r.slug,
+          version: r.version.n,
+          from: r.version.fromVersion,
+          path: r.version.path,
+          written: cmd.body !== undefined
+        };
+      }
+      case "say": {
+        const raw = cmd.about;
+        const noteId = typeof raw?.noteId === "string" && raw.noteId ? raw.noteId : undefined;
+        const about = noteId ? { noteId } : undefined;
+        const { via, advice } = viaOf(cmd.via, "agent");
+        const m = session.chats.addMessage({
+          from: "agent",
+          type: "message",
+          text: cmd.text,
+          ...about ? { about } : {},
+          ...via ? { via } : {}
+        });
+        broadcastState();
+        return { id: m.id, ...advice.length > 0 ? { warning: advice.join(" ") } : {} };
+      }
+      case "activate":
+        return activate(cmd.doc, cmd.version, "agent");
+      case "relink":
+        return relink("agent");
+      case "close":
+        resolveDone({ code: 0, reason: "close", by: "agent" });
+        return {};
+      default:
+        throw new SessionError(`unrecognised command ${JSON.stringify(cmd.op)}: nothing was applied`, 400, [
+          "context.add",
+          "version.new",
+          "say",
+          "activate",
+          "close",
+          "doctor",
+          "search",
+          "backlinks",
+          "link.check",
+          "graph",
+          "profiles",
+          "profile",
+          "profile.check",
+          "relations",
+          "image.describe",
+          "image.settings",
+          "reveal",
+          ...STRUCTURE_OPS,
+          ...verbs.keys()
+        ]);
+    }
+  };
+  return { callVerb, showForAgent, handleAgentCmd };
+}
+
+// src/kit/workspace/daemon/appWork.ts
+import { readFileSync as readFileSync20 } from "fs";
+function createAppWork(n) {
+  const { core, session, history } = n;
+  const { broadcastState } = core;
+  const pushAppAct = (act) => {
+    const label = typeof act.label === "string" ? act.label.trim() : "";
+    if (!label)
+      throw new SessionError("history.push: an act needs a label", 400);
+    if (typeof act.undo !== "function")
+      throw new SessionError("history.push: an act needs an undo", 400);
+    const creates = (act.creates ?? []).map((c) => {
+      try {
+        return {
+          path: c.path,
+          dir: c.dir,
+          unchanged: c.dir ? treeHash(c.path) : contentHash(readFileSync20(c.path, "utf8"))
+        };
+      } catch {
+        throw new SessionError(`history.push: ${session.places.display(c.path)} is not there`, 400);
+      }
+    });
+    history.did({
+      label,
+      inverse: {
+        kind: "app",
+        label,
+        undo: act.undo,
+        ...act.redo && creates.length === 0 ? { redo: act.redo } : {},
+        ...creates.length > 0 ? { creates } : {}
+      }
+    });
+    broadcastState();
+  };
+  return { pushAppAct };
+}
+
+// src/kit/wire/eventLog.ts
+var REPLAY_BUFFER_SIZE = 1000;
+function createEventLog(opts = {}) {
+  const bufferSize = opts.bufferSize ?? REPLAY_BUFFER_SIZE;
+  const epoch = opts.epoch;
+  const buffer = [];
+  const listeners = new Set;
+  let seq = 0;
+  return {
+    epoch,
+    emit(msg) {
+      seq += 1;
+      const frame = { id: seq, ...msg };
+      frame.id = seq;
+      if (epoch !== undefined)
+        frame.epoch = epoch;
+      buffer.push(frame);
+      if (buffer.length > bufferSize)
+        buffer.shift();
+      for (const listener of listeners)
+        listener(frame);
+      return frame;
+    },
+    subscribe(since, listener) {
+      const from = !Number.isFinite(since) || since > seq ? -1 : since;
+      for (const frame of buffer) {
+        if (frame.id > from)
+          listener(frame);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    cursor() {
+      return seq;
+    }
+  };
+}
+
 // src/kit/workspace/daemon/core.ts
 function createCore(n) {
   const { app, appEvents, tailRules, opts, agentListening, viewState, sendState } = n;
@@ -28887,8 +29465,431 @@ function createCore(n) {
   };
 }
 
+// src/kit/workspace/daemon/http.ts
+import { closeSync as closeSync8 } from "fs";
+
+// src/kit/wire/origin.ts
+function ours(port) {
+  if (typeof port !== "number" || !Number.isFinite(port))
+    return [];
+  return [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+}
+function sameOrigin(req, port) {
+  const origin = req.headers.get("origin");
+  if (origin === null)
+    return true;
+  return ours(port).includes(origin);
+}
+function refuseForeignOrigin(req, port, boundHost) {
+  if (!ownHost(req, port, boundHost))
+    return Response.json({ ok: false, error: "foreign host refused" }, { status: 403 });
+  if (sameOrigin(req, port))
+    return null;
+  return Response.json({ ok: false, error: "foreign origin refused" }, { status: 403 });
+}
+function ownHost(req, port, boundHost) {
+  const host = req.headers.get("host");
+  if (host === null)
+    return true;
+  if (typeof port !== "number" || !Number.isFinite(port))
+    return false;
+  const names = [`127.0.0.1:${port}`, `localhost:${port}`];
+  if (boundHost) {
+    const bound = boundHost.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+    names.push(bound.includes(":") ? `[${bound}]:${port}` : `${bound}:${port}`);
+  }
+  return names.includes(host.toLowerCase());
+}
+
+// src/kit/wire/sse.ts
+function sseResponse(opts) {
+  const { log, since, heartbeatMs, clients, signal, filter, openFrames, onOpen, onClose } = opts;
+  let unsubscribe = null;
+  let keepalive = null;
+  let closed = false;
+  const client = { close: () => {}, send: () => {} };
+  const teardown = () => {
+    if (closed)
+      return;
+    closed = true;
+    if (keepalive !== null)
+      clearInterval(keepalive);
+    unsubscribe?.();
+    clients?.delete(client);
+    onClose?.();
+  };
+  const stream = new ReadableStream({
+    start(controller) {
+      const encoder = new TextEncoder;
+      const safeEnqueue = (chunk) => {
+        if (closed)
+          return;
+        try {
+          controller.enqueue(encoder.encode(chunk));
+        } catch {
+          teardown();
+        }
+      };
+      client.close = () => {
+        teardown();
+        try {
+          controller.close();
+        } catch {}
+      };
+      client.send = safeEnqueue;
+      safeEnqueue(`: connected
+
+`);
+      if (openFrames)
+        for (const chunk of openFrames())
+          safeEnqueue(chunk);
+      unsubscribe = log.subscribe(since, (frame) => {
+        if (filter && !filter(frame))
+          return;
+        safeEnqueue(`data: ${JSON.stringify(frame)}
+
+`);
+      });
+      keepalive = setInterval(() => safeEnqueue(`: hb
+
+`), heartbeatMs);
+      signal?.addEventListener("abort", teardown, { once: true });
+      clients?.add(client);
+      onOpen?.();
+    },
+    cancel() {
+      teardown();
+    }
+  });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive"
+    }
+  });
+}
+
+// src/kit/wire/heartbeat.ts
+var MAX_IDLE_TIMEOUT_SEC = 255;
+var DEFAULT_HEARTBEAT_MS = 15000;
+var MISSED_BEATS = 3;
+function tailIdleMs(beatMs) {
+  return beatMs * MISSED_BEATS;
+}
+
+// src/kit/workspace/heartbeat.ts
+var IDLE_TIMEOUT_SEC = MAX_IDLE_TIMEOUT_SEC;
+var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
+var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
+var AGENT_TAIL_PARAM = "agent";
+var AGENT_ONCE_PARAM = "once";
+var AGENT_ALL_PARAM = "all";
+var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
+
+// src/kit/workspace/daemon/http.ts
+function createHttp(n) {
+  const {
+    core,
+    session,
+    opts,
+    app,
+    mode,
+    devIndex,
+    routes,
+    ctx,
+    verbs,
+    activeOf,
+    refuseMissingDir,
+    replyRaw,
+    viewState,
+    sendState,
+    presence,
+    imagesIn,
+    saving,
+    callVerb,
+    handleAgentCmd,
+    handleClientOp
+  } = n;
+  const { log, sseClients, touch, surfaceId } = core;
+  const { holdAgent, agentTailOpened, agentTailClosed } = presence;
+  const { imageIn, imageIntoBundle, imageBeside } = imagesIn;
+  const beforeKitAct = (op) => {
+    if (typeof op !== "string" || !opts.hooks?.beforeKitAct)
+      return;
+    opts.hooks.beforeKitAct(op, ctx);
+  };
+  const refusal = (e) => {
+    if (e instanceof SessionError)
+      return Response.json({
+        ok: false,
+        error: e.message,
+        ...e.choices ? { choices: e.choices } : {},
+        ...e.hint ? { hint: e.hint } : {},
+        ...e instanceof ImageTakenError ? { name: e.takenName } : {}
+      }, { status: e.status });
+    if (e instanceof PathError)
+      return Response.json({ ok: false, error: e.message }, { status: 404 });
+    return Response.json({ ok: false, error: String(e) }, { status: 500 });
+  };
+  const eventsResponse = (req, url) => {
+    touch();
+    const agent = url.searchParams.get(AGENT_TAIL_PARAM) === "1";
+    const once = url.searchParams.get(AGENT_ONCE_PARAM) === "1";
+    const all = url.searchParams.get(AGENT_ALL_PARAM) === "1";
+    const since = Number.parseInt(url.searchParams.get("since") ?? "-1", 10);
+    let sent = false;
+    return sseResponse({
+      log,
+      since,
+      heartbeatMs: SSE_HEARTBEAT_MS,
+      clients: sseClients,
+      signal: req.signal,
+      filter: (frame) => {
+        const pass = !agent || all || !(QUIET in frame);
+        if (pass)
+          sent = true;
+        return pass;
+      },
+      onOpen: () => {
+        touch();
+        if (agent)
+          agentTailOpened();
+      },
+      onClose: () => {
+        touch();
+        if (agent)
+          agentTailClosed(once && sent);
+      }
+    });
+  };
+  const distDir = opts.surface?.distDir;
+  const server = Bun.serve({
+    port: opts.port ?? 0,
+    hostname: "127.0.0.1",
+    routes,
+    idleTimeout: IDLE_TIMEOUT_SEC,
+    development: { hmr: mode === "dev" && devIndex !== undefined },
+    async fetch(req, srv) {
+      {
+        const refused = refuseForeignOrigin(req, srv.port, srv.hostname);
+        if (refused)
+          return refused;
+      }
+      const url = new URL(req.url);
+      const path = url.pathname;
+      if (path === "/ws")
+        return srv.upgrade(req) ? undefined : new Response("upgrade required", { status: 426 });
+      if (req.method === "GET" && path === "/state") {
+        touch();
+        const state = viewState();
+        const full = url.searchParams.get("full") === "1";
+        return Response.json({
+          ...state,
+          chat: full ? state.chat : state.chat.slice(-10),
+          chatTotal: state.chat.length,
+          active: activeOf(),
+          cursor: log.cursor(),
+          epoch: log.epoch
+        });
+      }
+      if (req.method === "GET" && path === "/events")
+        return eventsResponse(req, url);
+      if (req.method === "GET" && path === "/fs/version") {
+        touch();
+        try {
+          return Response.json(session.documents.readVersion(url.searchParams.get("doc") ?? "", Number.parseInt(url.searchParams.get("v") ?? "", 10)));
+        } catch (e) {
+          return refusal(e);
+        }
+      }
+      if (req.method === "GET" && path === "/fs/list") {
+        touch();
+        try {
+          return Response.json({
+            entries: listDir(expandHome(url.searchParams.get("path") ?? "~"))
+          });
+        } catch (e) {
+          return Response.json({ ok: false, error: messageOf(e) }, { status: 404 });
+        }
+      }
+      if (req.method === "GET" && (path === "/fs/file" || path === "/fs/thumb")) {
+        touch();
+        if (crossSite(req))
+          return imageRefusal(403, "images are served to this app's own page");
+        const w = Number(url.searchParams.get("w") ?? THUMB_WIDTHS[0]);
+        const width = THUMB_WIDTHS.find((x) => x === w);
+        if (path === "/fs/thumb" && width === undefined)
+          return imageRefusal(400, `a thumbnail is ${THUMB_WIDTHS.join(" or ")} pixels wide`);
+        try {
+          const f = session.media.imageFile(url.searchParams.get("path") ?? "");
+          const original = { fd: f.fd, size: f.size };
+          if (path === "/fs/file" || width === undefined)
+            return imageResponse(req, original, f.type, f.stamp);
+          try {
+            const out = await thumbnail(session.dir, () => {
+              if (f.size > THUMB_SOURCE_MAX_BYTES)
+                throw new ImageError("the image is too large to preview", "too-large");
+              return readAllFd(f.fd, f.size);
+            }, f.stamp, width);
+            closeSync8(f.fd);
+            return imageResponse(req, { path: out }, "image/webp", `${f.stamp}-${width}`);
+          } catch {
+            return imageResponse(req, original, f.type, f.stamp);
+          }
+        } catch (e) {
+          return refusal(e);
+        }
+      }
+      if (req.method === "POST" && path === "/fs/image") {
+        touch();
+        if (crossSite(req))
+          return imageRefusal(403, "images come in from this app's own page");
+        try {
+          const q = url.searchParams;
+          const onTaken = q.get("onTaken") ?? "ask";
+          if (onTaken !== "ask" && onTaken !== "keep-both" && onTaken !== "replace")
+            throw new SessionError(`onTaken is ask, keep-both or replace, not ${onTaken}`, 400, [
+              "ask",
+              "keep-both",
+              "replace"
+            ]);
+          const dir = q.get("dir");
+          const doc = q.get("doc");
+          const how = q.get("how") ?? "drop";
+          if (how !== "paste" && how !== "drop")
+            throw new SessionError(`how is paste or drop, not ${how}`, 400, ["paste", "drop"]);
+          const tooLarge = () => new SessionError(`that file is larger than ${IMAGE_MAX_BYTES / 1024 / 1024} MB: not brought in`, 400);
+          const declared = Number(req.headers.get("content-length") ?? 0);
+          if (declared > IMAGE_MAX_BYTES)
+            throw tooLarge();
+          const bytes = await readCapped(req.body, IMAGE_MAX_BYTES);
+          if (!bytes)
+            throw tooLarge();
+          if (req.headers.has("content-length") && bytes.byteLength < declared)
+            throw new SessionError(`the upload ended after ${bytes.byteLength} of ${declared} bytes: not brought in`, 400);
+          const bundle = q.get("bundle");
+          if (bundle)
+            return Response.json({
+              ok: true,
+              ...await imageIntoBundle(surfacePath(bundle), q.get("name") ?? "", bytes, how)
+            });
+          if (doc)
+            return Response.json({
+              ok: true,
+              ...await imageBeside(surfacePath(doc), q.get("name") ?? "", bytes, how)
+            });
+          const r = await imageIn(q.get("name") ?? "", bytes, {
+            ...dir ? { dir: surfacePath(dir) } : {},
+            onTaken
+          });
+          return Response.json({ ok: true, ...r });
+        } catch (e) {
+          return refusal(e);
+        }
+      }
+      if (req.method === "POST" && path === "/cmd") {
+        let body;
+        try {
+          body = await req.json();
+        } catch {
+          return Response.json({ ok: false, error: "bad json" }, { status: 400 });
+        }
+        touch();
+        if (req.headers.get(NOT_PRESENCE_HEADER) !== "1")
+          holdAgent(presence.agentGraceMs());
+        if (body === null || typeof body !== "object" || Array.isArray(body))
+          return Response.json({ ok: false, error: 'a command must be a JSON object, with its "op"' }, { status: 400 });
+        try {
+          const cmd = body;
+          const hit = typeof cmd.op === "string" ? verbs.has(cmd.op) : false;
+          if (hit) {
+            const r = await callVerb(cmd.op, cmd, { from: "agent", reply: () => {} });
+            const result = r?.result;
+            return Response.json({
+              ok: true,
+              ...result && typeof result === "object" ? result : {}
+            });
+          }
+          refuseMissingDir(cmd);
+          checkAgentCmd(cmd);
+          beforeKitAct(cmd.op);
+          return Response.json({ ok: true, ...await handleAgentCmd(body) });
+        } catch (e) {
+          return refusal(e);
+        }
+      }
+      const custom = await opts.http?.(req, url, ctx);
+      if (custom)
+        return custom;
+      if (mode === "release" && distDir) {
+        const asset = serveFromDist(distDir, path === "/" ? "index.html" : path.slice(1));
+        if (asset)
+          return asset;
+      }
+      return Response.json({ error: "not found" }, { status: 404 });
+    },
+    websocket: {
+      open(ws) {
+        core.addSocket(ws);
+        touch();
+        const state = viewState();
+        sendState(ws, state, opts.appState ? JSON.stringify(state.appState) : null, {});
+      },
+      async message(ws, raw) {
+        touch();
+        let msg;
+        let rid;
+        try {
+          msg = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
+        } catch (e) {
+          process.stderr.write(`${app.name}: bad json from browser: ${e}
+`);
+          return;
+        }
+        const idOf = msg?.rid;
+        rid = typeof idOf === "string" || typeof idOf === "number" ? idOf : undefined;
+        if (rid !== undefined && msg?.op === "edit")
+          saving.markEditTaken(ws, rid);
+        try {
+          const name = msg?.op;
+          if (typeof name === "string" && verbs.has(name)) {
+            await callVerb(name, msg, {
+              from: "surface",
+              surface: surfaceId(ws),
+              reply: (frame) => replyRaw(ws, frame, rid)
+            });
+            return;
+          }
+          beforeKitAct(name);
+          await handleClientOp(ws, msg, rid);
+        } catch (e) {
+          replyRaw(ws, {
+            op: "error",
+            message: messageOf(e),
+            ...e instanceof SessionError && e.hint ? { hint: e.hint } : {}
+          }, rid);
+        }
+      },
+      close(ws) {
+        core.dropSocket(ws);
+        const id = core.surfaceIdOf(ws);
+        if (id && opts.hooks?.onSurfaceClose) {
+          try {
+            opts.hooks.onSurfaceClose(id, ctx);
+          } catch (e) {
+            process.stderr.write(`${app.name}: onSurfaceClose failed: ${messageOf(e)}
+`);
+          }
+        }
+      }
+    }
+  });
+  return { server };
+}
+
 // src/kit/workspace/daemon/imagesIn.ts
-import { basename as basename23, dirname as dirname26, extname as extname7, relative as relative18, sep as sep26 } from "path";
+import { basename as basename24, dirname as dirname26, extname as extname7, relative as relative18, sep as sep26 } from "path";
 function createImagesIn(n) {
   const { core, session, opts, history, announce, readPrefs, syncWatchers, trash } = n;
   const { emit, broadcastState } = core;
@@ -28963,7 +29964,7 @@ function createImagesIn(n) {
       session.imageImport.rememberImportName(r.path, i.given);
       syncWatchers();
       history.did({
-        label: `copied in ${basename23(r.path)}`,
+        label: `copied in ${basename24(r.path)}`,
         inverse: { kind: "delete", path: r.path, dir: false }
       });
       announce(`You copied ${raw} in as ${session.places.display(r.path)}${how}.`, {
@@ -29093,166 +30094,8 @@ function createImagesIn(n) {
   };
 }
 
-// src/kit/workspace/daemon/landings.ts
-import { isAbsolute as isAbsolute15, join as join26, resolve as resolve16 } from "path";
-function rebaseLines(pre, post, mine, swaps) {
-  const keptIn = (lines, from = 0) => lines.flatMap((text, i) => extractLinks(text).filter((l) => l.kind === "markdown" && swaps.has(l.raw)).map((l) => ({ line: from + i + 1, raw: l.raw })));
-  const postLines = splitLines(post);
-  const d = splitLines(pre).length === postLines.length ? diffText(pre, mine) : null;
-  if (!d || d.coarse)
-    return { text: mine, kept: keptIn(splitLines(mine)) };
-  const out = [];
-  const kept = [];
-  let i = 0;
-  while (i < d.lines.length) {
-    const l = d.lines[i];
-    if (l.op === "same") {
-      out.push(postLines[l.a]);
-      i++;
-      continue;
-    }
-    const was = [];
-    const typed = [];
-    for (;i < d.lines.length && d.lines[i].op !== "same"; i++) {
-      const x = d.lines[i];
-      (x.op === "del" ? was : typed).push(x.text);
-    }
-    const budget = new Map;
-    for (const line of was)
-      for (const link of extractLinks(line))
-        if (link.kind === "markdown" && swaps.has(link.raw))
-          budget.set(link.raw, (budget.get(link.raw) ?? 0) + 1);
-    const from = out.length;
-    for (const line of typed)
-      out.push(swapLinkTargets(line, (raw) => {
-        const left = budget.get(raw) ?? 0;
-        if (left === 0)
-          return;
-        budget.set(raw, left - 1);
-        return swaps.get(raw);
-      }).text);
-    kept.push(...keptIn(out.slice(from), from));
-  }
-  return { text: out.join(`
-`), kept };
-}
-function isDotPath(rel) {
-  return rel.split(/[\\/]/).some((seg) => seg.startsWith("."));
-}
-function headingLanding(opened, rawAnchor) {
-  const anchor = decodePath(rawAnchor);
-  const base = { anchor, doc: opened.slug, version: opened.version };
-  const m = findHeading(headingsOf(opened.text), anchor);
-  if (!m)
-    return base;
-  const { from, to } = lineRange(opened.text, m.heading.line);
-  return {
-    ...base,
-    found: {
-      text: headingPlainText(m.heading.text),
-      line: m.heading.line,
-      from,
-      to,
-      ...m.ambiguous ? { ambiguous: true } : {}
-    }
-  };
-}
-function graphOptions(raw) {
-  const out = {};
-  const strings = (key) => {
-    const v = raw[key];
-    if (v === undefined)
-      return;
-    if (!Array.isArray(v) || !v.every((x) => typeof x === "string"))
-      throw new SessionError(`graph: ${key} must be a list of names`, 400);
-    return v;
-  };
-  const count = (key) => {
-    const v = raw[key];
-    if (v === undefined)
-      return;
-    if (typeof v !== "number")
-      throw new SessionError(`graph: ${key} must be a number`, 400);
-    return v;
-  };
-  const text = (key) => {
-    const v = raw[key];
-    if (v === undefined)
-      return;
-    if (typeof v !== "string" || v === "")
-      throw new SessionError(`graph: ${key} must be a name or a path`, 400);
-    return v;
-  };
-  const focus = text("focus");
-  const within = text("within");
-  const hops = count("hops");
-  const limit = count("limit");
-  const rel = strings("rel");
-  const kind = strings("kind");
-  if (focus !== undefined)
-    out.focus = focus;
-  if (within !== undefined)
-    out.within = within;
-  if (hops !== undefined)
-    out.hops = hops;
-  if (limit !== undefined)
-    out.limit = limit;
-  if (rel !== undefined)
-    out.rel = rel;
-  if (kind !== undefined)
-    out.kind = kind;
-  if (raw.untyped !== undefined) {
-    if (typeof raw.untyped !== "boolean")
-      throw new SessionError("graph: untyped must be true or false", 400);
-    out.untyped = raw.untyped;
-  }
-  if (raw.kindless !== undefined) {
-    if (typeof raw.kindless !== "boolean")
-      throw new SessionError("graph: kindless must be true or false", 400);
-    out.kindless = raw.kindless;
-  }
-  if (raw.bundles !== undefined) {
-    if (typeof raw.bundles !== "boolean")
-      throw new SessionError("graph: bundles must be true or false", 400);
-    out.bundles = raw.bundles;
-  }
-  const edge = edgeKinds(raw.edge, "graph");
-  if (edge !== undefined)
-    out.edge = edge;
-  return out;
-}
-function edgeKinds(v, verb) {
-  if (v === undefined)
-    return;
-  if (!Array.isArray(v) || v.length === 0 || !v.every((x) => typeof x === "string" && x !== ""))
-    throw new SessionError(`${verb}: edge must be a list of edge kinds (link, or the app's)`, 400);
-  return v;
-}
-function surfacePath(p) {
-  const t = p.trim();
-  if (t === "~" || t.startsWith("~/"))
-    return expandHome(t);
-  if (!isAbsolute15(t))
-    throw new SessionError(`"${p}" is not a full path: start it with / or ~/`, 400);
-  return resolve16(t);
-}
-function anchorSurfacePaths(op) {
-  const out = { ...op };
-  for (const k of ["dir", "path", "into"])
-    if (typeof out[k] === "string")
-      out[k] = surfacePath(out[k]);
-  return out;
-}
-function expandHome(p) {
-  if (p === "~")
-    return homeDir();
-  if (p.startsWith("~/"))
-    return join26(homeDir(), p.slice(2));
-  return resolve16(p);
-}
-
 // src/kit/workspace/daemon/linkFollow.ts
-import { basename as basename24, dirname as dirname27 } from "path";
+import { basename as basename25, dirname as dirname27 } from "path";
 
 // src/kit/workspace/history.ts
 class FollowError extends Error {
@@ -29604,7 +30447,7 @@ function createLinkFollow(n) {
     const wiki = m.wiki ?? [];
     if (fixes.length === 0 && wiki.length === 0)
       return;
-    const what = basename24(m.from);
+    const what = basename25(m.from);
     redoBroke = { fixes, wiki, what };
     linkNote = ` ${brokenText(fixes, wiki, what)}`;
   };
@@ -29629,7 +30472,7 @@ function createLinkFollow(n) {
         const links = inv.links ? followLinks(inv.links, what) : null;
         const follow = inv.follow ? runFollow(inv.follow) : undefined;
         return {
-          label: `moved ${what} back into ${basename24(dirname27(m.path))}${links?.label ?? ""}`,
+          label: `moved ${what} back into ${basename25(dirname27(m.path))}${links?.label ?? ""}`,
           inverse: {
             kind: "move",
             path: m.path,
@@ -29645,7 +30488,7 @@ function createLinkFollow(n) {
           ...inv.title ? { title: inv.title.to ?? null } : {}
         });
         noteRedoBroke(m, dir);
-        const n = isBundleRoot(m.path) ? renamedNames(m) : { from: basename24(m.from), to: basename24(m.path) };
+        const n = isBundleRoot(m.path) ? renamedNames(m) : { from: basename25(m.from), to: basename25(m.path) };
         const links = inv.links ? followLinks(inv.links, n.from) : null;
         const follow = inv.follow ? runFollow(inv.follow) : undefined;
         return {
@@ -29653,7 +30496,7 @@ function createLinkFollow(n) {
           inverse: {
             kind: "rename",
             path: m.path,
-            name: basename24(m.from),
+            name: basename25(m.from),
             ...links ? { links: links.back } : {},
             ...follow ? { follow } : {},
             ...m.title ? { title: m.title.from !== undefined ? { to: m.title.from } : {} } : {}
@@ -29850,161 +30693,6 @@ function cleanAppAbout(given) {
   if (many > 0)
     advice.push(`${n(many)} dropped past the first ${APP_ABOUT_PARTS_MAX}.`);
   return { parts, advice };
-}
-
-// src/kit/workspace/waiting.ts
-var STALL_MS = 30000;
-var DEFAULT_SNOOZE_MS = 120000;
-var at = (ts, fallback) => {
-  const n = Date.parse(ts);
-  return Number.isFinite(n) ? n : fallback;
-};
-function waitingOn(chat, now, opts = {}) {
-  let pending = null;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (!m || m.from === "system")
-      continue;
-    if (m.from === "agent")
-      return null;
-    pending = m;
-    break;
-  }
-  if (!pending)
-    return null;
-  let since = pending.ts;
-  let messageId = pending.id;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (!m || m.from === "system")
-      continue;
-    if (m.from !== "human")
-      break;
-    since = m.ts;
-    messageId = m.id;
-  }
-  return { messageId, since, ...badgeFor(since, now, opts) };
-}
-function badgeFor(since, now, opts) {
-  const stallMs = opts.stallMs ?? STALL_MS;
-  const acknowledged = opts.acknowledgedUntil !== undefined && now < opts.acknowledgedUntil;
-  const stalled = now - at(since, now) >= stallMs && !acknowledged;
-  return {
-    badge: stalled ? "stalled" : "working",
-    ...acknowledged ? { acknowledged: true } : {}
-  };
-}
-function humanWroteAt(n) {
-  const acts = [{ at: n.createdAt, by: n.by }];
-  if (n.editedAt !== undefined && n.editedBy)
-    acts.push({ at: n.editedAt, by: n.editedBy });
-  if (n.reopenedAt !== undefined && n.reopenedBy)
-    acts.push({ at: n.reopenedAt, by: n.reopenedBy });
-  let last = acts[0];
-  for (const a of acts)
-    if (Date.parse(a.at) >= Date.parse(last.at))
-      last = a;
-  return last.by === "human" ? last.at : null;
-}
-function notesWaiting(docs, chat, now, opts = {}) {
-  const answered = new Map;
-  const lastAsk = new Map;
-  chat.forEach((m, i) => {
-    const noteId = m.about?.noteId;
-    if (!noteId)
-      return;
-    if (m.from === "human" && m.via === "ask")
-      lastAsk.set(noteId, i);
-    if (m.from !== "agent")
-      return;
-    const t = Date.parse(m.ts);
-    if (Number.isFinite(t) && t > (answered.get(noteId) ?? Number.NEGATIVE_INFINITY))
-      answered.set(noteId, t);
-  });
-  const out = [];
-  for (const d of docs)
-    for (const n of d.notes) {
-      if (n.resolved)
-        continue;
-      const wrote = humanWroteAt(n);
-      const last = answered.get(n.id) ?? Number.NEGATIVE_INFINITY;
-      if (wrote === null || last > Date.parse(wrote))
-        continue;
-      const since = askAnsweredAt(chat, lastAsk.get(n.id), Date.parse(wrote)) ?? wrote;
-      out.push({
-        w: { doc: d.slug, noteId: n.id, since, ...badgeFor(since, now, opts) },
-        t: at(since, now)
-      });
-    }
-  return out.sort((a, b) => a.t - b.t).map((o) => o.w);
-}
-function askAnsweredAt(chat, askAt, wroteAt) {
-  if (askAt === undefined)
-    return null;
-  const asked = Date.parse(chat[askAt]?.ts ?? "");
-  if (!Number.isFinite(asked) || Number.isFinite(wroteAt) && asked < wroteAt)
-    return null;
-  for (let i = askAt + 1;i < chat.length; i++) {
-    const m = chat[i];
-    if (m?.from === "agent" && Date.parse(m.ts) > asked)
-      return m.ts;
-  }
-  return null;
-}
-function askOutstanding(note, chat) {
-  if (note.resolved)
-    return false;
-  let askedAt = Number.NaN;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (m?.from === "human" && m.via === "ask" && m.about?.noteId === note.id) {
-      askedAt = Date.parse(m.ts);
-      break;
-    }
-  }
-  if (!Number.isFinite(askedAt))
-    return false;
-  for (const w of [note.editedAt, note.reopenedAt])
-    if (w !== undefined && Date.parse(w) > askedAt)
-      return false;
-  for (let i = chat.length - 1;i >= 0; i--) {
-    const m = chat[i];
-    if (m?.from === "agent" && Date.parse(m.ts) > askedAt)
-      return false;
-  }
-  return true;
-}
-function attentionKey(w, notes = []) {
-  return [
-    w ? `${w.messageId}:${w.badge}${w.acknowledged ? ":ack" : ""}` : "-",
-    ...notes.map((n) => `${n.doc}/${n.noteId}:${n.badge}${n.acknowledged ? ":ack" : ""}`)
-  ].join("|");
-}
-var NOTE_TEXT_MAX = 1000;
-function noteEventFacts(slug, note, lines, session) {
-  const close = `note-resolve ${note.id} --session ${session} --doc ${slug}`;
-  const read = `notes --session ${session} --doc ${slug}`;
-  const reply = `\`note-reply ${note.id} --session ${session} --doc ${slug} "<answer>"\` (the note keeps their words)`;
-  const place = lines ? { lines } : { passage: "gone" };
-  const size = [...note.quote].length + [...note.body].length;
-  if (size <= NOTE_TEXT_MAX)
-    return {
-      ...place,
-      quote: note.quote,
-      body: note.body,
-      hint: lines ? `answer it with ${reply} or act on it, then \`${close}\` when it is dealt with` : `its passage is no longer in the active version; see \`${read}\`, then answer it with ${reply} or act on it, and \`${close}\` when it is dealt with`
-    };
-  return {
-    ...place,
-    hint: `too long to carry${lines ? "" : ", and its passage is no longer in the active version"}; read it with \`${read}\`, answer it with ${reply} or act on it, then \`${close}\``
-  };
-}
-function replyHint(session) {
-  return `\`say "<reply>" --session ${session}\` if a reply is all it needs; \`task "<what you are doing>" --session ${session}\` if it is work that outlasts a reply (${POSTS}); both, say first and then task, if you can answer part now and the rest is work`;
-}
-var POSTS = "it posts to the chat for you";
-function waitingHint(session) {
-  return `reply with \`say "<reply>" --session ${session}\`, start the work with \`task "<what you are doing>" --session ${session}\` (${POSTS}), or \`working --session ${session}\` to say you are still on it`;
 }
 
 // src/kit/workspace/daemon/messages.ts
@@ -30289,7 +30977,7 @@ function createPicker(n) {
 }
 
 // src/kit/workspace/daemon/prefs.ts
-import { readFileSync as readFileSync20 } from "fs";
+import { readFileSync as readFileSync21 } from "fs";
 function createPrefs(n) {
   const { core, prefsFile } = n;
   const PREF_KEY = /^[a-z][a-z0-9:._-]{0,63}$/;
@@ -30298,7 +30986,7 @@ function createPrefs(n) {
   const readPrefs = () => {
     const out = {};
     try {
-      const raw = JSON.parse(readFileSync20(prefsFile, "utf8"));
+      const raw = JSON.parse(readFileSync21(prefsFile, "utf8"));
       if (raw && typeof raw === "object" && !Array.isArray(raw)) {
         for (const [k, v] of Object.entries(raw))
           if (PREF_KEY.test(k) && typeof v === "string" && v.length <= PREF_VALUE_MAX)
@@ -30524,7 +31212,7 @@ function createSaving(n) {
 }
 
 // src/kit/workspace/daemon/structure.ts
-import { basename as basename25, dirname as dirname28 } from "path";
+import { basename as basename26, dirname as dirname28 } from "path";
 function createStructure(n) {
   const {
     core,
@@ -30551,7 +31239,7 @@ function createStructure(n) {
   } = n;
   const { send, broadcastState } = core;
   const isBundleRoot = (p) => bundleOf(p)?.inner === "";
-  const nameOf = (p, title) => isBundleRoot(p) ? title ? bundleDisplayName(basename25(p), title.was) : session.documents.itemName(p) : basename25(p);
+  const nameOf = (p, title) => isBundleRoot(p) ? title ? bundleDisplayName(basename26(p), title.was) : session.documents.itemName(p) : basename26(p);
   const named = (p, name) => {
     const type = isBundleRoot(p) ? bundleTypeOf(p) : null;
     return type ? `the ${type.label} ${name ?? nameOf(p)}` : session.places.display(p);
@@ -30575,7 +31263,7 @@ function createStructure(n) {
       now = m.path;
       noteRedoBroke(m, "redo");
     };
-    return { kind: "app", label: `turned ${basename25(from)} into a set`, undo, redo };
+    return { kind: "app", label: `turned ${basename26(from)} into a set`, undo, redo };
   };
   const structure = (op, by) => {
     const who = by === "agent" ? "Agent" : "You";
@@ -30611,7 +31299,7 @@ function createStructure(n) {
         fixes = links ?? [];
         wiki = w ?? [];
         r = m;
-        text = `${who} turned ${basename25(m.from)} into a set: ${shown(m.folder)}.`;
+        text = `${who} turned ${basename26(m.from)} into a set: ${shown(m.folder)}.`;
         own = { inverse: setMakeInverse(m.from, m.path) };
         break;
       }
@@ -30702,7 +31390,7 @@ function createStructure(n) {
       act.inverse.follow = follow;
     let linkFact = {};
     if ((fixes.length > 0 || wiki.length > 0) && act && carriesLinks(act.inverse)) {
-      const what = names?.from ?? basename25(r.from);
+      const what = names?.from ?? basename26(r.from);
       if (fixes.length > 0 && "updateLinks" in op && op.updateLinks) {
         const edits = linkEditsOf(fixes);
         const done = applyLinkEdits(edits, what);
@@ -30728,9 +31416,738 @@ function createStructure(n) {
   return { isBundleRoot, nameOf, named, placeOf, renamedNames, structure };
 }
 
+// src/kit/workspace/daemon/surfaceOps/chats.ts
+function createChatOps(n) {
+  const {
+    core,
+    session,
+    opts,
+    app,
+    sessionId,
+    ctx,
+    engine,
+    replyRaw,
+    resolveDone,
+    messages,
+    presence,
+    prefs
+  } = n;
+  const { emit, broadcastState, surfaceId } = core;
+  const { aboutFor, viaOf, pickReplyHint } = messages;
+  const { setPrefs } = prefs;
+  const withAppAbout = (about, surface) => {
+    const hook = opts.hooks?.messageAbout;
+    if (!hook)
+      return { about, advice: [] };
+    let given;
+    try {
+      given = hook(surface, ctx);
+    } catch (e) {
+      process.stderr.write(`${app.name}: messageAbout failed: ${messageOf(e)}
+`);
+    }
+    const { parts, advice } = cleanAppAbout(given);
+    if (parts.length === 0)
+      return { about, advice };
+    return { about: { ...about ?? {}, ...Object.fromEntries(parts) }, advice };
+  };
+  return {
+    select: (msg) => {
+      presence.select(msg.selection);
+      return;
+    },
+    say: (msg, ws, _reply, rid) => {
+      const text = msg.text.trim();
+      if (!text)
+        return;
+      const { via, advice: viaAdvice } = viaOf(msg.via);
+      const asking = via === "ask" && typeof msg.about?.noteId === "string" && msg.about.noteId ? msg.about.noteId : undefined;
+      if (asking) {
+        const n = session.notes.noteFacts().flatMap((d) => d.notes).find((x) => x.id === asking);
+        if (n && askOutstanding(n, session.chats.messages())) {
+          replyRaw(ws, {
+            op: "error",
+            message: `note ${asking} is already with the agent, and the agent has not answered yet: the ask was not sent again`
+          }, rid);
+          return;
+        }
+      }
+      const { about: kitAbout, advice: aboutAdvice } = aboutFor(msg.withSelection, msg.about);
+      const { about, advice: appAdvice } = withAppAbout(kitAbout, surfaceId(ws));
+      const advice = [...viaAdvice, ...aboutAdvice, ...appAdvice];
+      const m = session.chats.addMessage({
+        from: "human",
+        type: "message",
+        text,
+        ...about ? { about } : {},
+        ...via ? { via } : {}
+      });
+      const reply = pickReplyHint({
+        session: sessionId,
+        messageId: m.id,
+        text,
+        ...about ? { about } : {}
+      });
+      const noteSlug = about?.noteId ? session.notes.noteDoc(about.noteId) : undefined;
+      const noteDoc = noteSlug ? ` --doc ${noteSlug}` : "";
+      emit("message", {
+        message_id: m.id,
+        text,
+        via: messageVia(m),
+        ...about ? { about } : {},
+        ...advice.length > 0 ? { warning: advice.join(" ") } : {},
+        ts: m.ts,
+        hint: about?.noteId ? `about note ${about.noteId}: \`notes --session ${sessionId}${noteDoc}\` has it whole, \`note-reply ${about.noteId} --session ${sessionId}${noteDoc} "<answer>"\` answers it beside the note (its words stay the human's), and \`note-resolve ${about.noteId} --session ${sessionId}${noteDoc}\` when it is dealt with. ${reply}` : reply
+      });
+      broadcastState();
+      return;
+    },
+    "task.create": (msg) => {
+      if (msg.messageId && !session.chats.messages().some((m) => m.id === msg.messageId))
+        throw new SessionError(`no message ${msg.messageId} in this session`, 404);
+      engine.create({
+        title: msg.title,
+        by: "human",
+        ...msg.detail ? { detail: msg.detail } : {},
+        ...msg.parent ? { parent: msg.parent } : {},
+        ...msg.messageId ? { messageId: msg.messageId } : {}
+      });
+      return;
+    },
+    "task.cancel": (msg) => {
+      engine.cancel(msg.id, "human");
+      return;
+    },
+    "task.remove": (msg) => {
+      session.taskList.removeTask(msg.id);
+      broadcastState();
+      return;
+    },
+    "tasks.clear": () => {
+      session.taskList.clearFinishedTasks();
+      broadcastState();
+      return;
+    },
+    "prefs.set": (msg) => {
+      setPrefs({ [msg.key]: msg.value });
+      return;
+    },
+    close: () => {
+      resolveDone({ code: 0, reason: "close", by: "human" });
+      return;
+    }
+  };
+}
+
+// src/kit/workspace/daemon/surfaceOps/documents.ts
+function createDocumentOps(n) {
+  const {
+    core,
+    session,
+    sessionId,
+    history,
+    announce,
+    revealPath,
+    docName,
+    watching,
+    saving,
+    linkFollow,
+    messages
+  } = n;
+  const { send, emit, broadcastState } = core;
+  const { syncWatchers, handleFileEvent } = watching;
+  const {
+    recordSwitch,
+    switchLeaving,
+    activate,
+    mayDeleteVersion,
+    afterDelete,
+    editActive,
+    editLeft
+  } = saving;
+  const {
+    clearRelinkOffer,
+    setRelinkOffer,
+    brokenFact,
+    forgetRewrite,
+    followedEdit,
+    linkNote,
+    clearLinkNote,
+    clearRedoBroke,
+    redoBrokeNow,
+    withoutLinkCount,
+    applyInverse
+  } = linkFollow;
+  const { saveWakes } = messages;
+  const noteFacts = (slug, note) => noteEventFacts(slug, note, session.notes.noteLines(slug, note), sessionId);
+  const openForHuman = (ws, path, reply) => {
+    const r = session.documents.openPath(path);
+    syncWatchers();
+    broadcastState();
+    const d = session.views.doc(r.slug);
+    const text = session.documents.readVersion(r.slug, d.active).text;
+    reply(ws, {
+      op: "version.text",
+      doc: r.slug,
+      version: d.active,
+      text,
+      origin: "load"
+    });
+    if (r.created)
+      emit("doc.opened", { doc: r.slug, path: session.documents.activePath(r.slug), by: "human" });
+    return { slug: r.slug, version: d.active, text };
+  };
+  return {
+    open: (msg, ws, reply) => {
+      const path = surfacePath(msg.path);
+      if (isImageName(path)) {
+        session.openImage(path);
+        broadcastState();
+        return;
+      }
+      openForHuman(ws, path, reply);
+      return;
+    },
+    "image.close": () => {
+      session.closeImage();
+      broadcastState();
+      return;
+    },
+    "link.open": (msg, ws, reply) => {
+      const r = session.linkResolve.resolveLink(msg.target, msg.doc ?? null, msg.from ?? "document");
+      if (r.state === "in-context" && isImageName(r.path)) {
+        try {
+          const { path } = session.openImage(r.path);
+          broadcastState();
+          reply(ws, { op: "link.target", target: msg.target, state: "in-context", path });
+        } catch (e) {
+          reply(ws, { op: "link.target", target: msg.target, ...r, refused: messageOf(e) });
+        }
+        return;
+      }
+      if (r.state !== "in-context") {
+        reply(ws, { op: "link.target", target: msg.target, ...r });
+        return;
+      }
+      const opened = openForHuman(ws, r.path, reply);
+      const anchor = splitTarget(msg.target).anchor;
+      const heading = anchor === undefined ? undefined : headingLanding(opened, anchor);
+      reply(ws, {
+        op: "link.target",
+        target: msg.target,
+        ...r,
+        ...heading ? { heading } : {}
+      });
+      return;
+    },
+    "open.doc": (msg) => {
+      session.documents.openSlug(msg.doc);
+      broadcastState();
+      return;
+    },
+    edit: (msg, ws) => {
+      const typedIn = session.documents.findDoc(msg.doc);
+      const left = typedIn && typedIn.active !== msg.version ? switchLeaving(typedIn.slug, msg.version) : undefined;
+      if (left) {
+        editLeft(msg.doc, msg.version, msg.text, left.by);
+        return;
+      }
+      const followed = followedEdit(msg.doc, msg.version, msg.text, msg.base);
+      editActive(msg.doc, msg.version, followed.text, followed.rev !== null ? followed.rev : undefined, ws);
+      return;
+    },
+    "history.undo": async (msg, ws, reply) => {
+      const act = history.peekUndo();
+      if (!act)
+        return;
+      const deletes = deletesOf(act);
+      if (deletes && msg.confirmDelete !== true) {
+        const more = deletes.also?.length ?? 0;
+        reply(ws, {
+          op: "error",
+          message: `Undoing "${act.label}" would delete ${session.places.display(deletes.path)}${more > 0 ? ` and ${more} more` : ""}: confirm it first.`
+        });
+        return;
+      }
+      try {
+        clearLinkNote();
+        history.tookUndo(await applyInverse(act.inverse, "undo"));
+        clearRelinkOffer();
+        syncWatchers();
+        announce(`You undid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
+          fact: "history.undo"
+        });
+        broadcastState();
+      } catch (e) {
+        if (e instanceof GoneError) {
+          history.dropUndo();
+          if (e instanceof PartialUndo) {
+            syncWatchers();
+            announce(`You undid in part: ${e.message}.`, { fact: "history.undo" });
+          }
+          broadcastState();
+        }
+        reply(ws, { op: "error", message: historyRefusal(e) });
+      }
+      return;
+    },
+    "history.redo": async (_msg, ws, reply) => {
+      const act = history.peekRedo();
+      if (!act)
+        return;
+      try {
+        clearLinkNote();
+        clearRedoBroke();
+        const back = await applyInverse(act.inverse, "redo");
+        history.tookRedo(back);
+        clearRelinkOffer();
+        const broke = redoBrokeNow();
+        if (broke && back && broke.fixes.length > 0)
+          setRelinkOffer({ act: back, ...broke, by: "human" });
+        syncWatchers();
+        announce(`You redid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
+          fact: "history.redo",
+          ...broke ? { broken: brokenFact(broke.fixes, broke.wiki) } : {}
+        });
+        broadcastState();
+      } catch (e) {
+        if (e instanceof GoneError) {
+          history.dropRedo();
+          broadcastState();
+        }
+        reply(ws, { op: "error", message: historyRefusal(e, "redo") });
+      }
+      return;
+    },
+    activate: (msg) => {
+      activate(msg.doc, msg.version, "human");
+      return;
+    },
+    "note.add": async (msg) => {
+      if (msg.seen !== undefined && typeof msg.seen !== "string")
+        throw new SessionError("note.add: seen must be the selected text: nothing was applied", 400);
+      if (msg.seen !== undefined)
+        await loadNoteGuard();
+      const r = session.notes.addNote({
+        doc: msg.doc,
+        body: msg.body,
+        by: "human",
+        range: { from: msg.from, to: msg.to },
+        ...msg.seen !== undefined ? { seen: msg.seen } : {}
+      });
+      emit("note.added", {
+        doc: r.slug,
+        note: r.note.id,
+        by: "human",
+        ...noteFacts(r.slug, r.note)
+      });
+      broadcastState();
+      return;
+    },
+    "note.edit": (msg) => {
+      const r = session.notes.editNote({ doc: msg.doc, id: msg.id, body: msg.body, by: "human" });
+      if (!r.changed)
+        return;
+      emit("system", {
+        fact: "note.edited",
+        doc: r.slug,
+        note: r.note.id,
+        by: "human",
+        ...noteFacts(r.slug, r.note)
+      });
+      broadcastState();
+      return;
+    },
+    "note.resolve": (msg) => {
+      const r = session.notes.resolveNote({
+        doc: msg.doc,
+        id: msg.id,
+        resolved: msg.resolved,
+        by: "human"
+      });
+      emit("note.resolved", {
+        doc: r.slug,
+        note: r.note.id,
+        by: "human",
+        resolved: r.note.resolved,
+        ...r.note.resolved ? {} : noteFacts(r.slug, r.note)
+      });
+      broadcastState();
+      return;
+    },
+    "note.remove": (msg) => {
+      const r = session.notes.removeNote({ doc: msg.doc, id: msg.id });
+      emit("system", { fact: "note.removed", doc: r.slug, note: r.note.id, by: "human" });
+      broadcastState();
+      return;
+    },
+    "version.delete": async (msg) => {
+      await mayDeleteVersion(msg.doc, msg.version, "human");
+      const r = session.documents.deleteVersion({ doc: msg.doc, version: msg.version });
+      await afterDelete(r.slug, r.version, "human");
+      const m = session.chats.addMessage({
+        from: "system",
+        type: "info",
+        text: `Deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`
+      });
+      emit("version.deleted", { doc: r.slug, version: r.version, by: "human", ts: m.ts });
+      broadcastState();
+      return;
+    },
+    "version.new": (msg) => {
+      const r = session.documents.newVersion({
+        doc: msg.doc,
+        ...msg.from === undefined ? {} : { from: msg.from },
+        ...msg.label ? { label: msg.label } : {},
+        by: "human"
+      });
+      if (msg.activate) {
+        const a = session.documents.activate({ doc: r.slug, version: r.version.n });
+        recordSwitch(r.slug, a.previous, "human");
+      }
+      const m = session.chats.addMessage({
+        from: "system",
+        type: "info",
+        text: `Made v${r.version.n} of ${docName(r.slug)} from v${r.version.fromVersion}${msg.label ? `: ${msg.label}` : ""}. ` + (msg.activate ? `You are now editing v${r.version.n}.` : `You are still editing v${r.version.fromVersion}.`)
+      });
+      emit("version.created", {
+        doc: r.slug,
+        version: r.version.n,
+        fromVersion: r.version.fromVersion,
+        ...msg.label ? { label: msg.label } : {},
+        activated: msg.activate === true,
+        by: "human",
+        path: r.version.path,
+        ts: m.ts
+      });
+      broadcastState();
+      return;
+    },
+    save: (msg) => {
+      const findingsBefore = findingsKey(session.views.reportedFindings());
+      let r;
+      try {
+        r = session.saving.save(msg.doc, msg.recreate === "file" || msg.recreate === "folder" ? { recreate: msg.recreate } : {});
+      } catch (e) {
+        if (e instanceof UnseenChangeError && e.event)
+          handleFileEvent(e.event);
+        broadcastState();
+        throw e;
+      }
+      const m = session.chats.addMessage({
+        from: "system",
+        type: "info",
+        text: r.recreated === "folder" ? `Saved v${r.version} to ${r.original}, making its folder again.` : r.recreated === "file" ? `Saved v${r.version} to ${r.original}, recreating the file.` : `Saved v${r.version} to ${r.original}.`
+      });
+      const wakes = saveWakes(msg.doc, r, findingsBefore);
+      emit("saved", {
+        doc: msg.doc,
+        version: r.version,
+        original: r.original,
+        by: "human",
+        ts: m.ts,
+        ...r.recreated ? { recreated: r.recreated } : {},
+        ...r.unchanged ? { unchanged: true } : {},
+        ...wakes.because.length > 0 ? { because: wakes.because } : {},
+        ...wakes.findings ? { findings: wakes.findings } : {}
+      }, { wake: wakes.because.length > 0 });
+      broadcastState();
+      return;
+    },
+    "doc.close": (msg) => {
+      session.saving.closeDoc(msg.doc);
+      forgetRewrite(msg.doc);
+      broadcastState();
+      return;
+    },
+    revert: (msg) => {
+      const r = session.reconcile.revert(msg.doc);
+      send({
+        op: "version.text",
+        doc: msg.doc,
+        version: r.version,
+        text: r.text,
+        origin: "remote"
+      });
+      const m = session.chats.addMessage({
+        from: "system",
+        type: "info",
+        text: `Reverted v${r.version} of ${docName(msg.doc)} to the saved file.`
+      });
+      emit("reverted", { doc: msg.doc, version: r.version, by: "human", ts: m.ts });
+      broadcastState();
+      return;
+    },
+    "reveal.version": (msg) => {
+      const target = revealPath(session.documents.readVersion(msg.doc, msg.version).path);
+      emit("system", { fact: "reveal", by: "human", path: target, text: `Revealed ${target}` });
+      return;
+    },
+    read: (msg, ws, reply) => {
+      reply(ws, {
+        op: "version.text",
+        doc: msg.doc,
+        version: msg.version,
+        text: session.documents.readVersion(msg.doc, msg.version).text,
+        origin: "load"
+      });
+      return;
+    },
+    diff: (msg, ws, reply) => {
+      reply(ws, {
+        op: "diff",
+        ...session.comparePart.compare({
+          doc: msg.doc,
+          against: msg.against,
+          ...msg.pick ? { pick: true } : {}
+        })
+      });
+      return;
+    },
+    merge: (msg) => {
+      const r = session.comparePart.merge({ doc: msg.doc, against: msg.against, hunks: msg.hunks });
+      send({
+        op: "version.text",
+        doc: r.slug,
+        version: r.version,
+        text: r.text,
+        origin: "remote"
+      });
+      const m = session.chats.addMessage({
+        from: "system",
+        type: "info",
+        text: `Took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(msg.against, session.views.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`
+      });
+      emit("merged", {
+        doc: r.slug,
+        version: r.version,
+        against: msg.against,
+        hunks: msg.hunks,
+        by: "human",
+        ts: m.ts
+      });
+      broadcastState();
+      return;
+    }
+  };
+}
+
+// src/kit/workspace/daemon/surfaceOps/tree.ts
+import { join as join27 } from "path";
+
+// src/kit/workspace/protocol/frames.ts
+var PICK_WANTS = [
+  "context-file",
+  "context-folder",
+  "choose-folder",
+  "choose-file"
+];
+// src/kit/workspace/daemon/surfaceOps/tree.ts
+function createTreeOps(n) {
+  const {
+    core,
+    session,
+    announce,
+    revealPath,
+    replyRaw,
+    watching,
+    trash,
+    imagesIn,
+    linkFollow,
+    picker
+  } = n;
+  const { emit, broadcastState } = core;
+  const { syncWatchers, pruneImageThumbs } = watching;
+  const { trashForHuman } = trash;
+  const { addPaths } = imagesIn;
+  const { relinkView, clearRelinkOffer, plural, relink } = linkFollow;
+  const { openPicker } = picker;
+  const answerSame = async (ws, msg, rid) => {
+    const reply = (f) => replyRaw(ws, f, rid);
+    const { dir, name, size, sha256 } = msg;
+    if (typeof dir !== "string" || typeof name !== "string" || typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) {
+      reply({
+        op: "error",
+        message: "fs.same takes { dir, name, size, sha256 }: a folder the session shows, a file name, its byte count and its hex SHA-256"
+      });
+      return;
+    }
+    if (name === "" || name === "." || name === ".." || /[/\\\0]/.test(name)) {
+      reply({ op: "error", message: `fs.same: ${JSON.stringify(name)} is not a file name` });
+      return;
+    }
+    try {
+      const at = session.places.shownFolderOrDie(surfacePath(dir));
+      reply({ op: "fs.same", dir, name, ...await sameFileAt(join27(at, name), size, sha256) });
+    } catch (e) {
+      reply({ op: "error", message: messageOf(e) });
+    }
+  };
+  return {
+    "trash.preview": (msg, ws, reply) => {
+      reply(ws, { op: "trash.preview", ...session.trash.trashPreview(surfacePath(msg.path)) });
+      return;
+    },
+    trash: async (msg, ws, reply) => {
+      const path = await trashForHuman(msg.path);
+      reply(ws, { op: "trash.done", path });
+      return;
+    },
+    relink: () => {
+      relink("human");
+      return;
+    },
+    "relink.leave": () => {
+      const offer = relinkView();
+      clearRelinkOffer();
+      if (offer)
+        announce(`You left ${plural(offer.count, "link")} pointing at where ${offer.what} was; the link check lists ${offer.count === 1 ? "it" : "them"}.`, { fact: "relink.left", by: "human", count: offer.count });
+      return;
+    },
+    "context.add": (msg, ws, reply) => {
+      if (typeof msg.path !== "string") {
+        reply(ws, { op: "error", message: "context.add takes { path }: a full path, as text" });
+        return;
+      }
+      const added = addPaths([surfacePath(msg.path)]);
+      reply(ws, { op: "context.added", ids: added.map((a) => a.entry.id) });
+      return;
+    },
+    reveal: (msg) => {
+      const target = revealPath(surfacePath(msg.path));
+      emit("system", { fact: "reveal", by: "human", path: target, text: `Revealed ${target}` });
+      return;
+    },
+    pick: (msg, ws, reply, rid) => {
+      if (!PICK_WANTS.includes(msg.want)) {
+        reply(ws, {
+          op: "error",
+          message: `pick takes want ${PICK_WANTS.join(", ")}: ${JSON.stringify(msg.want)} is none of them, and no dialog was opened`,
+          choices: [...PICK_WANTS]
+        });
+        return;
+      }
+      openPicker(ws, msg.want, rid);
+      return;
+    },
+    "context.remove": (msg) => {
+      session.contextPart.removeContext(msg.id);
+      syncWatchers();
+      broadcastState();
+      pruneImageThumbs();
+      return;
+    },
+    search: (msg, ws, reply) => {
+      reply(ws, { op: "search.results", ...session.searchPart.search(msg) });
+      return;
+    },
+    "link.targets": (msg, ws, reply) => {
+      reply(ws, { op: "link.targets", ...session.linkResolve.linkTargets(msg.doc) });
+      return;
+    },
+    "link.headings": (msg, ws, reply) => {
+      reply(ws, { op: "link.headings", ...session.linkResolve.linkHeadings(msg.doc, msg.path) });
+      return;
+    },
+    "link.embeds": (msg, ws, reply) => {
+      const targets = msg.targets;
+      if (!Array.isArray(targets) || !targets.every((t) => typeof t === "string"))
+        throw new SessionError("link.embeds: targets must be a list of strings", 400);
+      reply(ws, {
+        op: "link.embeds",
+        doc: msg.doc,
+        embeds: session.linkResolve.embeds(msg.doc, targets)
+      });
+      return;
+    },
+    "link.drop": (msg, ws, reply) => {
+      const paths = msg.paths;
+      if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string"))
+        throw new SessionError("link.drop: paths must be a list of strings", 400);
+      reply(ws, {
+        op: "link.drop",
+        doc: msg.doc,
+        links: session.linkResolve.droppedLinks(msg.doc, paths)
+      });
+      return;
+    },
+    "link.backlinks": (msg, ws, reply) => {
+      reply(ws, { op: "link.backlinks", ...session.linkReports.backlinks(msg.doc) });
+      return;
+    },
+    profile: (msg, ws, reply) => {
+      reply(ws, { op: "profile", ...session.profilesPart.documentProfile(msg.doc) });
+      return;
+    },
+    "link.check": (_msg, ws, reply) => {
+      reply(ws, { op: "link.check", ...session.linkCheckPart.linkCheck() });
+      return;
+    },
+    "link.graph": (msg, ws, reply) => {
+      const { op: _op, ...opts } = msg;
+      reply(ws, { op: "link.graph", ...session.linkReports.linkGraph(graphOptions(opts)) });
+      return;
+    },
+    "fs.list": (msg, ws, reply) => {
+      try {
+        reply(ws, { op: "fs.list", path: msg.path, entries: listDir(expandHome(msg.path)) });
+      } catch (e) {
+        reply(ws, { op: "fs.list", path: msg.path, entries: [], error: messageOf(e) });
+      }
+      return;
+    },
+    "fs.same": (msg, ws, _reply, rid) => {
+      answerSame(ws, msg, rid);
+      return;
+    }
+  };
+}
+
+// src/kit/workspace/daemon/surfaceOps.ts
+var surfaceOpMap = (n) => ({
+  ...createDocumentOps(n),
+  ...createChatOps(n),
+  ...createTreeOps(n)
+});
+function createSurfaceOps(n) {
+  const { structure, refuseMissingDir, replyRaw, verbs } = n;
+  const ops = surfaceOpMap(n);
+  const handleClientOp = async (ws, msg, rid) => {
+    const reply = (w, f) => replyRaw(w, f, rid);
+    if (isStructureOp(msg)) {
+      refuseMissingDir(msg);
+      const r = structure.structure(anchorSurfacePaths(msg), "human");
+      if (typeof r.path === "string")
+        reply(ws, {
+          op: "structure.done",
+          of: msg.op,
+          path: r.path,
+          ...msg.op === "doc.create" && msg.stay === true ? { stay: true } : {},
+          ...msg.op === "bundle.create" && msg.stay === "rename" ? { stay: "rename" } : {},
+          ...(msg.op === "rename" || msg.op === "move") && typeof r.from === "string" ? { from: r.from } : {}
+        });
+      return;
+    }
+    const handler = typeof msg.op === "string" && Object.hasOwn(ops, msg.op) ? ops[msg.op] : undefined;
+    if (handler) {
+      await handler(msg, ws, reply, rid);
+      return;
+    }
+    {
+      const op = msg.op;
+      reply(ws, {
+        op: "error",
+        message: typeof op === "string" ? `unrecognised op ${JSON.stringify(op)}: nothing was applied` : "a frame needs an op: nothing was applied",
+        choices: [...CLIENT_OPS, ...verbs.keys()]
+      });
+    }
+  };
+  return { handleClientOp };
+}
+
 // src/kit/workspace/trash.ts
 import { existsSync as existsSync12 } from "fs";
-import { isAbsolute as isAbsolute16 } from "path";
+import { isAbsolute as isAbsolute17 } from "path";
 var MAC_TRASH = "/usr/bin/trash";
 var MAC_TRASH_JXA = [
   "function run(argv) {",
@@ -30743,7 +32160,7 @@ var MAC_TRASH_JXA = [
 ].join(`
 `);
 function trashCommand(host, path) {
-  if (!isAbsolute16(path))
+  if (!isAbsolute17(path))
     throw new Error(`trash: not an absolute path: ${path}`);
   const exists = host.exists ?? existsSync12;
   const which = host.which ?? ((c) => Bun.which(c));
@@ -31000,7 +32417,7 @@ function createViews(n) {
 
 // src/kit/workspace/daemon/watching.ts
 import { watch } from "fs";
-import { join as join27 } from "path";
+import { join as join28 } from "path";
 function createWatching(n) {
   const { core, session, opts, app, refreshAppView, line, announce, docName } = n;
   const { send, emit, broadcastState } = core;
@@ -31091,7 +32508,7 @@ function createWatching(n) {
           if (name && !r.recursive && r.entryId && name.toString() === "_meta")
             resyncSoon();
           if (name)
-            onFs(join27(r.path, name.toString()), inContext && !isDotPath(name.toString()));
+            onFs(join28(r.path, name.toString()), inContext && !isDotPath(name.toString()));
           else if (r.entryId)
             onFs(r.path, inContext);
         });
@@ -31259,30 +32676,6 @@ var KIT_EVENT_TAIL = {
   closed: "wake"
 };
 
-// src/kit/wire/heartbeat.ts
-var MAX_IDLE_TIMEOUT_SEC = 255;
-var DEFAULT_HEARTBEAT_MS = 15000;
-var MISSED_BEATS = 3;
-function tailIdleMs(beatMs) {
-  return beatMs * MISSED_BEATS;
-}
-
-// src/kit/workspace/heartbeat.ts
-var IDLE_TIMEOUT_SEC = MAX_IDLE_TIMEOUT_SEC;
-var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
-var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
-var AGENT_TAIL_PARAM = "agent";
-var AGENT_ONCE_PARAM = "once";
-var AGENT_ALL_PARAM = "all";
-var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
-
-// src/kit/workspace/protocol/frames.ts
-var PICK_WANTS = [
-  "context-file",
-  "context-folder",
-  "choose-folder",
-  "choose-file"
-];
 // src/kit/workspace/tasks.ts
 class TaskEngine {
   session;
@@ -31539,7 +32932,7 @@ function createWorkspaceDaemon(opts) {
   const platform = opts.platform ?? process.platform;
   const timeoutS = opts.timeoutS ?? 1800;
   const sessionId = opts.restore ?? newSessionId();
-  const dir = join28(opts.sessionsRoot, sessionId);
+  const dir = join29(opts.sessionsRoot, sessionId);
   const mode = opts.surface?.distDir ? resolveMode(opts.surface.distDir) : "dev";
   let resolveDone;
   const done = new Promise((r) => {
@@ -31609,7 +33002,7 @@ function createWorkspaceDaemon(opts) {
   async function boot() {
     const devIndex = mode === "dev" ? await opts.surface?.devIndex?.() : undefined;
     const routes = devIndex ? { "/": devIndex } : {};
-    if (opts.restore && existsSync13(join28(opts.sessionsRoot, checkSessionId(opts.restore))))
+    if (opts.restore && existsSync13(join29(opts.sessionsRoot, checkSessionId(opts.restore))))
       lockOrRefuse();
     const session = opts.restore ? WorkspaceSession.restore(opts.sessionsRoot, app, opts.restore, {
       ...opts.appHome !== undefined ? { appHome: opts.appHome } : {}
@@ -31622,7 +33015,7 @@ function createWorkspaceDaemon(opts) {
       session.setLinkCheck(opts.linkCheck);
     if (opts.appHome !== undefined)
       session.setAppHome(opts.appHome);
-    const prefsFile = join28(dirname30(opts.sessionsRoot), "prefs.json");
+    const prefsFile = join29(dirname30(opts.sessionsRoot), "prefs.json");
     const userHome = homeDir();
     const zenity = platform === "linux" ? Bun.which("zenity") : null;
     const hasPicker = opts.pick !== undefined || pickerCommand(platform, "folder", "", zenity) !== null;
@@ -31636,11 +33029,11 @@ function createWorkspaceDaemon(opts) {
       viewState: () => views.viewState(),
       sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames)
     });
-    const { log, sseClients, send, emit, broadcastState, touch, surfaceId } = core;
+    const { log, sseClients, send, emit, broadcastState, touch } = core;
     const presence = createPresence({ core, session, opts });
-    const { heldSelection, agentListening, holdAgent, agentTailOpened, agentTailClosed } = presence;
+    const { heldSelection, agentListening } = presence;
     const prefs = createPrefs({ core, prefsFile });
-    const { readPrefs, setPrefs } = prefs;
+    const { readPrefs } = prefs;
     const messages = createMessages({
       session,
       opts,
@@ -31649,7 +33042,6 @@ function createWorkspaceDaemon(opts) {
       heldSelection,
       activeOf: (doc) => activeOf(doc)
     });
-    const { aboutFor, viaOf, saveWakes, pickReplyHint } = messages;
     const engine = new TaskEngine(session, opts.runners ?? {}, {
       emit,
       say: (m) => {
@@ -31719,7 +33111,7 @@ function createWorkspaceDaemon(opts) {
       announce,
       docName
     });
-    const { syncWatchers, pruneImageThumbs, handleFileEvent, announceOutside, tellInvalidJson } = watching;
+    const { syncWatchers, pruneImageThumbs, handleFileEvent, announceOutside } = watching;
     const activeOf = (doc) => {
       const slug = doc ?? session.openDocSlug;
       if (!slug)
@@ -31739,7 +33131,6 @@ function createWorkspaceDaemon(opts) {
       syncWatchers,
       placeOf: (p, word) => placeOf(p, word)
     });
-    const { trashForHuman } = trash;
     const imagesIn = createImagesIn({
       core,
       session,
@@ -31750,7 +33141,7 @@ function createWorkspaceDaemon(opts) {
       syncWatchers,
       trash
     });
-    const { imageIn, imageIntoBundle, imageBeside, addPaths } = imagesIn;
+    const { addPaths } = imagesIn;
     const saving = createSaving({
       core,
       session,
@@ -31761,16 +33152,7 @@ function createWorkspaceDaemon(opts) {
       docName,
       forgetRewrite: (slug) => forgetRewrite(slug)
     });
-    const {
-      recordSwitch,
-      switchLeaving,
-      activate,
-      slugOf,
-      mayDeleteVersion,
-      afterDelete,
-      editActive,
-      editLeft
-    } = saving;
+    const { editActive } = saving;
     const structure = createStructure({
       core,
       session,
@@ -31809,22 +33191,7 @@ function createWorkspaceDaemon(opts) {
       nameOf,
       renamedNames
     });
-    const {
-      relinkView,
-      clearRelinkOffer,
-      setRelinkOffer,
-      plural,
-      brokenFact,
-      forgetRewrite,
-      followedEdit,
-      relink,
-      linkNote,
-      clearLinkNote,
-      clearRedoBroke,
-      redoBrokeNow,
-      withoutLinkCount,
-      applyInverse
-    } = linkFollow;
+    const { forgetRewrite } = linkFollow;
     const picker = createPicker({
       core,
       session,
@@ -31835,1277 +33202,85 @@ function createWorkspaceDaemon(opts) {
       addPaths,
       replyRaw: (ws, frame, requestId) => replyRaw(ws, frame, requestId)
     });
-    const { pickGuarded, openPicker } = picker;
-    const answerSame = async (ws, msg, rid) => {
-      const reply = (f) => replyRaw(ws, f, rid);
-      const { dir, name, size, sha256 } = msg;
-      if (typeof dir !== "string" || typeof name !== "string" || typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) {
-        reply({
-          op: "error",
-          message: "fs.same takes { dir, name, size, sha256 }: a folder the session shows, a file name, its byte count and its hex SHA-256"
-        });
-        return;
-      }
-      if (name === "" || name === "." || name === ".." || /[/\\\0]/.test(name)) {
-        reply({ op: "error", message: `fs.same: ${JSON.stringify(name)} is not a file name` });
-        return;
-      }
-      try {
-        const at = session.shownFolderOrDie(surfacePath(dir));
-        reply({ op: "fs.same", dir, name, ...await sameFileAt(join28(at, name), size, sha256) });
-      } catch (e) {
-        reply({ op: "error", message: messageOf(e) });
-      }
-    };
+    const { pickGuarded } = picker;
     const replyRaw = (ws, frame, requestId) => {
       try {
         const out = requestId !== undefined ? { ...frame, requestId } : frame;
         ws.send(JSON.stringify(out));
       } catch {}
     };
-    const withAppAbout = (about, surface) => {
-      const hook = opts.hooks?.messageAbout;
-      if (!hook)
-        return { about, advice: [] };
-      let given;
-      try {
-        given = hook(surface, ctx);
-      } catch (e) {
-        process.stderr.write(`${app.name}: messageAbout failed: ${messageOf(e)}
-`);
-      }
-      const { parts, advice } = cleanAppAbout(given);
-      if (parts.length === 0)
-        return { about, advice };
-      return { about: { ...about ?? {}, ...Object.fromEntries(parts) }, advice };
-    };
-    const noteFacts = (slug, note) => noteEventFacts(slug, note, session.noteLines(slug, note), sessionId);
-    const beforeKitAct = (op) => {
-      if (typeof op !== "string" || !opts.hooks?.beforeKitAct)
-        return;
-      opts.hooks.beforeKitAct(op, ctx);
-    };
-    const openForHuman = (ws, path, reply) => {
-      const r = session.openPath(path);
-      syncWatchers();
-      broadcastState();
-      const d = session.doc(r.slug);
-      const text = session.readVersion(r.slug, d.active).text;
-      reply(ws, {
-        op: "version.text",
-        doc: r.slug,
-        version: d.active,
-        text,
-        origin: "load"
-      });
-      if (r.created)
-        emit("doc.opened", { doc: r.slug, path: session.activePath(r.slug), by: "human" });
-      return { slug: r.slug, version: d.active, text };
-    };
-    const handleClientOp = async (ws, msg, rid) => {
-      const reply = (w, f) => replyRaw(w, f, rid);
-      if (isStructureOp(msg)) {
-        refuseMissingDir(msg);
-        const r = structure.structure(anchorSurfacePaths(msg), "human");
-        if (typeof r.path === "string")
-          reply(ws, {
-            op: "structure.done",
-            of: msg.op,
-            path: r.path,
-            ...msg.op === "doc.create" && msg.stay === true ? { stay: true } : {},
-            ...msg.op === "bundle.create" && msg.stay === "rename" ? { stay: "rename" } : {},
-            ...(msg.op === "rename" || msg.op === "move") && typeof r.from === "string" ? { from: r.from } : {}
-          });
-        return;
-      }
-      switch (msg.op) {
-        case "open": {
-          const path = surfacePath(msg.path);
-          if (isImageName(path)) {
-            session.openImage(path);
-            broadcastState();
-            return;
-          }
-          openForHuman(ws, path, reply);
-          return;
-        }
-        case "image.close":
-          session.closeImage();
-          broadcastState();
-          return;
-        case "link.open": {
-          const r = session.resolveLink(msg.target, msg.doc ?? null, msg.from ?? "document");
-          if (r.state === "in-context" && isImageName(r.path)) {
-            try {
-              const { path } = session.openImage(r.path);
-              broadcastState();
-              reply(ws, { op: "link.target", target: msg.target, state: "in-context", path });
-            } catch (e) {
-              reply(ws, { op: "link.target", target: msg.target, ...r, refused: messageOf(e) });
-            }
-            return;
-          }
-          if (r.state !== "in-context") {
-            reply(ws, { op: "link.target", target: msg.target, ...r });
-            return;
-          }
-          const opened = openForHuman(ws, r.path, reply);
-          const anchor = splitTarget(msg.target).anchor;
-          const heading = anchor === undefined ? undefined : headingLanding(opened, anchor);
-          reply(ws, {
-            op: "link.target",
-            target: msg.target,
-            ...r,
-            ...heading ? { heading } : {}
-          });
-          return;
-        }
-        case "open.doc":
-          session.openSlug(msg.doc);
-          broadcastState();
-          return;
-        case "edit": {
-          const typedIn = session.findDoc(msg.doc);
-          const left = typedIn && typedIn.active !== msg.version ? switchLeaving(typedIn.slug, msg.version) : undefined;
-          if (left) {
-            editLeft(msg.doc, msg.version, msg.text, left.by);
-            return;
-          }
-          const followed = followedEdit(msg.doc, msg.version, msg.text, msg.base);
-          editActive(msg.doc, msg.version, followed.text, followed.rev !== null ? followed.rev : undefined, ws);
-          return;
-        }
-        case "history.undo": {
-          const act = history.peekUndo();
-          if (!act)
-            return;
-          const deletes = deletesOf(act);
-          if (deletes && msg.confirmDelete !== true) {
-            const more = deletes.also?.length ?? 0;
-            reply(ws, {
-              op: "error",
-              message: `Undoing "${act.label}" would delete ${session.display(deletes.path)}${more > 0 ? ` and ${more} more` : ""}: confirm it first.`
-            });
-            return;
-          }
-          try {
-            clearLinkNote();
-            history.tookUndo(await applyInverse(act.inverse, "undo"));
-            clearRelinkOffer();
-            syncWatchers();
-            announce(`You undid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
-              fact: "history.undo"
-            });
-            broadcastState();
-          } catch (e) {
-            if (e instanceof GoneError) {
-              history.dropUndo();
-              if (e instanceof PartialUndo) {
-                syncWatchers();
-                announce(`You undid in part: ${e.message}.`, { fact: "history.undo" });
-              }
-              broadcastState();
-            }
-            reply(ws, { op: "error", message: historyRefusal(e) });
-          }
-          return;
-        }
-        case "history.redo": {
-          const act = history.peekRedo();
-          if (!act)
-            return;
-          try {
-            clearLinkNote();
-            clearRedoBroke();
-            const back = await applyInverse(act.inverse, "redo");
-            history.tookRedo(back);
-            clearRelinkOffer();
-            const broke = redoBrokeNow();
-            if (broke && back && broke.fixes.length > 0)
-              setRelinkOffer({ act: back, ...broke, by: "human" });
-            syncWatchers();
-            announce(`You redid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
-              fact: "history.redo",
-              ...broke ? { broken: brokenFact(broke.fixes, broke.wiki) } : {}
-            });
-            broadcastState();
-          } catch (e) {
-            if (e instanceof GoneError) {
-              history.dropRedo();
-              broadcastState();
-            }
-            reply(ws, { op: "error", message: historyRefusal(e, "redo") });
-          }
-          return;
-        }
-        case "select":
-          presence.select(msg.selection);
-          return;
-        case "say": {
-          const text = msg.text.trim();
-          if (!text)
-            return;
-          const { via, advice: viaAdvice } = viaOf(msg.via);
-          const asking = via === "ask" && typeof msg.about?.noteId === "string" && msg.about.noteId ? msg.about.noteId : undefined;
-          if (asking) {
-            const n = session.noteFacts().flatMap((d) => d.notes).find((x) => x.id === asking);
-            if (n && askOutstanding(n, session.messages())) {
-              replyRaw(ws, {
-                op: "error",
-                message: `note ${asking} is already with the agent, and the agent has not answered yet: the ask was not sent again`
-              }, rid);
-              return;
-            }
-          }
-          const { about: kitAbout, advice: aboutAdvice } = aboutFor(msg.withSelection, msg.about);
-          const { about, advice: appAdvice } = withAppAbout(kitAbout, surfaceId(ws));
-          const advice = [...viaAdvice, ...aboutAdvice, ...appAdvice];
-          const m = session.addMessage({
-            from: "human",
-            type: "message",
-            text,
-            ...about ? { about } : {},
-            ...via ? { via } : {}
-          });
-          const reply = pickReplyHint({
-            session: sessionId,
-            messageId: m.id,
-            text,
-            ...about ? { about } : {}
-          });
-          const noteSlug = about?.noteId ? session.noteDoc(about.noteId) : undefined;
-          const noteDoc = noteSlug ? ` --doc ${noteSlug}` : "";
-          emit("message", {
-            message_id: m.id,
-            text,
-            via: messageVia(m),
-            ...about ? { about } : {},
-            ...advice.length > 0 ? { warning: advice.join(" ") } : {},
-            ts: m.ts,
-            hint: about?.noteId ? `about note ${about.noteId}: \`notes --session ${sessionId}${noteDoc}\` has it whole, \`note-reply ${about.noteId} --session ${sessionId}${noteDoc} "<answer>"\` answers it beside the note (its words stay the human's), and \`note-resolve ${about.noteId} --session ${sessionId}${noteDoc}\` when it is dealt with. ${reply}` : reply
-          });
-          broadcastState();
-          return;
-        }
-        case "activate":
-          activate(msg.doc, msg.version, "human");
-          return;
-        case "note.add": {
-          if (msg.seen !== undefined && typeof msg.seen !== "string")
-            throw new SessionError("note.add: seen must be the selected text: nothing was applied", 400);
-          if (msg.seen !== undefined)
-            await loadNoteGuard();
-          const r = session.addNote({
-            doc: msg.doc,
-            body: msg.body,
-            by: "human",
-            range: { from: msg.from, to: msg.to },
-            ...msg.seen !== undefined ? { seen: msg.seen } : {}
-          });
-          emit("note.added", {
-            doc: r.slug,
-            note: r.note.id,
-            by: "human",
-            ...noteFacts(r.slug, r.note)
-          });
-          broadcastState();
-          return;
-        }
-        case "note.edit": {
-          const r = session.editNote({ doc: msg.doc, id: msg.id, body: msg.body, by: "human" });
-          if (!r.changed)
-            return;
-          emit("system", {
-            fact: "note.edited",
-            doc: r.slug,
-            note: r.note.id,
-            by: "human",
-            ...noteFacts(r.slug, r.note)
-          });
-          broadcastState();
-          return;
-        }
-        case "note.resolve": {
-          const r = session.resolveNote({
-            doc: msg.doc,
-            id: msg.id,
-            resolved: msg.resolved,
-            by: "human"
-          });
-          emit("note.resolved", {
-            doc: r.slug,
-            note: r.note.id,
-            by: "human",
-            resolved: r.note.resolved,
-            ...r.note.resolved ? {} : noteFacts(r.slug, r.note)
-          });
-          broadcastState();
-          return;
-        }
-        case "note.remove": {
-          const r = session.removeNote({ doc: msg.doc, id: msg.id });
-          emit("system", { fact: "note.removed", doc: r.slug, note: r.note.id, by: "human" });
-          broadcastState();
-          return;
-        }
-        case "task.create": {
-          if (msg.messageId && !session.messages().some((m) => m.id === msg.messageId))
-            throw new SessionError(`no message ${msg.messageId} in this session`, 404);
-          engine.create({
-            title: msg.title,
-            by: "human",
-            ...msg.detail ? { detail: msg.detail } : {},
-            ...msg.parent ? { parent: msg.parent } : {},
-            ...msg.messageId ? { messageId: msg.messageId } : {}
-          });
-          return;
-        }
-        case "task.cancel":
-          engine.cancel(msg.id, "human");
-          return;
-        case "task.remove":
-          session.removeTask(msg.id);
-          broadcastState();
-          return;
-        case "tasks.clear":
-          session.clearFinishedTasks();
-          broadcastState();
-          return;
-        case "version.delete": {
-          await mayDeleteVersion(msg.doc, msg.version, "human");
-          const r = session.deleteVersion({ doc: msg.doc, version: msg.version });
-          await afterDelete(r.slug, r.version, "human");
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: `Deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`
-          });
-          emit("version.deleted", { doc: r.slug, version: r.version, by: "human", ts: m.ts });
-          broadcastState();
-          return;
-        }
-        case "version.new": {
-          const r = session.newVersion({
-            doc: msg.doc,
-            ...msg.from === undefined ? {} : { from: msg.from },
-            ...msg.label ? { label: msg.label } : {},
-            by: "human"
-          });
-          if (msg.activate) {
-            const a = session.activate({ doc: r.slug, version: r.version.n });
-            recordSwitch(r.slug, a.previous, "human");
-          }
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: `Made v${r.version.n} of ${docName(r.slug)} from v${r.version.fromVersion}${msg.label ? `: ${msg.label}` : ""}. ` + (msg.activate ? `You are now editing v${r.version.n}.` : `You are still editing v${r.version.fromVersion}.`)
-          });
-          emit("version.created", {
-            doc: r.slug,
-            version: r.version.n,
-            fromVersion: r.version.fromVersion,
-            ...msg.label ? { label: msg.label } : {},
-            activated: msg.activate === true,
-            by: "human",
-            path: r.version.path,
-            ts: m.ts
-          });
-          broadcastState();
-          return;
-        }
-        case "save": {
-          const findingsBefore = findingsKey(session.reportedFindings());
-          let r;
-          try {
-            r = session.save(msg.doc, msg.recreate === "file" || msg.recreate === "folder" ? { recreate: msg.recreate } : {});
-          } catch (e) {
-            if (e instanceof UnseenChangeError && e.event)
-              handleFileEvent(e.event);
-            broadcastState();
-            throw e;
-          }
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: r.recreated === "folder" ? `Saved v${r.version} to ${r.original}, making its folder again.` : r.recreated === "file" ? `Saved v${r.version} to ${r.original}, recreating the file.` : `Saved v${r.version} to ${r.original}.`
-          });
-          const wakes = saveWakes(msg.doc, r, findingsBefore);
-          emit("saved", {
-            doc: msg.doc,
-            version: r.version,
-            original: r.original,
-            by: "human",
-            ts: m.ts,
-            ...r.recreated ? { recreated: r.recreated } : {},
-            ...r.unchanged ? { unchanged: true } : {},
-            ...wakes.because.length > 0 ? { because: wakes.because } : {},
-            ...wakes.findings ? { findings: wakes.findings } : {}
-          }, { wake: wakes.because.length > 0 });
-          broadcastState();
-          return;
-        }
-        case "doc.close":
-          session.closeDoc(msg.doc);
-          forgetRewrite(msg.doc);
-          broadcastState();
-          return;
-        case "trash.preview":
-          reply(ws, { op: "trash.preview", ...session.trashPreview(surfacePath(msg.path)) });
-          return;
-        case "trash": {
-          const path = await trashForHuman(msg.path);
-          reply(ws, { op: "trash.done", path });
-          return;
-        }
-        case "relink":
-          relink("human");
-          return;
-        case "relink.leave": {
-          const offer = relinkView();
-          clearRelinkOffer();
-          if (offer)
-            announce(`You left ${plural(offer.count, "link")} pointing at where ${offer.what} was; the link check lists ${offer.count === 1 ? "it" : "them"}.`, { fact: "relink.left", by: "human", count: offer.count });
-          return;
-        }
-        case "revert": {
-          const r = session.revert(msg.doc);
-          send({
-            op: "version.text",
-            doc: msg.doc,
-            version: r.version,
-            text: r.text,
-            origin: "remote"
-          });
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: `Reverted v${r.version} of ${docName(msg.doc)} to the saved file.`
-          });
-          emit("reverted", { doc: msg.doc, version: r.version, by: "human", ts: m.ts });
-          broadcastState();
-          return;
-        }
-        case "context.add": {
-          if (typeof msg.path !== "string") {
-            reply(ws, { op: "error", message: "context.add takes { path }: a full path, as text" });
-            return;
-          }
-          const added = addPaths([surfacePath(msg.path)]);
-          reply(ws, { op: "context.added", ids: added.map((a) => a.entry.id) });
-          return;
-        }
-        case "reveal": {
-          const target = revealPath(surfacePath(msg.path));
-          emit("system", { fact: "reveal", by: "human", path: target, text: `Revealed ${target}` });
-          return;
-        }
-        case "reveal.version": {
-          const target = revealPath(session.readVersion(msg.doc, msg.version).path);
-          emit("system", { fact: "reveal", by: "human", path: target, text: `Revealed ${target}` });
-          return;
-        }
-        case "pick":
-          if (!PICK_WANTS.includes(msg.want)) {
-            reply(ws, {
-              op: "error",
-              message: `pick takes want ${PICK_WANTS.join(", ")}: ${JSON.stringify(msg.want)} is none of them, and no dialog was opened`,
-              choices: [...PICK_WANTS]
-            });
-            return;
-          }
-          openPicker(ws, msg.want, rid);
-          return;
-        case "context.remove":
-          session.removeContext(msg.id);
-          syncWatchers();
-          broadcastState();
-          pruneImageThumbs();
-          return;
-        case "read":
-          reply(ws, {
-            op: "version.text",
-            doc: msg.doc,
-            version: msg.version,
-            text: session.readVersion(msg.doc, msg.version).text,
-            origin: "load"
-          });
-          return;
-        case "diff":
-          reply(ws, {
-            op: "diff",
-            ...session.compare({
-              doc: msg.doc,
-              against: msg.against,
-              ...msg.pick ? { pick: true } : {}
-            })
-          });
-          return;
-        case "merge": {
-          const r = session.merge({ doc: msg.doc, against: msg.against, hunks: msg.hunks });
-          send({
-            op: "version.text",
-            doc: r.slug,
-            version: r.version,
-            text: r.text,
-            origin: "remote"
-          });
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: `Took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(msg.against, session.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`
-          });
-          emit("merged", {
-            doc: r.slug,
-            version: r.version,
-            against: msg.against,
-            hunks: msg.hunks,
-            by: "human",
-            ts: m.ts
-          });
-          broadcastState();
-          return;
-        }
-        case "prefs.set": {
-          setPrefs({ [msg.key]: msg.value });
-          return;
-        }
-        case "close":
-          resolveDone({ code: 0, reason: "close", by: "human" });
-          return;
-        case "search":
-          reply(ws, { op: "search.results", ...session.search(msg) });
-          return;
-        case "link.targets":
-          reply(ws, { op: "link.targets", ...session.linkTargets(msg.doc) });
-          return;
-        case "link.headings":
-          reply(ws, { op: "link.headings", ...session.linkHeadings(msg.doc, msg.path) });
-          return;
-        case "link.embeds": {
-          const targets = msg.targets;
-          if (!Array.isArray(targets) || !targets.every((t) => typeof t === "string"))
-            throw new SessionError("link.embeds: targets must be a list of strings", 400);
-          reply(ws, {
-            op: "link.embeds",
-            doc: msg.doc,
-            embeds: session.embeds(msg.doc, targets)
-          });
-          return;
-        }
-        case "link.drop": {
-          const paths = msg.paths;
-          if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string"))
-            throw new SessionError("link.drop: paths must be a list of strings", 400);
-          reply(ws, { op: "link.drop", doc: msg.doc, links: session.droppedLinks(msg.doc, paths) });
-          return;
-        }
-        case "link.backlinks":
-          reply(ws, { op: "link.backlinks", ...session.backlinks(msg.doc) });
-          return;
-        case "profile":
-          reply(ws, { op: "profile", ...session.documentProfile(msg.doc) });
-          return;
-        case "link.check":
-          reply(ws, { op: "link.check", ...session.linkCheck() });
-          return;
-        case "link.graph": {
-          const { op: _op, ...opts } = msg;
-          reply(ws, { op: "link.graph", ...session.linkGraph(graphOptions(opts)) });
-          return;
-        }
-        case "fs.list": {
-          try {
-            reply(ws, { op: "fs.list", path: msg.path, entries: listDir(expandHome(msg.path)) });
-          } catch (e) {
-            reply(ws, { op: "fs.list", path: msg.path, entries: [], error: messageOf(e) });
-          }
-          return;
-        }
-        case "fs.same":
-          answerSame(ws, msg, rid);
-          return;
-        default: {
-          const op = msg.op;
-          reply(ws, {
-            op: "error",
-            message: typeof op === "string" ? `unrecognised op ${JSON.stringify(op)}: nothing was applied` : "a frame needs an op: nothing was applied",
-            choices: [...CLIENT_OPS, ...verbs.keys()]
-          });
-        }
-      }
-    };
-    const callVerb = async (name, args, call) => {
-      const handler = verbs.get(name);
-      if (!handler)
-        return null;
-      return { result: await handler(ctx, args, call) };
-    };
-    const showForAgent = (cmd) => {
-      const byHunk = cmd.hunk !== undefined;
-      const byQuote = typeof cmd.quote === "string" && cmd.quote !== "";
-      const byHeading = typeof cmd.heading === "string" && cmd.heading.trim() !== "";
-      if ([byHunk, byQuote, byHeading].filter(Boolean).length !== 1)
-        throw new SessionError("show needs one of hunk (a change), quote (a passage) or heading (a heading)", 400);
-      const headingIn = (text, where) => {
-        const hs = headingsOf(text);
-        const m = findHeading(hs, cmd.heading);
-        if (m)
-          return m;
-        const near = nearestHeading(hs, cmd.heading);
-        throw new SessionError(`${where} has no heading "${cmd.heading}"${near ? `; the nearest is "${headingPlainText(near.text)}"` : ""}`, 404, hs.map((h) => headingPlainText(h.text)));
-      };
-      if (byHunk && (!Number.isInteger(cmd.hunk) || cmd.hunk < 1))
-        throw new SessionError(`show: ${String(cmd.hunk)} is not a hunk id`, 400);
-      if (cmd.doc && isAbsolute17(cmd.doc) && !session.findDoc(cmd.doc)) {
-        if (byHunk)
-          throw new SessionError(`${basename26(cmd.doc)} is not open in this session, so it has no changes to show`, 404, undefined, "run: version-new --doc <path>, write the version, then diff and show");
-        let onDisk;
-        try {
-          onDisk = readFileSync21(cmd.doc, "utf8");
-        } catch {
-          throw new SessionError(`no document at ${cmd.doc}`, 404);
-        }
-        if (byHeading)
-          headingIn(onDisk, basename26(cmd.doc));
-        else if (!onDisk.includes(cmd.quote))
-          throw new SessionError(`${basename26(cmd.doc)} does not contain that text: quote it exactly as it appears`, 404);
-        const o = session.openPath(cmd.doc, { focus: false });
-        syncWatchers();
-        if (o.created)
-          emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
-      }
-      const key = cmd.doc ?? session.openDocSlug;
-      if (!key)
-        throw new SessionError("no document is open: name one with --doc", 409);
-      const d = session.doc(slugOf(key), { takesPath: true });
-      let target;
-      let said;
-      let answer;
-      if (byHunk) {
-        const against = cmd.against ?? "original";
-        const p = session.compare({ doc: d.slug, against });
-        const hunks = p.diff.hunks;
-        const i = hunks.findIndex((h) => h.id === cmd.hunk);
-        const side = sideName(against, d.name);
-        if (i === -1)
-          throw new SessionError(hunks.length === 0 ? `v${d.active} of ${d.slug} has no changes against ${side}` : `v${d.active} of ${d.slug} has no hunk ${cmd.hunk} against ${side}: run diff again for the ids`, 404, hunks.map((h) => String(h.id)));
-        const h = hunks[i];
-        target = { doc: d.slug, version: d.active, hunk: h.id, against };
-        said = `Agent is showing you change ${i + 1} of ${hunks.length} in ${docName(d.slug)}, v${d.active} compared with ${side}.`;
-        answer = { hunk: h.id, of: hunks.length, against, line: h.aFrom + 1 };
-      } else if (byHeading) {
-        const text = session.readVersion(d.slug, d.active).text;
-        const m = headingIn(text, `v${d.active} of ${d.slug}`);
-        const { from, to } = lineRange(text, m.heading.line);
-        const quote = text.slice(from, to);
-        const name = headingPlainText(m.heading.text);
-        target = { doc: d.slug, version: d.active, from, to, quote };
-        said = `Agent is showing you the heading "${quoteLabel(name)}" in ${docName(d.slug)}.`;
-        answer = {
-          heading: name,
-          from,
-          to,
-          line: m.heading.line,
-          ...m.ambiguous ? { ambiguous: true } : {}
-        };
-      } else {
-        const quote = cmd.quote;
-        const text = session.readVersion(d.slug, d.active).text;
-        const at = text.indexOf(quote);
-        if (at === -1)
-          throw new SessionError(`v${d.active} of ${d.slug} does not contain that text: quote it exactly as it appears`, 404);
-        target = { doc: d.slug, version: d.active, from: at, to: at + quote.length, quote };
-        said = `Agent is showing you "${quoteLabel(quote)}" in ${docName(d.slug)}.`;
-        answer = { quote, from: at, to: at + quote.length, line: linesOf(text, at, at + 1).from };
-      }
-      if (session.openDocSlug !== d.slug) {
-        session.openSlug(d.slug);
-        broadcastState();
-      }
-      send({ op: "show", ...target });
-      line(said);
-      return { doc: d.slug, version: d.active, ...answer, surfaces: core.sockets().size };
-    };
-    const handleAgentCmd = async (cmd) => {
-      if (isStructureOp(cmd))
-        return structure.structure(anchorSurfacePaths(cmd), "agent");
-      switch (cmd.op) {
-        case "doctor": {
-          const list = session.checkup();
-          return { findings: list, count: list.length };
-        }
-        case "search":
-          return { ...session.search(cmd) };
-        case "backlinks": {
-          const edge = edgeKinds(cmd.edge, "backlinks");
-          return { ...session.backlinks(cmd.doc, edge ? { edge } : {}) };
-        }
-        case "link.check": {
-          const edge = edgeKinds(cmd.edge, "link-check");
-          return { ...session.linkCheck(edge ? { edge } : {}) };
-        }
-        case "graph": {
-          const { op: _op, ...opts } = cmd;
-          return { ...session.linkGraph(graphOptions(opts)) };
-        }
-        case "profiles":
-          return { ...session.profiles() };
-        case "profile":
-          return { ...session.documentProfile(cmd.doc) };
-        case "profile.check":
-          return { ...session.profileCheck() };
-        case "relations":
-          return { ...session.relations() };
-        case "image.settings": {
-          const given = {};
-          for (const [field, key] of Object.entries(IMAGE_PREF_KEYS)) {
-            const v = cmd[field];
-            if (v !== undefined)
-              given[key] = String(v).trim();
-          }
-          const before = readImageImportSettings(readPrefs());
-          if (Object.keys(given).length > 0)
-            setPrefs(given);
-          const settings = readImageImportSettings(readPrefs());
-          const changed = JSON.stringify(before) !== JSON.stringify(settings);
-          if (changed) {
-            const what = [
-              ...before.format !== settings.format ? [settings.format === "webp" ? "convert to WebP" : "keep the format they come in"] : [],
-              ...before.quality !== settings.quality ? [`quality ${settings.quality}`] : [],
-              ...before.maxSide !== settings.maxSide ? [
-                settings.maxSide === null ? "no limit on size" : `longest side ${settings.maxSide} px`
-              ] : []
-            ];
-            line(`Agent changed the image import settings: ${what.join(", ")}. Images brought in are now ${describeImageImport(settings)}.`);
-          }
-          return { settings, summary: describeImageImport(settings), changed, file: prefsFile };
-        }
-        case "image.describe": {
-          const source = cmd.source ?? "user";
-          if (!IMAGE_SOURCES.includes(source))
-            throw new SessionError(`describe-image: --source must be one of ${IMAGE_SOURCES.join(", ")}`, 400, [...IMAGE_SOURCES]);
-          const made = session.describeImage(cmd.image, source);
-          syncWatchers();
-          history.did({
-            label: `created ${basename26(made.path)}`,
-            inverse: { kind: "delete", path: made.path, dir: false, unchanged: made.hash }
-          });
-          announce(`Agent started a description of ${session.display(made.image)}, in ${session.display(made.path)}.`, { fact: "image.describe", by: "agent", path: made.path, image: made.image });
-          const o = session.openPath(made.path, { focus: false });
-          if (o.created)
-            emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
-          const label = cmd.label ?? "Description";
-          const v = session.newVersion({ doc: o.slug, label, by: "agent" });
-          line(`Agent created v${v.version.n} of ${docName(v.slug)} from v${v.version.fromVersion}: ${label}.`);
-          emit("version.created", {
-            doc: v.slug,
-            version: v.version.n,
-            fromVersion: v.version.fromVersion,
-            label,
-            by: "agent",
-            path: v.version.path
-          });
-          broadcastState();
-          return {
-            image: made.image,
-            sidecar: made.path,
-            doc: v.slug,
-            version: v.version.n,
-            from: v.version.fromVersion,
-            path: v.version.path
-          };
-        }
-        case "reveal": {
-          const target = revealPath(cmd.path);
-          emit("system", { fact: "reveal", by: "agent", path: target, text: `Revealed ${target}` });
-          return { path: target, revealed: true };
-        }
-        case "version.delete": {
-          await mayDeleteVersion(cmd.doc, cmd.version, "agent");
-          const r = session.deleteVersion({ doc: cmd.doc, version: cmd.version });
-          await afterDelete(r.slug, r.version, "agent");
-          line(`Agent deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`);
-          emit("version.deleted", { doc: r.slug, version: r.version, by: "agent" });
-          return { doc: r.slug, version: r.version, remaining: r.remaining };
-        }
-        case "note.add": {
-          const r = session.addNote({
-            doc: cmd.doc,
-            body: cmd.body,
-            by: "agent",
-            quote: cmd.quote
-          });
-          line(`Agent noted "${quoteLabel(r.note.quote)}" on ${docName(r.slug)}.`);
-          emit("note.added", { doc: r.slug, note: r.note.id, by: "agent" }, { wake: false });
-          return { doc: r.slug, note: r.note.id, quote: r.note.quote };
-        }
-        case "notes": {
-          const r = session.notesOf({ doc: cmd.doc, ...cmd.all ? { all: true } : {} });
-          return { doc: r.slug, notes: r.notes };
-        }
-        case "note.reply": {
-          const r = session.replyToNote({ doc: cmd.doc, id: cmd.id, text: cmd.body });
-          broadcastState();
-          return { id: r.message.id, doc: r.slug, note: r.note.id };
-        }
-        case "note.edit": {
-          const r = session.editNote({ doc: cmd.doc, id: cmd.id, body: cmd.body, by: "agent" });
-          if (!r.changed)
-            return { doc: r.slug, note: r.note.id, body: r.note.body, unchanged: true };
-          line(`Agent rewrote a note on ${docName(r.slug)}: "${quoteLabel(r.note.quote)}".`);
-          emit("system", { fact: "note.edited", doc: r.slug, note: r.note.id, by: "agent" }, { wake: false });
-          return { doc: r.slug, note: r.note.id, body: r.note.body };
-        }
-        case "note.resolve": {
-          const r = session.resolveNote({
-            doc: cmd.doc,
-            id: cmd.id,
-            resolved: cmd.resolved,
-            by: "agent"
-          });
-          line(`Agent ${cmd.resolved ? "resolved" : "reopened"} a note on ${docName(r.slug)}: "${quoteLabel(r.note.quote)}".`);
-          emit("note.resolved", { doc: r.slug, note: r.note.id, by: "agent", resolved: r.note.resolved }, { wake: false });
-          return { doc: r.slug, note: r.note.id, resolved: r.note.resolved };
-        }
-        case "working": {
-          const ms = cmd.seconds !== undefined ? cmd.seconds * 1000 : DEFAULT_SNOOZE_MS;
-          const acknowledgedUntil = Date.now() + Math.max(0, ms);
-          messages.snooze(acknowledgedUntil);
-          const w = waitingOn(session.messages(), Date.now(), {
-            acknowledgedUntil,
-            stallMs: opts.stallMs
-          });
-          if (w)
-            messages.nudge(w.messageId);
-          broadcastState();
-          return {
-            until: new Date(acknowledgedUntil).toISOString(),
-            seconds: Math.round(Math.max(0, ms) / 1000),
-            ...w ? { waiting: w.messageId } : {}
-          };
-        }
-        case "task.create": {
-          const title = cmd.title.trim();
-          if (!title)
-            throw new SessionError("a task needs to say what the work is", 400);
-          if (cmd.parent)
-            session.task(cmd.parent);
-          const m = session.addMessage({ from: "agent", type: "message", text: title });
-          const t = engine.create({
-            title,
-            by: "agent",
-            status: "running",
-            messageId: m.id,
-            ...cmd.detail ? { detail: cmd.detail } : {},
-            ...cmd.parent ? { parent: cmd.parent } : {}
-          });
-          return { task: t.id, title: t.title, status: t.status, message_id: m.id };
-        }
-        case "task.status": {
-          const t = engine.setDetail(cmd.id, cmd.detail, "agent");
-          return { task: t.id, status: t.status, detail: t.detail };
-        }
-        case "task.done": {
-          const r = engine.finish(cmd.id, cmd.failed ? "failed" : "done", cmd.failed ? { detail: cmd.outcome } : { outcome: cmd.outcome }, "agent");
-          return { task: r.task.id, status: r.task.status, already: r.already };
-        }
-        case "task.cancel": {
-          const r = engine.cancel(cmd.id, "agent");
-          return { task: r.task.id, status: r.task.status, already: r.already };
-        }
-        case "diff": {
-          const p = session.compare({ doc: cmd.doc, against: cmd.against });
-          return {
-            doc: p.doc,
-            active: p.active,
-            against: p.against,
-            same: p.diff.same,
-            coarse: p.diff.coarse,
-            hunks: p.diff.hunks,
-            unified: unified(p.diff, {
-              from: `v${p.active}`,
-              to: sideName(p.against, session.doc(p.doc).name),
-              ...cmd.context === undefined ? {} : { context: cmd.context }
-            })
-          };
-        }
-        case "merge": {
-          const r = session.merge({
-            doc: cmd.doc,
-            against: cmd.against,
-            hunks: cmd.hunks,
-            json: "refuse"
-          });
-          send({
-            op: "version.text",
-            doc: r.slug,
-            version: r.version,
-            text: r.text,
-            origin: "remote"
-          });
-          line(`Agent took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(cmd.against, session.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`);
-          emit("merged", {
-            doc: r.slug,
-            version: r.version,
-            against: cmd.against,
-            hunks: cmd.hunks,
-            by: "agent"
-          });
-          return { doc: r.slug, version: r.version, applied: r.applied };
-        }
-        case "show":
-          return showForAgent(cmd);
-        case "context.add": {
-          const added = addPaths(cmd.paths);
-          return { entries: added.map((a) => ({ ...a.entry, added: a.added })) };
-        }
-        case "version.new": {
-          if (cmd.doc && isAbsolute17(cmd.doc) && !session.findDoc(cmd.doc)) {
-            const o = session.openPath(cmd.doc, { focus: false });
-            syncWatchers();
-            if (o.created)
-              emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
-          }
-          if (cmd.body !== undefined && typeof cmd.body !== "string")
-            throw new SessionError("version.new: body must be text", 400);
-          const r = session.newVersion({
-            doc: cmd.doc,
-            from: cmd.from,
-            label: cmd.label,
-            ...cmd.body !== undefined ? { body: cmd.body } : {},
-            by: "agent"
-          });
-          line(`Agent created v${r.version.n} of ${docName(r.slug)} from v${r.version.fromVersion}${cmd.label ? `: ${cmd.label}` : ""}.`);
-          if (cmd.body !== undefined)
-            tellInvalidJson(r.slug, r.version.n);
-          emit("version.created", {
-            doc: r.slug,
-            version: r.version.n,
-            fromVersion: r.version.fromVersion,
-            ...cmd.label ? { label: cmd.label } : {},
-            by: "agent",
-            path: r.version.path
-          });
-          return {
-            doc: r.slug,
-            version: r.version.n,
-            from: r.version.fromVersion,
-            path: r.version.path,
-            written: cmd.body !== undefined
-          };
-        }
-        case "say": {
-          const raw = cmd.about;
-          const noteId = typeof raw?.noteId === "string" && raw.noteId ? raw.noteId : undefined;
-          const about = noteId ? { noteId } : undefined;
-          const { via, advice } = viaOf(cmd.via, "agent");
-          const m = session.addMessage({
-            from: "agent",
-            type: "message",
-            text: cmd.text,
-            ...about ? { about } : {},
-            ...via ? { via } : {}
-          });
-          broadcastState();
-          return { id: m.id, ...advice.length > 0 ? { warning: advice.join(" ") } : {} };
-        }
-        case "activate":
-          return activate(cmd.doc, cmd.version, "agent");
-        case "relink":
-          return relink("agent");
-        case "close":
-          resolveDone({ code: 0, reason: "close", by: "agent" });
-          return {};
-        default:
-          throw new SessionError(`unrecognised command ${JSON.stringify(cmd.op)}: nothing was applied`, 400, [
-            "context.add",
-            "version.new",
-            "say",
-            "activate",
-            "close",
-            "doctor",
-            "search",
-            "backlinks",
-            "link.check",
-            "graph",
-            "profiles",
-            "profile",
-            "profile.check",
-            "relations",
-            "image.describe",
-            "image.settings",
-            "reveal",
-            ...STRUCTURE_OPS,
-            ...verbs.keys()
-          ]);
-      }
-    };
-    const refusal = (e) => {
-      if (e instanceof SessionError)
-        return Response.json({
-          ok: false,
-          error: e.message,
-          ...e.choices ? { choices: e.choices } : {},
-          ...e.hint ? { hint: e.hint } : {},
-          ...e instanceof ImageTakenError ? { name: e.takenName } : {}
-        }, { status: e.status });
-      if (e instanceof PathError)
-        return Response.json({ ok: false, error: e.message }, { status: 404 });
-      return Response.json({ ok: false, error: String(e) }, { status: 500 });
-    };
-    const eventsResponse = (req, url) => {
-      touch();
-      const agent = url.searchParams.get(AGENT_TAIL_PARAM) === "1";
-      const once = url.searchParams.get(AGENT_ONCE_PARAM) === "1";
-      const all = url.searchParams.get(AGENT_ALL_PARAM) === "1";
-      const since = Number.parseInt(url.searchParams.get("since") ?? "-1", 10);
-      let sent = false;
-      return sseResponse({
-        log,
-        since,
-        heartbeatMs: SSE_HEARTBEAT_MS,
-        clients: sseClients,
-        signal: req.signal,
-        filter: (frame) => {
-          const pass = !agent || all || !(QUIET in frame);
-          if (pass)
-            sent = true;
-          return pass;
-        },
-        onOpen: () => {
-          touch();
-          if (agent)
-            agentTailOpened();
-        },
-        onClose: () => {
-          touch();
-          if (agent)
-            agentTailClosed(once && sent);
-        }
-      });
-    };
-    const distDir = opts.surface?.distDir;
-    const server = Bun.serve({
-      port: opts.port ?? 0,
-      hostname: "127.0.0.1",
-      routes,
-      idleTimeout: IDLE_TIMEOUT_SEC,
-      development: { hmr: mode === "dev" && devIndex !== undefined },
-      async fetch(req, srv) {
-        {
-          const refused = refuseForeignOrigin(req, srv.port, srv.hostname);
-          if (refused)
-            return refused;
-        }
-        const url = new URL(req.url);
-        const path = url.pathname;
-        if (path === "/ws")
-          return srv.upgrade(req) ? undefined : new Response("upgrade required", { status: 426 });
-        if (req.method === "GET" && path === "/state") {
-          touch();
-          const state = viewState();
-          const full = url.searchParams.get("full") === "1";
-          return Response.json({
-            ...state,
-            chat: full ? state.chat : state.chat.slice(-10),
-            chatTotal: state.chat.length,
-            active: activeOf(),
-            cursor: log.cursor(),
-            epoch: log.epoch
-          });
-        }
-        if (req.method === "GET" && path === "/events")
-          return eventsResponse(req, url);
-        if (req.method === "GET" && path === "/fs/version") {
-          touch();
-          try {
-            return Response.json(session.readVersion(url.searchParams.get("doc") ?? "", Number.parseInt(url.searchParams.get("v") ?? "", 10)));
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        if (req.method === "GET" && path === "/fs/list") {
-          touch();
-          try {
-            return Response.json({
-              entries: listDir(expandHome(url.searchParams.get("path") ?? "~"))
-            });
-          } catch (e) {
-            return Response.json({ ok: false, error: messageOf(e) }, { status: 404 });
-          }
-        }
-        if (req.method === "GET" && (path === "/fs/file" || path === "/fs/thumb")) {
-          touch();
-          if (crossSite(req))
-            return imageRefusal(403, "images are served to this app's own page");
-          const w = Number(url.searchParams.get("w") ?? THUMB_WIDTHS[0]);
-          const width = THUMB_WIDTHS.find((x) => x === w);
-          if (path === "/fs/thumb" && width === undefined)
-            return imageRefusal(400, `a thumbnail is ${THUMB_WIDTHS.join(" or ")} pixels wide`);
-          try {
-            const f = session.imageFile(url.searchParams.get("path") ?? "");
-            const original = { fd: f.fd, size: f.size };
-            if (path === "/fs/file" || width === undefined)
-              return imageResponse(req, original, f.type, f.stamp);
-            try {
-              const out = await thumbnail(session.dir, () => {
-                if (f.size > THUMB_SOURCE_MAX_BYTES)
-                  throw new ImageError("the image is too large to preview", "too-large");
-                return readAllFd(f.fd, f.size);
-              }, f.stamp, width);
-              closeSync8(f.fd);
-              return imageResponse(req, { path: out }, "image/webp", `${f.stamp}-${width}`);
-            } catch {
-              return imageResponse(req, original, f.type, f.stamp);
-            }
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        if (req.method === "POST" && path === "/fs/image") {
-          touch();
-          if (crossSite(req))
-            return imageRefusal(403, "images come in from this app's own page");
-          try {
-            const q = url.searchParams;
-            const onTaken = q.get("onTaken") ?? "ask";
-            if (onTaken !== "ask" && onTaken !== "keep-both" && onTaken !== "replace")
-              throw new SessionError(`onTaken is ask, keep-both or replace, not ${onTaken}`, 400, [
-                "ask",
-                "keep-both",
-                "replace"
-              ]);
-            const dir = q.get("dir");
-            const doc = q.get("doc");
-            const how = q.get("how") ?? "drop";
-            if (how !== "paste" && how !== "drop")
-              throw new SessionError(`how is paste or drop, not ${how}`, 400, ["paste", "drop"]);
-            const tooLarge = () => new SessionError(`that file is larger than ${IMAGE_MAX_BYTES / 1024 / 1024} MB: not brought in`, 400);
-            const declared = Number(req.headers.get("content-length") ?? 0);
-            if (declared > IMAGE_MAX_BYTES)
-              throw tooLarge();
-            const bytes = await readCapped(req.body, IMAGE_MAX_BYTES);
-            if (!bytes)
-              throw tooLarge();
-            if (req.headers.has("content-length") && bytes.byteLength < declared)
-              throw new SessionError(`the upload ended after ${bytes.byteLength} of ${declared} bytes: not brought in`, 400);
-            const bundle = q.get("bundle");
-            if (bundle)
-              return Response.json({
-                ok: true,
-                ...await imageIntoBundle(surfacePath(bundle), q.get("name") ?? "", bytes, how)
-              });
-            if (doc)
-              return Response.json({
-                ok: true,
-                ...await imageBeside(surfacePath(doc), q.get("name") ?? "", bytes, how)
-              });
-            const r = await imageIn(q.get("name") ?? "", bytes, {
-              ...dir ? { dir: surfacePath(dir) } : {},
-              onTaken
-            });
-            return Response.json({ ok: true, ...r });
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        if (req.method === "POST" && path === "/cmd") {
-          let body;
-          try {
-            body = await req.json();
-          } catch {
-            return Response.json({ ok: false, error: "bad json" }, { status: 400 });
-          }
-          touch();
-          if (req.headers.get(NOT_PRESENCE_HEADER) !== "1")
-            holdAgent(presence.agentGraceMs());
-          if (body === null || typeof body !== "object" || Array.isArray(body))
-            return Response.json({ ok: false, error: 'a command must be a JSON object, with its "op"' }, { status: 400 });
-          try {
-            const cmd = body;
-            const hit = typeof cmd.op === "string" ? verbs.has(cmd.op) : false;
-            if (hit) {
-              const r = await callVerb(cmd.op, cmd, { from: "agent", reply: () => {} });
-              const result = r?.result;
-              return Response.json({
-                ok: true,
-                ...result && typeof result === "object" ? result : {}
-              });
-            }
-            refuseMissingDir(cmd);
-            checkAgentCmd(cmd);
-            beforeKitAct(cmd.op);
-            return Response.json({ ok: true, ...await handleAgentCmd(body) });
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        const custom = await opts.http?.(req, url, ctx);
-        if (custom)
-          return custom;
-        if (mode === "release" && distDir) {
-          const asset = serveFromDist(distDir, path === "/" ? "index.html" : path.slice(1));
-          if (asset)
-            return asset;
-        }
-        return Response.json({ error: "not found" }, { status: 404 });
-      },
-      websocket: {
-        open(ws) {
-          core.addSocket(ws);
-          touch();
-          const state = viewState();
-          sendState(ws, state, opts.appState ? JSON.stringify(state.appState) : null, {});
-        },
-        async message(ws, raw) {
-          touch();
-          let msg;
-          let rid;
-          try {
-            msg = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
-          } catch (e) {
-            process.stderr.write(`${app.name}: bad json from browser: ${e}
-`);
-            return;
-          }
-          const idOf = msg?.rid;
-          rid = typeof idOf === "string" || typeof idOf === "number" ? idOf : undefined;
-          if (rid !== undefined && msg?.op === "edit")
-            saving.markEditTaken(ws, rid);
-          try {
-            const name = msg?.op;
-            if (typeof name === "string" && verbs.has(name)) {
-              await callVerb(name, msg, {
-                from: "surface",
-                surface: surfaceId(ws),
-                reply: (frame) => replyRaw(ws, frame, rid)
-              });
-              return;
-            }
-            beforeKitAct(name);
-            await handleClientOp(ws, msg, rid);
-          } catch (e) {
-            replyRaw(ws, {
-              op: "error",
-              message: messageOf(e),
-              ...e instanceof SessionError && e.hint ? { hint: e.hint } : {}
-            }, rid);
-          }
-        },
-        close(ws) {
-          core.dropSocket(ws);
-          const id = core.surfaceIdOf(ws);
-          if (id && opts.hooks?.onSurfaceClose) {
-            try {
-              opts.hooks.onSurfaceClose(id, ctx);
-            } catch (e) {
-              process.stderr.write(`${app.name}: onSurfaceClose failed: ${messageOf(e)}
-`);
-            }
-          }
-        }
-      }
+    const surfaceOps = createSurfaceOps({
+      core,
+      session,
+      opts,
+      app,
+      sessionId,
+      ctx,
+      engine,
+      history,
+      verbs,
+      announce,
+      revealPath,
+      docName,
+      refuseMissingDir,
+      replyRaw,
+      resolveDone: (v) => resolveDone(v),
+      messages,
+      presence,
+      prefs,
+      watching,
+      trash,
+      imagesIn,
+      saving,
+      structure,
+      linkFollow,
+      picker
     });
+    const agentOps = createAgentOps({
+      core,
+      session,
+      opts,
+      ctx,
+      verbs,
+      engine,
+      history,
+      prefsFile,
+      line,
+      announce,
+      revealPath,
+      docName,
+      resolveDone: (v) => resolveDone(v),
+      prefs,
+      messages,
+      watching,
+      imagesIn,
+      saving,
+      structure,
+      linkFollow
+    });
+    const http = createHttp({
+      core,
+      session,
+      opts,
+      app,
+      mode,
+      devIndex,
+      routes,
+      ctx,
+      verbs,
+      activeOf,
+      refuseMissingDir,
+      replyRaw,
+      viewState,
+      sendState,
+      presence,
+      imagesIn,
+      saving,
+      callVerb: agentOps.callVerb,
+      handleAgentCmd: agentOps.handleAgentCmd,
+      handleClientOp: surfaceOps.handleClientOp
+    });
+    const { server } = http;
     const boundPort = server.port;
     unwindBoot = () => {
       watching.closeWatchers();
@@ -33327,7 +33502,7 @@ async function runWorkspaceDaemon(argv, build, name = "workspace") {
 
 // src/scriptorium/backend/kit/app.ts
 import { lstatSync as lstatSync11 } from "fs";
-import { join as join29, resolve as resolve17 } from "path";
+import { join as join30, resolve as resolve17 } from "path";
 function hiddenLists(slot) {
   const h = slot.hidden;
   if (h === null || typeof h !== "object" || Array.isArray(h))
@@ -33339,7 +33514,7 @@ function hiddenLists(slot) {
   return out;
 }
 function scriptoriumHome(env = process.env) {
-  return resolve17(env.SCRIPTORIUM_HOME ?? join29(homeDir(), ".scriptorium"));
+  return resolve17(env.SCRIPTORIUM_HOME ?? join30(homeDir(), ".scriptorium"));
 }
 function migrateWriteRefusal(at) {
   const dir = onDisk(at.dir);
@@ -33347,13 +33522,13 @@ function migrateWriteRefusal(at) {
   if (dir === root || !within(dir, root))
     return `its folder ${at.dir} leads outside the sessions folder (to ${dir}): it is converted only where it is`;
   try {
-    if (lstatSync11(join29(at.dir, "manifest.json")).nlink > 1)
+    if (lstatSync11(join30(at.dir, "manifest.json")).nlink > 1)
       return "its manifest is a hard link to a file elsewhere: copy the session folder, do not link it";
   } catch {}
   return null;
 }
 function sessionsRoot(env = process.env) {
-  return join29(scriptoriumHome(env), "sessions");
+  return join30(scriptoriumHome(env), "sessions");
 }
 var scriptoriumApp = {
   name: "scriptorium",
@@ -33372,7 +33547,7 @@ var scriptoriumApp = {
 
 // src/scriptorium/backend/kit/convert.ts
 import { readdirSync as readdirSync13, realpathSync as realpathSync7, statSync as statSync22 } from "fs";
-import { basename as basename27, dirname as dirname31, isAbsolute as isAbsolute18, join as join30, sep as sep27 } from "path";
+import { basename as basename27, dirname as dirname31, isAbsolute as isAbsolute18, join as join31, sep as sep27 } from "path";
 var isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 var WORKSPACE_ENTRY_ID = "c-workspace";
 function isShippedManifest(raw) {
@@ -33470,7 +33645,7 @@ function doc(d, at, sessionDir) {
   const versions = list2(d.versions, `${at}.versions`).map((v, j) => version(v, `${at}.versions[${j}]`));
   if (versions.length === 0)
     throw unconvertible(`\`${at}.versions\` is empty: the document has no text`);
-  const nextVersion = Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...versions.map((v) => v.n + 1), highestOnDisk(join30(sessionDir, "docs", slug)) + 1);
+  const nextVersion = Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...versions.map((v) => v.n + 1), highestOnDisk(join31(sessionDir, "docs", slug)) + 1);
   return {
     slug,
     name: str(d.name, `${at}.name`),
@@ -33488,7 +33663,7 @@ function doc(d, at, sessionDir) {
   };
 }
 function versionAt(path, sessionDir) {
-  const docsDir = join30(sessionDir, "docs") + sep27;
+  const docsDir = join31(sessionDir, "docs") + sep27;
   if (!path.startsWith(docsDir))
     return null;
   const m = /^([^/\\]+)[/\\]v(\d+)(?:\.[^/\\]*)?$/.exec(path.slice(docsDir.length));
@@ -33747,7 +33922,7 @@ function writtenBackDoc(d, at, sessionDir, count) {
   return {
     ...d,
     versions: vs,
-    nextVersion: Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...vs.map((v, j) => num(v.n, `${at}.versions[${j}].n`) + 1), highestOnDisk(join30(sessionDir, "docs", slug)) + 1),
+    nextVersion: Math.max(typeof d.nextVersion === "number" ? d.nextVersion : 0, ...vs.map((v, j) => num(v.n, `${at}.versions[${j}].n`) + 1), highestOnDisk(join31(sessionDir, "docs", slug)) + 1),
     notes: notes.map((n, j) => {
       if (!shippedNote(n))
         return n;
@@ -33945,7 +34120,7 @@ var hideVerbs = {
 
 // src/scriptorium/backend/kit/links.ts
 import { existsSync as existsSync15 } from "fs";
-import { basename as basename29, dirname as dirname32, extname as extname8, join as join31, normalize as normalize2, sep as sep28 } from "path";
+import { basename as basename29, dirname as dirname32, extname as extname8, join as join32, normalize as normalize2, sep as sep28 } from "path";
 
 // src/scriptorium/backend/kit/fieldRefs.ts
 var EXTERNAL = /^[a-z][a-z0-9+.-]*:/i;
@@ -34006,7 +34181,7 @@ var stem2 = (p) => basename29(p, extname8(p));
 function gitRootOf(dir) {
   let at = dir;
   for (;; ) {
-    if (existsSync15(join31(at, ".git")))
+    if (existsSync15(join32(at, ".git")))
       return at;
     const up = dirname32(at);
     if (up === at)
@@ -34042,7 +34217,7 @@ function wikiFormsResolver(repoRoot = gitRootOf) {
       if (!roots.has(root))
         roots.set(root, repoRoot(root));
       const repo = roots.get(root) ?? null;
-      return repo === null ? undefined : [normalize2(join31(repo, target))];
+      return repo === null ? undefined : [normalize2(join32(repo, target))];
     }
     const inSet = (d) => d.path.startsWith(root + sep28);
     const m = named(documents());
@@ -34256,11 +34431,11 @@ function setKey(text, key, value) {
 
 // src/scriptorium/backend/kit/gitRoot.ts
 import { existsSync as existsSync16 } from "fs";
-import { dirname as dirname33, join as join32 } from "path";
+import { dirname as dirname33, join as join33 } from "path";
 function gitRootOf2(dir) {
   let at = dir;
   for (;; ) {
-    if (existsSync16(join32(at, ".git")))
+    if (existsSync16(join33(at, ".git")))
       return at;
     const up = dirname33(at);
     if (up === at)
@@ -34627,7 +34802,7 @@ var daemonApp = {
 };
 var HERE = import.meta.dir;
 function kitLauncher(here = HERE, env = process.env) {
-  const cli = join33(here, "..", "scripts", "cli.ts");
+  const cli = join34(here, "..", "scripts", "cli.ts");
   if (!existsSync17(cli))
     return;
   const home = env.SCRIPTORIUM_HOME ? [`SCRIPTORIUM_HOME=${scriptoriumHome(env)}`] : [];
@@ -34637,8 +34812,8 @@ function withLauncher(app) {
   const launcher = kitLauncher();
   return launcher ? { ...app, launcher } : app;
 }
-var DIST_DIR = join33(HERE, "..", "dist");
-var FROM_SOURCE = HERE.endsWith(join33("src", "scriptorium", "backend", "kit"));
+var DIST_DIR = join34(HERE, "..", "dist");
+var FROM_SOURCE = HERE.endsWith(join34("src", "scriptorium", "backend", "kit"));
 function frameSurface() {
   return {
     distDir: DIST_DIR,
