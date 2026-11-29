@@ -2133,7 +2133,7 @@ import { readFileSync as readFileSync6, statSync as statSync4 } from "fs";
 import { basename as basename2, resolve as resolve3 } from "path";
 function createTailCommands(opts, client) {
   const app = opts.app.name;
-  const endedGraceMs = opts.tailEndedGraceMs ?? DEFAULT_START_TIMEOUT_MS;
+  const { endedGraceMs } = opts;
   const noHome = !hasHomeWorkspace(opts.app);
   const { endedBy, newestSession, readSession, requireSession, api, postCmd } = client;
   async function cmdState(session, full) {
@@ -2319,7 +2319,7 @@ function createWorkspaceCli(opts) {
     return text.trim();
   }
   const { cmdOpen } = createLifecycleCommands(opts, client);
-  const { cmdState, cmdWorkspace, cmdImport, cmdTail } = createTailCommands(opts, client);
+  const { cmdState, cmdWorkspace, cmdImport, cmdTail } = createTailCommands({ app: opts.app, endedGraceMs }, client);
   const helpers = {
     app,
     SESSION: ["session"],
