@@ -3,7 +3,7 @@
  * never its name), answering the file route, converting a HEIC on its way in,
  * and the cached thumbnails.
  *
- * Which path may be served is the session's rule (`WorkspaceSession.imageFile`):
+ * Which path may be served is the session's rule (`session.media.imageFile`):
  * only an image node inside a mirrored context entry, or the one image a listed
  * entry holds (never its siblings), by realpath. This module
  * never decides that; it is handed a path that passed.
