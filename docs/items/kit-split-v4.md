@@ -6,7 +6,7 @@ description:
   structure.ts and reading.ts, split at the same verbs as Story Studio's, with
   every verb's help unchanged.
 status: stable
-lifecycle: active
+lifecycle: review
 id: 01a20f86-9891-71c1-ad6c-33ddf2b2261e
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
