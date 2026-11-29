@@ -217,7 +217,10 @@ export function createWorkspaceCli(opts: WorkspaceCliOptions): WorkspaceCli {
   // ── the verbs (verbs/lifecycle.ts, verbs/tail.ts) ───────────────────────
 
   const { cmdOpen } = createLifecycleCommands(opts, client);
-  const { cmdState, cmdWorkspace, cmdImport, cmdTail } = createTailCommands(opts, client);
+  const { cmdState, cmdWorkspace, cmdImport, cmdTail } = createTailCommands(
+    { app: opts.app, endedGraceMs },
+    client,
+  );
 
   // ── the table ───────────────────────────────────────────────────────────
 

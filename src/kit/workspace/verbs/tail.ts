@@ -16,14 +16,17 @@ import { AGENT_ALL_PARAM, AGENT_ONCE_PARAM, AGENT_TAIL_PARAM, TAIL_IDLE_MS } fro
 import { hasHomeWorkspace, locationHint } from "../noHome";
 import type { WorkspaceCliOptions } from "../verbs.ts";
 import { type CliClient, daemonRefused } from "./client.ts";
-import { DEFAULT_START_TIMEOUT_MS } from "./lifecycle.ts";
 
-/** What the tail and the commands beside it read of the CLI's options. */
-export type TailOptions = Pick<WorkspaceCliOptions, "app" | "tailEndedGraceMs">;
+/**
+ * What the tail and the commands beside it read of the CLI's options.
+ * `endedGraceMs` is the CLI's resolved grace, the one `cli.tailEndedGraceMs`
+ * exports, so the value tested is the value the tail waits on.
+ */
+export type TailOptions = Pick<WorkspaceCliOptions, "app"> & { endedGraceMs: number };
 
 export function createTailCommands(opts: TailOptions, client: CliClient) {
   const app = opts.app.name;
-  const endedGraceMs = opts.tailEndedGraceMs ?? DEFAULT_START_TIMEOUT_MS;
+  const { endedGraceMs } = opts;
   /** The app has no home workspace: nothing is written where the caller did not point. */
   const noHome = !hasHomeWorkspace(opts.app);
   const { endedBy, newestSession, readSession, requireSession, api, postCmd } = client;
@@ -92,9 +95,10 @@ export function createTailCommands(opts: TailOptions, client: CliClient) {
   }
 
   /**
-   * Whether the tail has already reported that it lost the daemon. Module scope
-   * because a tail is one process doing one thing, and the two hooks that read it
-   * are handed to a client that owns its own loop.
+   * Whether the tail has already reported that it lost the daemon. One per CLI
+   * (each `createTailCommands` call) because a tail is one process doing one
+   * thing, and the two hooks that read it are handed to a client that owns its
+   * own loop.
    */
   let disconnected = false;
 
