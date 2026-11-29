@@ -1,15 +1,14 @@
 // @bun
 // src/scriptorium/backend/cli.ts
-import { existsSync as existsSync5, readFileSync as readFileSync7 } from "fs";
-import { dirname as dirname6, join as join8 } from "path";
+import { existsSync as existsSync5, readFileSync as readFileSync8 } from "fs";
+import { dirname as dirname7, join as join8 } from "path";
 
 // src/scriptorium/backend/kit/cli.ts
-import { resolve as resolve6 } from "path";
+import { resolve as resolve7 } from "path";
 
 // src/kit/workspace/verbs.ts
-import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync4, mkdirSync as mkdirSync2, readdirSync as readdirSync4, readFileSync as readFileSync6, statSync as statSync4, unlinkSync as unlinkSync3 } from "fs";
-import { basename as basename2, dirname as dirname5, join as join6, resolve as resolve3 } from "path";
+import { readFileSync as readFileSync7 } from "fs";
+import { basename as basename3, dirname as dirname6, resolve as resolve4 } from "path";
 
 // src/kit/cli/registry.ts
 import { parseArgs } from "util";
@@ -603,359 +602,6 @@ ${spec.helpFooter}` : ""}`;
   return cli;
 }
 
-// src/kit/lib/bundles.ts
-var registry = new Map;
-
-// src/kit/lib/docFormat.ts
-var DOC_EXTENSIONS = [".md", ".markdown", ".txt", ".json"];
-var appKinds = new Map;
-function registerDocExtension(extension, format = "markdown") {
-  const ext = extension.toLowerCase();
-  if (!/^\.[a-z0-9]+$/.test(ext))
-    throw new Error(`a document extension is a dot and letters or digits: ${extension}`);
-  if (DOC_EXTENSIONS.includes(ext) || isImageName(`x${ext}`))
-    throw new Error(`${ext} already has its meaning in the kit`);
-  appKinds.set(ext, format);
-}
-function docExtensions() {
-  return [...DOC_EXTENSIONS, ...appKinds.keys()];
-}
-function isDocName(name) {
-  const lower = name.toLowerCase();
-  return docExtensions().some((ext) => lower.endsWith(ext));
-}
-var IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"];
-function isImageName(name) {
-  const lower = name.toLowerCase();
-  return IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
-}
-function isHeicName(name) {
-  return /\.(?:heic|heif)$/i.test(name);
-}
-function isSvgName(name) {
-  return /\.svgz?$/i.test(name);
-}
-var SVG_REFUSED = "SVG is not brought in: an SVG can carry script, which would run inside the app. Export it as PNG or WebP instead.";
-var IMAGE_HEAD_BYTES = 64 * 1024;
-
-// src/kit/wire/daemonLock.ts
-import { linkSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
-import { join } from "path";
-var DAEMON_LOCK = "daemon.lock";
-var SESSION_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-var heldHere = new Set;
-var START_SLACK_MS = 1500;
-function readRecord(path) {
-  let raw;
-  try {
-    raw = readFileSync(path, "utf8");
-  } catch (e) {
-    return e.code === "ENOENT" ? "absent" : "unreadable";
-  }
-  try {
-    const r = JSON.parse(raw);
-    if (Number.isInteger(r.pid) && r.pid > 0 && typeof r.nonce === "string" && /^[a-f0-9]{8,64}$/.test(r.nonce) && typeof r.at === "number" && (r.session === undefined || typeof r.session === "string" && SESSION_ID.test(r.session)))
-      return {
-        pid: r.pid,
-        nonce: r.nonce,
-        at: r.at,
-        ...r.session !== undefined ? { session: r.session } : {}
-      };
-  } catch {}
-  return "unreadable";
-}
-function parseEtime(s) {
-  const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(s);
-  if (!m)
-    return null;
-  const [, d, h, mi, se] = m;
-  return ((Number(d ?? 0) * 24 + Number(h ?? 0)) * 60 + Number(mi)) * 60 + Number(se);
-}
-var elapsedSeconds = (pid) => {
-  try {
-    const ps = Bun.spawnSync(["ps", "-o", "etime=", "-p", String(pid)], {
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: 2000
-    });
-    return parseEtime(ps.stdout.toString());
-  } catch {
-    return null;
-  }
-};
-var startedBy = (elapsedS, at, now = Date.now()) => now - elapsedS * 1000 <= at + START_SLACK_MS;
-function processCommand(pid) {
-  try {
-    const ps = Bun.spawnSync(["ps", "-ww", "-o", "command=", "-p", String(pid)], {
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: 2000
-    });
-    const out = ps.stdout.toString().trim();
-    return ps.exitCode === 0 && out !== "" ? out : null;
-  } catch {
-    return null;
-  }
-}
-function readDaemonLock(dir) {
-  const r = readRecord(join(dir, DAEMON_LOCK));
-  return typeof r === "object" ? r : null;
-}
-
-// src/kit/wire/detach.ts
-import { spawn } from "child_process";
-import { closeSync, mkdirSync, openSync, readFileSync as readFileSync2 } from "fs";
-import { dirname } from "path";
-function tailOf(path, lines = 12) {
-  try {
-    return readFileSync2(path, "utf8").split(`
-`).slice(-lines).join(`
-`).trim();
-  } catch {
-    return "";
-  }
-}
-function signal(pid, sig) {
-  try {
-    process.kill(-pid, sig);
-    return true;
-  } catch {
-    try {
-      process.kill(pid, sig);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
-async function killGroup(pid, graceMs) {
-  if (!signal(pid, "SIGTERM"))
-    return;
-  const end = Date.now() + graceMs;
-  while (Date.now() < end) {
-    if (!signal(pid, 0))
-      return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  signal(pid, "SIGKILL");
-}
-async function startDaemon(opts, deps = {}) {
-  mkdirSync(dirname(opts.logFile), { recursive: true });
-  const logFd = openSync(opts.logFile, "a");
-  let child;
-  try {
-    child = (deps.spawn ?? spawn)(opts.command, [...opts.args], {
-      cwd: opts.cwd,
-      env: opts.env ?? process.env,
-      detached: true,
-      stdio: ["ignore", "pipe", logFd]
-    });
-  } finally {
-    closeSync(logFd);
-  }
-  child.unref();
-  const timeoutMs = opts.startTimeoutMs ?? 45000;
-  const graceMs = opts.killGraceMs ?? 2000;
-  return await new Promise((resolve, reject) => {
-    let buf = "";
-    let settled = false;
-    const settle = (fn) => {
-      if (settled)
-        return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.removeAllListeners("data");
-      child.stdout?.destroy();
-      fn();
-    };
-    const fail = (message, kill) => settle(() => {
-      const pid = child.pid;
-      const killed = kill && pid !== undefined ? killGroup(pid, graceMs) : Promise.resolve();
-      killed.then(() => {
-        const log = tailOf(opts.logFile);
-        reject(new Error(log ? `${message}
-${log}` : message));
-      });
-    });
-    const timer = setTimeout(() => fail(`daemon start timeout (${timeoutMs / 1000}s)`, true), timeoutMs);
-    child.on("error", (e) => fail(`cannot start the daemon: ${e.message}`, false));
-    child.on("exit", (code) => fail(`the daemon exited before it was ready (code ${code})`, false));
-    child.stdout?.on("data", (chunk) => {
-      buf += chunk.toString();
-      const nl = buf.indexOf(`
-`);
-      if (nl < 0)
-        return;
-      const line = buf.slice(0, nl);
-      let ready;
-      try {
-        const parsed = JSON.parse(line);
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error("not an object");
-        }
-        ready = parsed;
-      } catch {
-        fail(`the daemon's first line was not a JSON object: ${line.slice(0, 200)}`, true);
-        return;
-      }
-      const pid = child.pid;
-      if (pid === undefined)
-        fail("the daemon said ready but has no pid", false);
-      else
-        settle(() => resolve({ pid, ready }));
-    });
-  });
-}
-
-// src/kit/wire/discovery.ts
-import {
-  existsSync,
-  lstatSync,
-  readdirSync as readdirSync2,
-  readFileSync as readFileSync3,
-  renameSync,
-  rmSync,
-  statSync,
-  unlinkSync as unlinkSync2,
-  writeFileSync as writeFileSync2
-} from "fs";
-import { tmpdir } from "os";
-import { join as join2 } from "path";
-var SPELL_NAME = /^[a-z][a-z0-9-]*$/;
-function pointerPath(spell, id, opts = {}) {
-  if (!SPELL_NAME.test(spell))
-    throw new Error(`invalid spell name for discovery: ${spell}`);
-  if (id !== undefined && (!/^[A-Za-z0-9_.-]+$/.test(id) || id.toLowerCase() === "latest")) {
-    throw new Error(`invalid session id for discovery: ${id}`);
-  }
-  return join2(opts.tmp ?? tmpdir(), `${spell}.${id ?? "latest"}.json`);
-}
-var LAST_OPENED = "last-opened.json";
-var SESSION_ID2 = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-function readLastOpened(dir) {
-  const path = join2(dir, LAST_OPENED);
-  try {
-    const st = lstatSync(path);
-    if (!st.isFile())
-      return { kind: "untrusted", why: "it is not a plain file" };
-    if (!ownedByMe(path))
-      return { kind: "untrusted", why: "it is another user's" };
-  } catch (e) {
-    if (e.code === "ENOENT")
-      return { kind: "none" };
-    return { kind: "untrusted", why: "it cannot be read" };
-  }
-  try {
-    const id = JSON.parse(readFileSync3(path, "utf8"))?.session_id;
-    if (typeof id === "string" && SESSION_ID2.test(id))
-      return { kind: "ok", id };
-    return { kind: "untrusted", why: "it names no session" };
-  } catch {
-    return { kind: "untrusted", why: "it is not valid JSON" };
-  }
-}
-function readPointer(spell, id, opts = {}) {
-  const path = pointerPath(spell, id, opts);
-  let raw;
-  try {
-    raw = readFileSync3(path, "utf8");
-  } catch (e) {
-    if (e.code === "ENOENT")
-      return id === undefined ? newestLivePointer(spell, opts) : null;
-    throw new Error(`cannot read the ${spell} pointer: ${path}`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Error(`the ${spell} pointer is not valid JSON: ${path}`);
-  }
-  if (id === undefined) {
-    if (isPointer(parsed) && ownedByMe(path))
-      return parsed;
-    if (!isPointerShape(parsed))
-      throw new Error(`the ${spell} pointer has the wrong shape: ${path}`);
-    return newestLivePointer(spell, opts);
-  }
-  if (!isPointer(parsed))
-    throw new Error(`the ${spell} pointer has the wrong shape: ${path}`);
-  if (parsed.session_id !== id)
-    throw new Error(`the ${spell} pointer for ${id} names another session: ${path}`);
-  if (!ownedByMe(path))
-    throw new Error(`the ${spell} pointer is another user's: ${path}`);
-  return parsed;
-}
-function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0)
-    return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-}
-function ownedByMe(path) {
-  const uid = process.getuid?.();
-  if (uid === undefined)
-    return true;
-  try {
-    return statSync(path).uid === uid;
-  } catch {
-    return false;
-  }
-}
-function livePointers(spell, opts = {}) {
-  const dir = opts.tmp ?? tmpdir();
-  let names;
-  try {
-    names = readdirSync2(dir);
-  } catch {
-    return [];
-  }
-  const found = [];
-  for (const name of names) {
-    if (!name.startsWith(`${spell}.`) || !name.endsWith(".json"))
-      continue;
-    if (name === `${spell}.latest.json`)
-      continue;
-    const path = join2(dir, name);
-    try {
-      const parsed = JSON.parse(readFileSync3(path, "utf8"));
-      if (!isPointer(parsed) || name !== `${spell}.${parsed.session_id}.json`)
-        continue;
-      if (!ownedByMe(path) || !pidAlive(parsed.pid))
-        continue;
-      found.push({ pointer: parsed, at: statSync(path).mtimeMs });
-    } catch {}
-  }
-  return found.sort((a, b) => b.at - a.at).map((f) => f.pointer);
-}
-function newestLivePointer(spell, opts) {
-  return livePointers(spell, opts)[0] ?? null;
-}
-function isPointerShape(v) {
-  if (typeof v !== "object" || v === null)
-    return false;
-  const p = v;
-  return typeof p.url === "string" && typeof p.port === "number" && typeof p.session_id === "string" && typeof p.dir === "string" && typeof p.pid === "number";
-}
-function isPointer(v) {
-  return isPointerShape(v) && Number.isInteger(v.pid) && v.pid > 0;
-}
-
-// src/kit/wire/housekeeping.ts
-function readSeconds(token) {
-  const t = token.trim();
-  if (!/^\d+(\.\d+)?$/.test(t) || !Number.isFinite(Number(t)))
-    return {
-      ok: false,
-      message: `"${token}" is not a number of seconds: write one such as 90 or 0.5 (0 or more, no sign or exponent)`
-    };
-  return { ok: true, seconds: Number(t) };
-}
-var TIMER_MAX_S = Math.floor((2 ** 31 - 1) / 1000);
-
 // src/kit/wire/tailEvents.ts
 var DEFAULT_IDLE_MS = 45000;
 var DEFAULT_RETRY = { initialMs: 250, maxMs: 5000 };
@@ -1436,24 +1082,9 @@ async function tailWithHandoff(tail, h) {
   }
 }
 
-// src/kit/wire/heartbeat.ts
-var DEFAULT_HEARTBEAT_MS = 15000;
-var MISSED_BEATS = 3;
-function tailIdleMs(beatMs) {
-  return beatMs * MISSED_BEATS;
-}
-
-// src/kit/workspace/heartbeat.ts
-var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
-var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
-var AGENT_TAIL_PARAM = "agent";
-var AGENT_ONCE_PARAM = "once";
-var AGENT_ALL_PARAM = "all";
-var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
-
 // src/kit/workspace/noHome.ts
-import { lstatSync as lstatSync2, readlinkSync, realpathSync } from "fs";
-import { basename, dirname as dirname2, isAbsolute, join as join3, parse, relative, resolve, sep } from "path";
+import { lstatSync, readlinkSync, realpathSync } from "fs";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "path";
 
 // src/kit/lib/home.ts
 import { homedir, userInfo } from "os";
@@ -1485,7 +1116,7 @@ function notAddedWhole(path, sessionsRoot, appHome) {
   const home = realOr(homeDir());
   if (at === home)
     return `${path} is your home folder, which is not added whole`;
-  if (at === dirname2(at) || home.startsWith(at + sep))
+  if (at === dirname(at) || home.startsWith(at + sep))
     return `${path} holds your home folder, which is not added whole`;
   const sessions = realOr(sessionsRoot);
   if (at === sessions || at.startsWith(sessions + sep))
@@ -1501,8 +1132,162 @@ function notAddedWhole(path, sessionsRoot, appHome) {
 }
 
 // src/kit/workspace/verbs/client.ts
-import { existsSync as existsSync2, readdirSync as readdirSync3, readFileSync as readFileSync4, statSync as statSync2 } from "fs";
-import { dirname as dirname3, join as join4 } from "path";
+import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync2, statSync as statSync2 } from "fs";
+import { dirname as dirname2, join as join3 } from "path";
+
+// src/kit/wire/discovery.ts
+import {
+  existsSync,
+  lstatSync as lstatSync2,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} from "fs";
+import { tmpdir } from "os";
+import { join as join2 } from "path";
+var SPELL_NAME = /^[a-z][a-z0-9-]*$/;
+function pointerPath(spell, id, opts = {}) {
+  if (!SPELL_NAME.test(spell))
+    throw new Error(`invalid spell name for discovery: ${spell}`);
+  if (id !== undefined && (!/^[A-Za-z0-9_.-]+$/.test(id) || id.toLowerCase() === "latest")) {
+    throw new Error(`invalid session id for discovery: ${id}`);
+  }
+  return join2(opts.tmp ?? tmpdir(), `${spell}.${id ?? "latest"}.json`);
+}
+var LAST_OPENED = "last-opened.json";
+var SESSION_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+function readLastOpened(dir) {
+  const path = join2(dir, LAST_OPENED);
+  try {
+    const st = lstatSync2(path);
+    if (!st.isFile())
+      return { kind: "untrusted", why: "it is not a plain file" };
+    if (!ownedByMe(path))
+      return { kind: "untrusted", why: "it is another user's" };
+  } catch (e) {
+    if (e.code === "ENOENT")
+      return { kind: "none" };
+    return { kind: "untrusted", why: "it cannot be read" };
+  }
+  try {
+    const id = JSON.parse(readFileSync(path, "utf8"))?.session_id;
+    if (typeof id === "string" && SESSION_ID.test(id))
+      return { kind: "ok", id };
+    return { kind: "untrusted", why: "it names no session" };
+  } catch {
+    return { kind: "untrusted", why: "it is not valid JSON" };
+  }
+}
+function readPointer(spell, id, opts = {}) {
+  const path = pointerPath(spell, id, opts);
+  let raw;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT")
+      return id === undefined ? newestLivePointer(spell, opts) : null;
+    throw new Error(`cannot read the ${spell} pointer: ${path}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`the ${spell} pointer is not valid JSON: ${path}`);
+  }
+  if (id === undefined) {
+    if (isPointer(parsed) && ownedByMe(path))
+      return parsed;
+    if (!isPointerShape(parsed))
+      throw new Error(`the ${spell} pointer has the wrong shape: ${path}`);
+    return newestLivePointer(spell, opts);
+  }
+  if (!isPointer(parsed))
+    throw new Error(`the ${spell} pointer has the wrong shape: ${path}`);
+  if (parsed.session_id !== id)
+    throw new Error(`the ${spell} pointer for ${id} names another session: ${path}`);
+  if (!ownedByMe(path))
+    throw new Error(`the ${spell} pointer is another user's: ${path}`);
+  return parsed;
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0)
+    return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function ownedByMe(path) {
+  const uid = process.getuid?.();
+  if (uid === undefined)
+    return true;
+  try {
+    return statSync(path).uid === uid;
+  } catch {
+    return false;
+  }
+}
+function livePointers(spell, opts = {}) {
+  const dir = opts.tmp ?? tmpdir();
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const name of names) {
+    if (!name.startsWith(`${spell}.`) || !name.endsWith(".json"))
+      continue;
+    if (name === `${spell}.latest.json`)
+      continue;
+    const path = join2(dir, name);
+    try {
+      const parsed = JSON.parse(readFileSync(path, "utf8"));
+      if (!isPointer(parsed) || name !== `${spell}.${parsed.session_id}.json`)
+        continue;
+      if (!ownedByMe(path) || !pidAlive(parsed.pid))
+        continue;
+      found.push({ pointer: parsed, at: statSync(path).mtimeMs });
+    } catch {}
+  }
+  return found.sort((a, b) => b.at - a.at).map((f) => f.pointer);
+}
+function newestLivePointer(spell, opts) {
+  return livePointers(spell, opts)[0] ?? null;
+}
+function isPointerShape(v) {
+  if (typeof v !== "object" || v === null)
+    return false;
+  const p = v;
+  return typeof p.url === "string" && typeof p.port === "number" && typeof p.session_id === "string" && typeof p.dir === "string" && typeof p.pid === "number";
+}
+function isPointer(v) {
+  return isPointerShape(v) && Number.isInteger(v.pid) && v.pid > 0;
+}
+
+// src/kit/wire/heartbeat.ts
+var DEFAULT_HEARTBEAT_MS = 15000;
+var MISSED_BEATS = 3;
+function tailIdleMs(beatMs) {
+  return beatMs * MISSED_BEATS;
+}
+
+// src/kit/workspace/heartbeat.ts
+var SSE_HEARTBEAT_MS = DEFAULT_HEARTBEAT_MS;
+var TAIL_IDLE_MS = tailIdleMs(SSE_HEARTBEAT_MS);
+var AGENT_TAIL_PARAM = "agent";
+var AGENT_ONCE_PARAM = "once";
+var AGENT_ALL_PARAM = "all";
+var NOT_PRESENCE_HEADER = "x-spellbook-not-presence";
+
+// src/kit/workspace/verbs/client.ts
 var READ_OPS = new Set([
   "diff",
   "notes",
@@ -1537,28 +1322,28 @@ function createCliClient(opts) {
   function restorable() {
     const dir = opts.sessionsRoot();
     try {
-      return readdirSync3(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync2(join4(dir, e.name, "manifest.json"))).map((e) => ({ id: e.name, at: statSync2(join4(dir, e.name, "manifest.json")).mtimeMs })).sort((a, b) => b.at - a.at).map((e) => e.id);
+      return readdirSync2(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync2(join3(dir, e.name, "manifest.json"))).map((e) => ({ id: e.name, at: statSync2(join3(dir, e.name, "manifest.json")).mtimeMs })).sort((a, b) => b.at - a.at).map((e) => e.id);
     } catch {
       return [];
     }
   }
   function endedBy(id) {
     try {
-      const m = JSON.parse(readFileSync4(join4(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
+      const m = JSON.parse(readFileSync2(join3(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
       return typeof m.ended?.by === "string" ? m.ended.by : undefined;
     } catch {
       return;
     }
   }
   function newestSession() {
-    const r = readLastOpened(dirname3(opts.sessionsRoot()));
+    const r = readLastOpened(dirname2(opts.sessionsRoot()));
     if (r.kind === "none")
       return restorable()[0];
-    const why = r.kind === "untrusted" ? r.why : existsSync2(join4(opts.sessionsRoot(), r.id, "manifest.json")) ? null : `it names session ${r.id}, which is no longer saved here`;
+    const why = r.kind === "untrusted" ? r.why : existsSync2(join3(opts.sessionsRoot(), r.id, "manifest.json")) ? null : `it names session ${r.id}, which is no longer saved here`;
     if (why === null && r.kind === "ok")
       return r.id;
     const ids = restorable();
-    return die(`the newest ${app} session is unknown: the record of the last one started (${join4(dirname3(opts.sessionsRoot()), LAST_OPENED)}) cannot be trusted: ${why}`, "not_found", {
+    return die(`the newest ${app} session is unknown: the record of the last one started (${join3(dirname2(opts.sessionsRoot()), LAST_OPENED)}) cannot be trusted: ${why}`, "not_found", {
       hint: ids.length === 0 ? "no session is saved here: run `open <path>`" : "name one with --session (the saved sessions are the choices); opening or restoring a session records it again",
       choices: ids.slice(0, 10)
     });
@@ -1631,7 +1416,7 @@ function createCliClient(opts) {
   }
   function foldersOf(id) {
     try {
-      const m = JSON.parse(readFileSync4(join4(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
+      const m = JSON.parse(readFileSync2(join3(opts.sessionsRoot(), id, "manifest.json"), "utf8"));
       return (m.context ?? []).flatMap((e) => typeof e.root === "string" ? [e.root] : []);
     } catch {
       return [];
@@ -1639,7 +1424,7 @@ function createCliClient(opts) {
   }
   function refuseAmbiguousWrite() {
     const root = opts.sessionsRoot();
-    const live = livePointers(app, opts.discovery).filter((p) => existsSync2(join4(root, p.session_id, "manifest.json")));
+    const live = livePointers(app, opts.discovery).filter((p) => existsSync2(join3(root, p.session_id, "manifest.json")));
     if (live.length < 2)
       return;
     const ids = live.map((p) => p.session_id);
@@ -1685,9 +1470,230 @@ function createCliClient(opts) {
   };
 }
 
+// src/kit/workspace/verbs/lifecycle.ts
+import { spawn as spawn2 } from "child_process";
+import { existsSync as existsSync4, mkdirSync as mkdirSync2, readdirSync as readdirSync4, unlinkSync as unlinkSync3 } from "fs";
+import { dirname as dirname5, join as join6 } from "path";
+
+// src/kit/wire/daemonLock.ts
+import { linkSync, readdirSync as readdirSync3, readFileSync as readFileSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "fs";
+import { join as join4 } from "path";
+var DAEMON_LOCK = "daemon.lock";
+var SESSION_ID2 = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+var heldHere = new Set;
+var START_SLACK_MS = 1500;
+function readRecord(path) {
+  let raw;
+  try {
+    raw = readFileSync3(path, "utf8");
+  } catch (e) {
+    return e.code === "ENOENT" ? "absent" : "unreadable";
+  }
+  try {
+    const r = JSON.parse(raw);
+    if (Number.isInteger(r.pid) && r.pid > 0 && typeof r.nonce === "string" && /^[a-f0-9]{8,64}$/.test(r.nonce) && typeof r.at === "number" && (r.session === undefined || typeof r.session === "string" && SESSION_ID2.test(r.session)))
+      return {
+        pid: r.pid,
+        nonce: r.nonce,
+        at: r.at,
+        ...r.session !== undefined ? { session: r.session } : {}
+      };
+  } catch {}
+  return "unreadable";
+}
+function parseEtime(s) {
+  const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(s);
+  if (!m)
+    return null;
+  const [, d, h, mi, se] = m;
+  return ((Number(d ?? 0) * 24 + Number(h ?? 0)) * 60 + Number(mi)) * 60 + Number(se);
+}
+var elapsedSeconds = (pid) => {
+  try {
+    const ps = Bun.spawnSync(["ps", "-o", "etime=", "-p", String(pid)], {
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 2000
+    });
+    return parseEtime(ps.stdout.toString());
+  } catch {
+    return null;
+  }
+};
+var startedBy = (elapsedS, at, now = Date.now()) => now - elapsedS * 1000 <= at + START_SLACK_MS;
+function processCommand(pid) {
+  try {
+    const ps = Bun.spawnSync(["ps", "-ww", "-o", "command=", "-p", String(pid)], {
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 2000
+    });
+    const out = ps.stdout.toString().trim();
+    return ps.exitCode === 0 && out !== "" ? out : null;
+  } catch {
+    return null;
+  }
+}
+function readDaemonLock(dir) {
+  const r = readRecord(join4(dir, DAEMON_LOCK));
+  return typeof r === "object" ? r : null;
+}
+
+// src/kit/wire/detach.ts
+import { spawn } from "child_process";
+import { closeSync, mkdirSync, openSync, readFileSync as readFileSync4 } from "fs";
+import { dirname as dirname3 } from "path";
+function tailOf(path, lines = 12) {
+  try {
+    return readFileSync4(path, "utf8").split(`
+`).slice(-lines).join(`
+`).trim();
+  } catch {
+    return "";
+  }
+}
+function signal(pid, sig) {
+  try {
+    process.kill(-pid, sig);
+    return true;
+  } catch {
+    try {
+      process.kill(pid, sig);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+async function killGroup(pid, graceMs) {
+  if (!signal(pid, "SIGTERM"))
+    return;
+  const end = Date.now() + graceMs;
+  while (Date.now() < end) {
+    if (!signal(pid, 0))
+      return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  signal(pid, "SIGKILL");
+}
+async function startDaemon(opts, deps = {}) {
+  mkdirSync(dirname3(opts.logFile), { recursive: true });
+  const logFd = openSync(opts.logFile, "a");
+  let child;
+  try {
+    child = (deps.spawn ?? spawn)(opts.command, [...opts.args], {
+      cwd: opts.cwd,
+      env: opts.env ?? process.env,
+      detached: true,
+      stdio: ["ignore", "pipe", logFd]
+    });
+  } finally {
+    closeSync(logFd);
+  }
+  child.unref();
+  const timeoutMs = opts.startTimeoutMs ?? 45000;
+  const graceMs = opts.killGraceMs ?? 2000;
+  return await new Promise((resolve, reject) => {
+    let buf = "";
+    let settled = false;
+    const settle = (fn) => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      child.stdout?.removeAllListeners("data");
+      child.stdout?.destroy();
+      fn();
+    };
+    const fail = (message, kill) => settle(() => {
+      const pid = child.pid;
+      const killed = kill && pid !== undefined ? killGroup(pid, graceMs) : Promise.resolve();
+      killed.then(() => {
+        const log = tailOf(opts.logFile);
+        reject(new Error(log ? `${message}
+${log}` : message));
+      });
+    });
+    const timer = setTimeout(() => fail(`daemon start timeout (${timeoutMs / 1000}s)`, true), timeoutMs);
+    child.on("error", (e) => fail(`cannot start the daemon: ${e.message}`, false));
+    child.on("exit", (code) => fail(`the daemon exited before it was ready (code ${code})`, false));
+    child.stdout?.on("data", (chunk) => {
+      buf += chunk.toString();
+      const nl = buf.indexOf(`
+`);
+      if (nl < 0)
+        return;
+      const line = buf.slice(0, nl);
+      let ready;
+      try {
+        const parsed = JSON.parse(line);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          throw new Error("not an object");
+        }
+        ready = parsed;
+      } catch {
+        fail(`the daemon's first line was not a JSON object: ${line.slice(0, 200)}`, true);
+        return;
+      }
+      const pid = child.pid;
+      if (pid === undefined)
+        fail("the daemon said ready but has no pid", false);
+      else
+        settle(() => resolve({ pid, ready }));
+    });
+  });
+}
+
+// src/kit/wire/housekeeping.ts
+function readSeconds(token) {
+  const t = token.trim();
+  if (!/^\d+(\.\d+)?$/.test(t) || !Number.isFinite(Number(t)))
+    return {
+      ok: false,
+      message: `"${token}" is not a number of seconds: write one such as 90 or 0.5 (0 or more, no sign or exponent)`
+    };
+  return { ok: true, seconds: Number(t) };
+}
+var TIMER_MAX_S = Math.floor((2 ** 31 - 1) / 1000);
+
 // src/kit/workspace/verbs/parse.ts
 import { existsSync as existsSync3, readFileSync as readFileSync5, realpathSync as realpathSync2, statSync as statSync3 } from "fs";
 import { dirname as dirname4, join as join5, resolve as resolve2, sep as sep2 } from "path";
+
+// src/kit/lib/bundles.ts
+var registry = new Map;
+
+// src/kit/lib/docFormat.ts
+var DOC_EXTENSIONS = [".md", ".markdown", ".txt", ".json"];
+var appKinds = new Map;
+function registerDocExtension(extension, format = "markdown") {
+  const ext = extension.toLowerCase();
+  if (!/^\.[a-z0-9]+$/.test(ext))
+    throw new Error(`a document extension is a dot and letters or digits: ${extension}`);
+  if (DOC_EXTENSIONS.includes(ext) || isImageName(`x${ext}`))
+    throw new Error(`${ext} already has its meaning in the kit`);
+  appKinds.set(ext, format);
+}
+function docExtensions() {
+  return [...DOC_EXTENSIONS, ...appKinds.keys()];
+}
+function isDocName(name) {
+  const lower = name.toLowerCase();
+  return docExtensions().some((ext) => lower.endsWith(ext));
+}
+var IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"];
+function isImageName(name) {
+  const lower = name.toLowerCase();
+  return IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+function isHeicName(name) {
+  return /\.(?:heic|heif)$/i.test(name);
+}
+function isSvgName(name) {
+  return /\.svgz?$/i.test(name);
+}
+var SVG_REFUSED = "SVG is not brought in: an SVG can carry script, which would run inside the app. Export it as PNG or WebP instead.";
+var IMAGE_HEAD_BYTES = 64 * 1024;
 
 // src/kit/wire/stdinPeek.ts
 import { fstatSync } from "fs";
@@ -1969,7 +1975,7 @@ function openingFolder(cwd, sessionsRoot, appHome) {
   return why === null ? { path: cwd } : { skipped: why };
 }
 
-// src/kit/workspace/verbs.ts
+// src/kit/workspace/verbs/lifecycle.ts
 var LOG_KEEP = 10;
 function pruneLogs(logDir) {
   let names = [];
@@ -1985,42 +1991,13 @@ function pruneLogs(logDir) {
     } catch {}
   }
 }
-var DASH_HINT = "for free text containing dashes, put it after a bare --";
 var DEFAULT_START_TIMEOUT_MS = 45000;
 var POINTER_HEAL_MS = 2500;
 var ANSWER_MS = 3000;
-function createWorkspaceCli(opts) {
+function createLifecycleCommands(opts, client) {
   const app = opts.app.name;
-  const endedGraceMs = opts.tailEndedGraceMs ?? DEFAULT_START_TIMEOUT_MS;
   const noHome = !hasHomeWorkspace(opts.app);
-  const options = {
-    ...KIT_OPTIONS,
-    ...noHome ? NO_HOME_OPTIONS : {},
-    ...opts.options ?? {}
-  };
-  const { restorable, endedBy, newestSession, readSession, requireSession, api, postCmd } = createCliClient(opts);
-  async function readBody(pos, flags, verb) {
-    const sources = [
-      pos.length > 0,
-      flags.stdin === true,
-      typeof flags["body-file"] === "string"
-    ].filter(Boolean).length;
-    if (sources !== 1)
-      die(sources === 0 ? `${verb} needs text` : `${verb} takes its text from exactly one place: arguments, --stdin or --body-file`, "usage", {
-        hint: "give the text as arguments, or prose through --body-file <path> / --stdin (never an unquoted heredoc)",
-        choices: ["--stdin", "--body-file"]
-      });
-    let text;
-    if (flags.stdin === true)
-      text = await new Response(Bun.stdin.stream()).text();
-    else if (typeof flags["body-file"] === "string")
-      text = readFileSync6(flags["body-file"], "utf8");
-    else
-      text = pos.join(" ");
-    if (!text.trim())
-      die(`${verb}: the text is empty`, "usage");
-    return text.trim();
-  }
+  const { restorable, readSession, postCmd } = client;
   const answers = (p) => fetch(`http://127.0.0.1:${p.port}/state`, { signal: AbortSignal.timeout(ANSWER_MS) }).then((r) => r.status === 200, () => false);
   function alreadyRunning(id, url) {
     return die(`session ${id} is already running at ${url}`, "conflict", {
@@ -2148,6 +2125,17 @@ function createWorkspaceCli(opts) {
       spawn2(opener, [hs.url], { detached: true, stdio: "ignore" }).unref();
     }
   }
+  return { cmdOpen };
+}
+
+// src/kit/workspace/verbs/tail.ts
+import { readFileSync as readFileSync6, statSync as statSync4 } from "fs";
+import { basename as basename2, resolve as resolve3 } from "path";
+function createTailCommands(opts, client) {
+  const app = opts.app.name;
+  const endedGraceMs = opts.tailEndedGraceMs ?? DEFAULT_START_TIMEOUT_MS;
+  const noHome = !hasHomeWorkspace(opts.app);
+  const { endedBy, newestSession, readSession, requireSession, api, postCmd } = client;
   async function cmdState(session, full) {
     const s = requireSession(session);
     const { status, data } = await api(s.port, "GET", `/state${full ? "?full=1" : ""}`);
@@ -2292,6 +2280,46 @@ function createWorkspaceCli(opts) {
       }
     });
   }
+  return { cmdState, cmdWorkspace, cmdImport, cmdTail };
+}
+
+// src/kit/workspace/verbs.ts
+var DASH_HINT = "for free text containing dashes, put it after a bare --";
+function createWorkspaceCli(opts) {
+  const app = opts.app.name;
+  const endedGraceMs = opts.tailEndedGraceMs ?? DEFAULT_START_TIMEOUT_MS;
+  const noHome = !hasHomeWorkspace(opts.app);
+  const options = {
+    ...KIT_OPTIONS,
+    ...noHome ? NO_HOME_OPTIONS : {},
+    ...opts.options ?? {}
+  };
+  const client = createCliClient(opts);
+  const { requireSession, postCmd } = client;
+  async function readBody(pos, flags, verb) {
+    const sources = [
+      pos.length > 0,
+      flags.stdin === true,
+      typeof flags["body-file"] === "string"
+    ].filter(Boolean).length;
+    if (sources !== 1)
+      die(sources === 0 ? `${verb} needs text` : `${verb} takes its text from exactly one place: arguments, --stdin or --body-file`, "usage", {
+        hint: "give the text as arguments, or prose through --body-file <path> / --stdin (never an unquoted heredoc)",
+        choices: ["--stdin", "--body-file"]
+      });
+    let text;
+    if (flags.stdin === true)
+      text = await new Response(Bun.stdin.stream()).text();
+    else if (typeof flags["body-file"] === "string")
+      text = readFileSync7(flags["body-file"], "utf8");
+    else
+      text = pos.join(" ");
+    if (!text.trim())
+      die(`${verb}: the text is empty`, "usage");
+    return text.trim();
+  }
+  const { cmdOpen } = createLifecycleCommands(opts, client);
+  const { cmdState, cmdWorkspace, cmdImport, cmdTail } = createTailCommands(opts, client);
   const helpers = {
     app,
     SESSION: ["session"],
@@ -2645,7 +2673,7 @@ function createWorkspaceCli(opts) {
       describe: noHome ? "create an empty document at <path> (its folder must be a set or a folder in one)" : "create an empty document (its folder must be a set, a folder in one, or the workspace)",
       run: async (pos, _flags, session) => {
         const abs = pathArg(pos[0], "new-doc");
-        printJson(await postCmd(session, { op: "doc.create", dir: dirname5(abs), name: basename2(abs) }));
+        printJson(await postCmd(session, { op: "doc.create", dir: dirname6(abs), name: basename3(abs) }));
       }
     },
     {
@@ -2655,7 +2683,7 @@ function createWorkspaceCli(opts) {
       describe: noHome ? "create a folder at <path> inside a set or a folder in one" : "create a folder inside a set, or in the workspace as a new set",
       run: async (pos, _flags, session) => {
         const abs = pathArg(pos[0], "new-folder");
-        printJson(await postCmd(session, { op: "folder.create", dir: dirname5(abs), name: basename2(abs) }));
+        printJson(await postCmd(session, { op: "folder.create", dir: dirname6(abs), name: basename3(abs) }));
       }
     },
     {
@@ -2669,7 +2697,7 @@ function createWorkspaceCli(opts) {
       run: async (pos, flags, session) => {
         printJson(await postCmd(session, {
           op: "rename",
-          path: resolve3(pos[0]),
+          path: resolve4(pos[0]),
           name: pos[1],
           ...flags["update-links"] === true ? { updateLinks: true } : {}
         }));
@@ -2686,8 +2714,8 @@ function createWorkspaceCli(opts) {
       run: async (pos, flags, session) => {
         printJson(await postCmd(session, {
           op: "move",
-          path: resolve3(pos[0]),
-          into: resolve3(pos[1]),
+          path: resolve4(pos[0]),
+          into: resolve4(pos[1]),
           ...flags["update-links"] === true ? { updateLinks: true } : {}
         }));
       }
@@ -2709,7 +2737,7 @@ function createWorkspaceCli(opts) {
       run: async (pos, flags, session) => {
         printJson(await postCmd(session, {
           op: "image.describe",
-          image: resolve3(pos[0]),
+          image: resolve4(pos[0]),
           ...typeof flags.source === "string" ? { source: flags.source } : {},
           ...typeof flags.label === "string" ? { label: flags.label } : {}
         }));
@@ -2811,7 +2839,7 @@ function createWorkspaceCli(opts) {
           ...flags.untyped === true ? { untyped: true } : {},
           ...kind ? { kind } : {},
           ...flags.kindless === true ? { kindless: true } : {},
-          ...typeof flags.within === "string" ? { within: resolve3(flags.within) } : {},
+          ...typeof flags.within === "string" ? { within: resolve4(flags.within) } : {},
           ...limit !== undefined ? { limit } : {},
           ...flags.bundles === true ? { bundles: true } : {},
           ...edge ? { edge } : {}
@@ -2860,7 +2888,7 @@ function createWorkspaceCli(opts) {
       positionals: [{ name: "path", required: true }],
       describe: "show a path in the file manager; only the session folder and what the context shows, anything else is not_found",
       run: async (pos, _flags, session) => {
-        printJson(await postCmd(session, { op: "reveal", path: resolve3(pos[0]) }));
+        printJson(await postCmd(session, { op: "reveal", path: resolve4(pos[0]) }));
       }
     },
     {
@@ -2941,7 +2969,7 @@ ${opts.helpFooter}` : ""}`
 }
 
 // src/scriptorium/backend/kit/app.ts
-import { join as join7, resolve as resolve4 } from "path";
+import { join as join7, resolve as resolve5 } from "path";
 function hiddenLists(slot) {
   const h = slot.hidden;
   if (h === null || typeof h !== "object" || Array.isArray(h))
@@ -2953,7 +2981,7 @@ function hiddenLists(slot) {
   return out;
 }
 function scriptoriumHome(env = process.env) {
-  return resolve4(env.SCRIPTORIUM_HOME ?? join7(homeDir(), ".scriptorium"));
+  return resolve5(env.SCRIPTORIUM_HOME ?? join7(homeDir(), ".scriptorium"));
 }
 function sessionsRoot(env = process.env) {
   return join7(scriptoriumHome(env), "sessions");
@@ -3009,7 +3037,7 @@ for (const ext of SCRIPTORIUM_DOC_EXTENSIONS)
   registerDocExtension(ext);
 
 // src/scriptorium/backend/kit/wikiCommands.ts
-import { resolve as resolve5 } from "path";
+import { resolve as resolve6 } from "path";
 var WIKI_OPTIONS = {
   type: { type: "string" },
   status: { type: "string" },
@@ -3034,7 +3062,7 @@ function scriptoriumWikiCommands(h) {
       run: async (inv) => {
         printJson(await postCmd(sessionOf(inv), {
           op: "scriptorium.meta",
-          ...inv.pos[0] !== undefined ? { path: resolve5(inv.pos[0]) } : {}
+          ...inv.pos[0] !== undefined ? { path: resolve6(inv.pos[0]) } : {}
         }));
       }
     },
@@ -3063,7 +3091,7 @@ function scriptoriumWikiCommands(h) {
       run: async (inv) => {
         printJson(await postCmd(sessionOf(inv), {
           op: "scriptorium.meta.init",
-          path: resolve5(inv.pos[0]),
+          path: resolve6(inv.pos[0]),
           ...typeof inv.flags.type === "string" ? { metaType: inv.flags.type } : {},
           ...typeof inv.flags.by === "string" ? { by: inv.flags.by } : {}
         }));
@@ -3089,7 +3117,7 @@ function scriptoriumWikiCommands(h) {
         }
         printJson(await postCmd(sessionOf(inv), {
           op: "scriptorium.meta.set",
-          path: resolve5(inv.pos[0]),
+          path: resolve6(inv.pos[0]),
           fields
         }));
       }
@@ -3117,8 +3145,8 @@ function scriptoriumWikiCommands(h) {
       run: async (inv) => {
         printJson(await postCmd(sessionOf(inv), {
           op: "scriptorium.move.plan",
-          path: resolve5(inv.pos[0]),
-          into: resolve5(inv.pos[1])
+          path: resolve6(inv.pos[0]),
+          into: resolve6(inv.pos[1])
         }));
       }
     },
@@ -3195,7 +3223,7 @@ function scriptoriumKitCli(deps) {
         run: async (inv) => {
           h.printJson(await h.postCmd(h.sessionOf(inv), {
             op: "scriptorium.hide",
-            path: resolve6(inv.pos[0])
+            path: resolve7(inv.pos[0])
           }));
         }
       },
@@ -3222,7 +3250,7 @@ async function runKitCli(argv, deps) {
 }
 
 // src/scriptorium/backend/cli.ts
-var SCRIPT_DIR = dirname6(Bun.fileURLToPath(import.meta.url));
+var SCRIPT_DIR = dirname7(Bun.fileURLToPath(import.meta.url));
 var SKILL_ROOT = join8(SCRIPT_DIR, "..");
 var DIST_DIR = join8(SKILL_ROOT, "dist");
 var SERVER_SCRIPT = join8(SCRIPT_DIR, "..", "scripts", "server.ts");
@@ -3236,7 +3264,7 @@ function daemonCwd() {
 }
 function versionInfo() {
   try {
-    const raw = readFileSync7(join8(SKILL_ROOT, "..", "..", ".claude-plugin", "plugin.json"), "utf8");
+    const raw = readFileSync8(join8(SKILL_ROOT, "..", "..", ".claude-plugin", "plugin.json"), "utf8");
     const pkg = JSON.parse(raw);
     if (typeof pkg.version === "string")
       return { name: "scriptorium", version: pkg.version };
