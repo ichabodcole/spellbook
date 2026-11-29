@@ -850,8 +850,9 @@ describe("in a CRLF file, the menu's offsets stay in the daemon's count", () => 
   test("Add note in a lone-CR file anchors on the selected words, and sends what was seen (kit-lone-cr-line-endings)", async () => {
     // What reaches the daemon: the range, and what the human selected with it.
     const asked: { range?: { from: number; to: number }; seen?: string }[] = [];
-    const addNote = daemon.session.addNote.bind(daemon.session);
-    daemon.session.addNote = (o) => {
+    // The surface's `note.add` calls the session's notes part (kit-split-d9).
+    const addNote = daemon.session.notes.addNote.bind(daemon.session.notes);
+    daemon.session.notes.addNote = (o) => {
       asked.push(o);
       return addNote(o);
     };

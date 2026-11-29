@@ -35,7 +35,7 @@ import { closeSync, existsSync, fstatSync, readdirSync, readFileSync } from "nod
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { isImageName, sniffImage } from "../lib/docFormat.ts";
 import type { JsonProblem } from "../lib/json.ts";
-import type { ImageDescription, ImageSource } from "../lib/sidecar.ts";
+import type { ImageSource } from "../lib/sidecar.ts";
 import type { Disk } from "./disk";
 import type { Finding, Overlap } from "./doctor";
 import type { ClosedBy } from "./events";
@@ -63,14 +63,11 @@ import type {
   DocText,
   DocumentProfile,
   DocView,
-  DroppedLink,
-  EmbedView,
   GraphOptions,
   ImageView,
   LinkCheck,
   LinkCheckOptions,
   LinkGraph,
-  LinkHeadings,
   LinkTargets,
   Message,
   Note,
@@ -122,7 +119,6 @@ import { Tasks } from "./session/tasks.ts";
 import { Trash } from "./session/trash.ts";
 import {
   type AppDeclaration,
-  type ContextIndex,
   checkApp,
   type FileEvent,
   type NewTask,
@@ -770,20 +766,12 @@ export class WorkspaceSession {
     this.core.persist();
   }
 
-  isWorkspace(abs: string): boolean {
-    return this.places.isWorkspace(abs);
-  }
-
   display(abs: string): string {
     return this.places.display(abs);
   }
 
   shownFolderOrDie(dir: string): string {
     return this.places.shownFolderOrDie(dir);
-  }
-
-  namedAsContext(path: string): string {
-    return this.places.namedAsContext(path);
   }
 
   revealTarget(rawPath: string): string {
@@ -885,24 +873,9 @@ export class WorkspaceSession {
 
   // ── documents and versions ─────────────────────────────────────────────
 
-  /** The documents the session holds, by their original's path ({@link Documents.heldPaths}). */
-  heldPaths(): Map<string, string> {
-    return this.documents.heldPaths();
-  }
-
   /** A doc by slug, by original path, or by a unique original basename ({@link Documents.findDoc}). */
   findDoc(key: string): Doc | undefined {
     return this.documents.findDoc(key);
-  }
-
-  /** An item's name as a person reads it ({@link Documents.itemName}). */
-  itemName(abs: string, title?: string): string {
-    return this.documents.itemName(abs, title);
-  }
-
-  /** A bundle's title on disk ({@link Documents.bundleTitleAt}). */
-  bundleTitleAt(abs: string): string | undefined {
-    return this.documents.bundleTitleAt(abs);
   }
 
   /** Open a document by its original's path (only one the context shows) ({@link Documents.openPath}). */
@@ -931,26 +904,12 @@ export class WorkspaceSession {
     return this.documents.edit(slug, n, text);
   }
 
-  /** The human's edit to a version that stopped being active while it waited ({@link Documents.editLeft}). */
-  editLeft(
-    slug: string,
-    n: number,
-    text: string,
-  ): { saved: number; kept: null | "changed" | "deleted"; path: string } {
-    return this.documents.editLeft(slug, n, text);
-  }
-
   /** Copy a version to a new file, or write `body` there ({@link Documents.newVersion}). */
   newVersion(opts: { doc?: string; from?: number; label?: string; body?: string; by: Author }): {
     slug: string;
     version: Version & { path: string };
   } {
     return this.documents.newVersion(opts);
-  }
-
-  /** The refusals a version delete would meet, without deleting ({@link Documents.checkDeletable}). */
-  checkDeletable(opts: { doc?: string; version: number }): string {
-    return this.documents.checkDeletable(opts);
   }
 
   /** Remove a version and its file; never the active one ({@link Documents.deleteVersion}). */
@@ -1009,11 +968,6 @@ export class WorkspaceSession {
   /** The lines a note covers in the active version now, or null ({@link Notes.noteLines}). */
   noteLines(doc: string, note: Note): { from: number; to: number } | null {
     return this.notes.noteLines(doc, note);
-  }
-
-  /** The slug of the document that holds note `id` ({@link Notes.noteDoc}). */
-  noteDoc(id: string): string | undefined {
-    return this.notes.noteDoc(id);
   }
 
   /** Notes on a document, placed ({@link Notes.notesOf}). */
@@ -1088,11 +1042,6 @@ export class WorkspaceSession {
   // Opening one sets `openImage` and puts the open document aside; its bytes
   // leave the daemon only through the file route, after `imageFile` has passed
   // them.
-
-  /** ⛔ The file route's guard: an image this session shows, or a refusal ({@link Media.imageFile}). */
-  imageFile(rawPath: string): ReturnType<Media["imageFile"]> {
-    return this.media.imageFile(rawPath);
-  }
 
   /**
    * Open an image in the centre's viewer for the human. Only an image the tree
@@ -1175,47 +1124,12 @@ export class WorkspaceSession {
   // (`lib/sidecar.ts`). Search, links, versions and profiles meet it as the
   // document it is; what follows is only how it is tied to its image.
 
-  /** The sidecar of the image at `abs`, when the session shows it, else null ({@link Sidecars.sidecarDocOf}). */
-  sidecarDocOf(abs: string, index?: ContextIndex): string | null {
-    return this.sidecars.sidecarDocOf(abs, index);
-  }
-
-  /** The image a sidecar document describes, when the session shows it, else null ({@link Sidecars.imageOfDoc}). */
-  imageOfDoc(path: string, index?: ContextIndex): string | null {
-    return this.sidecars.imageOfDoc(path, index);
-  }
-
-  /** What the viewer shows of an image's sidecar ({@link Sidecars.imageDescription}). */
-  imageDescription(abs: string, index?: ContextIndex): ImageDescription | undefined {
-    return this.sidecars.imageDescription(abs, index);
-  }
-
-  /** An image's sidecar on disk beside it, when it is a plain file ({@link Sidecars.sidecarFileOf}). */
-  sidecarFileOf(imageAbs: string): string | null {
-    return this.sidecars.sidecarFileOf(imageAbs);
-  }
-
-  /** Undo's check that a made thing is still as it was written (by hash) ({@link ImageImport.unchangedOrDie}). */
-  unchangedOrDie(path: string, hash: string): void {
-    this.imageImport.unchangedOrDie(path, hash);
-  }
-
   /** Start a description for an image: write its sidecar, and show it ({@link ImageImport.describeImage}). */
   describeImage(
     rawImage: string,
     source: ImageSource = "user",
   ): { path: string; image: string; hash: string } {
     return this.imageImport.describeImage(rawImage, source);
-  }
-
-  /** The name a dropped image is written under, or a refusal ({@link ImageImport.imageNameIn}). */
-  imageNameIn(name: string): { name: string; heic: boolean; given: string } {
-    return this.imageImport.imageNameIn(name);
-  }
-
-  /** Remember (or forget) the name an image brought in at `abs` came in with ({@link ImageImport.rememberImportName}). */
-  rememberImportName(abs: string, given: string): void {
-    this.imageImport.rememberImportName(abs, given);
   }
 
   /** A dropped image, written into `dir` (or the workspace), never over a file ({@link ImageImport.importImage}). */
@@ -1225,16 +1139,6 @@ export class WorkspaceSession {
     opts: { dir?: string; onTaken: "ask" | "keep-both" },
   ): { path: string } {
     return this.imageImport.importImage(name, bytes, opts);
-  }
-
-  /** An image dropped on a bundle's view, written into its `assets/` ({@link ImageImport.importImageIntoBundle}). */
-  importImageIntoBundle(
-    rawBundle: string,
-    name: string,
-    bytes: Uint8Array,
-    how: "paste" | "drop" = "drop",
-  ): { path: string; card: string } {
-    return this.imageImport.importImageIntoBundle(rawBundle, name, bytes, how);
   }
 
   /** An image the tree shows, copied into a bundle's `assets/` with its description ({@link ImageImport.copyImageIntoBundle}). */
@@ -1255,26 +1159,6 @@ export class WorkspaceSession {
     return this.imageImport.importImageBeside(rawDoc, name, bytes, how);
   }
 
-  /** The image a replacing drop would send to the Trash, or a refusal ({@link ImageImport.replaceTargetOrDie}). */
-  replaceTargetOrDie(name: string, rawDir?: string): string {
-    return this.imageImport.replaceTargetOrDie(name, rawDir);
-  }
-
-  /** A replacement's new bytes, staged beside `target` ({@link ImageImport.stageImage}). */
-  stageImage(target: string, name: string, bytes: Uint8Array): string {
-    return this.imageImport.stageImage(target, name, bytes);
-  }
-
-  /** Put a staged replacement in place of `target` ({@link ImageImport.placeStaged}). */
-  placeStaged(staged: string, target: string): { path: string } {
-    return this.imageImport.placeStaged(staged, target);
-  }
-
-  /** Drop a staged replacement that will not be used ({@link ImageImport.unstage}). */
-  unstage(staged: string): void {
-    this.imageImport.unstage(staged);
-  }
-
   // ── the Trash: the human's delete ──────────────────────────────────────
   //
   // Not a structure op: the agent has no way to it, and it has no undo here
@@ -1293,11 +1177,6 @@ export class WorkspaceSession {
   /** After `path` went to the Trash: the session brought in line ({@link Trash.trashed}). */
   trashed(path: string): { docs: string[]; closed: string | null } {
     return this.trash.trashed(path);
-  }
-
-  /** Read a bundle's row again, after an app wrote into it directly ({@link Reconcile.refreshBundle}). */
-  refreshBundle(abs: string): void {
-    this.reconcile.refreshBundle(abs);
   }
 
   /** The documents at or under `abs`, checked against the disk ({@link Reconcile.originalsUnder}). */
@@ -1428,16 +1307,6 @@ export class WorkspaceSession {
   // How links are pinned before a move and offered rewritten after it lives
   // in session/relinkOnMove.ts.
 
-  /** A document's text as a copy of it elsewhere must read, its links kept ({@link RelinkOnMove.rebaseCopy}). */
-  rebaseCopy(
-    text: string,
-    src: string,
-    dest: string,
-    copies?: ReadonlyMap<string, string>,
-  ): { text: string; count: number } {
-    return this.relinkOnMove.rebaseCopy(text, src, dest, copies);
-  }
-
   /** ⛔ Rewrite link targets in documents, keeping the save rule ({@link RelinkOnMove.rewriteLinks}). */
   rewriteLinks(
     edits: readonly { path: string; swaps: readonly (readonly [string, string])[] }[],
@@ -1549,10 +1418,6 @@ export class WorkspaceSession {
 
   // ── views ──────────────────────────────────────────────────────────────
 
-  docView(d: Doc): DocView {
-    return this.views.docView(d);
-  }
-
   /** One document's view, by slug (or, with `takesPath`, by absolute path) ({@link Views.doc}). */
   doc(slug: string, opts: { takesPath?: boolean } = {}): DocView {
     return this.views.doc(slug, opts);
@@ -1566,11 +1431,6 @@ export class WorkspaceSession {
   /** `search` for several queries in one pass ({@link Search.searchEach}). */
   searchEach(opts: { queries: readonly string[]; limit?: number }): SearchReport[] {
     return this.searchPart.searchEach(opts);
-  }
-
-  /** The headings of the document at `path`, each with its anchor ({@link LinkResolve.linkHeadings}). */
-  linkHeadings(slug: string, path: string): LinkHeadings {
-    return this.linkResolve.linkHeadings(slug, path);
   }
 
   /** What a link written in document `slug` can point at ({@link LinkResolve.linkTargets}). */
@@ -1593,16 +1453,6 @@ export class WorkspaceSession {
     return this.linkResolve.resolveLink(target, from, origin);
   }
 
-  /** What sidebar rows dropped onto document `slug` write there ({@link LinkResolve.droppedLinks}). */
-  droppedLinks(slug: string, paths: readonly string[]): DroppedLink[] {
-    return this.linkResolve.droppedLinks(slug, paths);
-  }
-
-  /** What each embed written in document `slug` shows ({@link LinkResolve.embeds}). */
-  embeds(slug: string, targets: readonly string[]): EmbedView[] {
-    return this.linkResolve.embeds(slug, targets);
-  }
-
   /** The world's profiles ({@link Profiles.profiles}). */
   profiles(): ProfilesReport {
     return this.profilesPart.profiles();
@@ -1621,16 +1471,6 @@ export class WorkspaceSession {
   /** The link check: every link nothing answers, and colliding names ({@link LinkChecker.linkCheck}). */
   linkCheck(opts: { edge?: readonly string[] } = {}): LinkCheck {
     return this.linkCheckPart.linkCheck(opts);
-  }
-
-  /** Of `paths`, the ones that are documents in the context ({@link LinkResolve.contextDocs}). */
-  contextDocs(paths: readonly unknown[]): string[] {
-    return this.linkResolve.contextDocs(paths);
-  }
-
-  /** Each path as `contextDocs` keeps it, in place ({@link LinkResolve.contextDocEach}). */
-  contextDocEach(paths: readonly unknown[]): (string | undefined)[] {
-    return this.linkResolve.contextDocEach(paths);
   }
 
   /** The link graph, filtered and cut by degree ({@link LinkReports.linkGraph}). */

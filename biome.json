@@ -71,22 +71,7 @@
             "noExcessiveLinesPerFile": {
               "level": "error",
               "options": {
-                "maxLines": 1628
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["src/kit/workspace/server.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noExcessiveLinesPerFile": {
-              "level": "error",
-              "options": {
-                "maxLines": 2482
+                "maxLines": 1468
               }
             }
           }

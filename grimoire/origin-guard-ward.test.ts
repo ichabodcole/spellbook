@@ -78,8 +78,13 @@ export function serverFiles(): string[] {
   // the shipped `src/scriptorium/backend/server.ts` that bound Scriptorium's
   // port was deleted, and `backend/server.ts` now only hands off to the kit.
   // Without this the population fell from nine to eight and Scriptorium's
-  // daemon left the sweep while still binding a port.
-  for (const rel of [...new Glob("*/backend/**/*.ts").scanSync(SRC), "kit/workspace/server.ts"]) {
+  // daemon left the sweep while still binding a port. Its `Bun.serve` and the
+  // handler the guard sits in moved from `server.ts` to `daemon/http.ts` at
+  // the kit split's D9, so that is the file read.
+  for (const rel of [
+    ...new Glob("*/backend/**/*.ts").scanSync(SRC),
+    "kit/workspace/daemon/http.ts",
+  ]) {
     if (/\.test\.ts$/.test(rel)) continue;
     const abs = join(SRC, rel);
     if (code(readFileSync(abs, "utf8")).includes("Bun.serve")) out.push(abs);

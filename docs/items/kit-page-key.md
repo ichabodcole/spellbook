@@ -27,7 +27,7 @@ page's socket and the human's `/fs` routes require it
 (`packages/kit/src/workspace/daemon/http.ts`, `context/daemonClient.ts`).
 
 It touches `server.ts` and the daemon client throughout, so it waits on the
-split's [D9](kit-split-d9.md), which creates `daemon/http.ts`.
+split's [D9](kit-split-d9/item.md), which creates `daemon/http.ts`.
 
 ## Definition of done
 
