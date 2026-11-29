@@ -210,7 +210,7 @@ export function createHttp(n: HttpNeeds) {
         touch();
         try {
           return Response.json(
-            session.readVersion(
+            session.documents.readVersion(
               url.searchParams.get("doc") ?? "",
               Number.parseInt(url.searchParams.get("v") ?? "", 10),
             ),
@@ -240,7 +240,7 @@ export function createHttp(n: HttpNeeds) {
           return imageRefusal(400, `a thumbnail is ${THUMB_WIDTHS.join(" or ")} pixels wide`);
         try {
           // The guard opens the file once; every byte below comes from `f.fd`.
-          const f = session.imageFile(url.searchParams.get("path") ?? "");
+          const f = session.media.imageFile(url.searchParams.get("path") ?? "");
           const original = { fd: f.fd, size: f.size };
           if (path === "/fs/file" || width === undefined)
             return imageResponse(req, original, f.type, f.stamp);

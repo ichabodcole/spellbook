@@ -95,7 +95,7 @@ export function createTreeOps(n: TreeOpsNeeds): SurfaceOpMap {
       return;
     }
     try {
-      const at = session.shownFolderOrDie(surfacePath(dir));
+      const at = session.places.shownFolderOrDie(surfacePath(dir));
       reply({ op: "fs.same", dir, name, ...(await sameFileAt(join(at, name), size, sha256)) });
     } catch (e) {
       reply({ op: "error", message: messageOf(e) });
@@ -104,7 +104,7 @@ export function createTreeOps(n: TreeOpsNeeds): SurfaceOpMap {
 
   return {
     "trash.preview": (msg, ws, reply) => {
-      reply(ws, { op: "trash.preview", ...session.trashPreview(surfacePath(msg.path)) });
+      reply(ws, { op: "trash.preview", ...session.trash.trashPreview(surfacePath(msg.path)) });
       return;
     },
     trash: async (msg, ws, reply) => {
@@ -154,7 +154,7 @@ export function createTreeOps(n: TreeOpsNeeds): SurfaceOpMap {
       return;
     },
     "context.remove": (msg) => {
-      session.removeContext(msg.id);
+      session.contextPart.removeContext(msg.id);
       syncWatchers();
       broadcastState();
       // The thumbnails of the images it showed are no longer worth keeping.
@@ -162,15 +162,15 @@ export function createTreeOps(n: TreeOpsNeeds): SurfaceOpMap {
       return;
     },
     search: (msg, ws, reply) => {
-      reply(ws, { op: "search.results", ...session.search(msg) });
+      reply(ws, { op: "search.results", ...session.searchPart.search(msg) });
       return;
     },
     "link.targets": (msg, ws, reply) => {
-      reply(ws, { op: "link.targets", ...session.linkTargets(msg.doc) });
+      reply(ws, { op: "link.targets", ...session.linkResolve.linkTargets(msg.doc) });
       return;
     },
     "link.headings": (msg, ws, reply) => {
-      reply(ws, { op: "link.headings", ...session.linkHeadings(msg.doc, msg.path) });
+      reply(ws, { op: "link.headings", ...session.linkResolve.linkHeadings(msg.doc, msg.path) });
       return;
     },
     "link.embeds": (msg, ws, reply) => {
@@ -180,7 +180,7 @@ export function createTreeOps(n: TreeOpsNeeds): SurfaceOpMap {
       reply(ws, {
         op: "link.embeds",
         doc: msg.doc,
-        embeds: session.embeds(msg.doc, targets),
+        embeds: session.linkResolve.embeds(msg.doc, targets),
       });
       return;
     },
@@ -188,24 +188,28 @@ export function createTreeOps(n: TreeOpsNeeds): SurfaceOpMap {
       const paths: unknown = msg.paths;
       if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string"))
         throw new SessionError("link.drop: paths must be a list of strings", 400);
-      reply(ws, { op: "link.drop", doc: msg.doc, links: session.droppedLinks(msg.doc, paths) });
+      reply(ws, {
+        op: "link.drop",
+        doc: msg.doc,
+        links: session.linkResolve.droppedLinks(msg.doc, paths),
+      });
       return;
     },
     "link.backlinks": (msg, ws, reply) => {
-      reply(ws, { op: "link.backlinks", ...session.backlinks(msg.doc) });
+      reply(ws, { op: "link.backlinks", ...session.linkReports.backlinks(msg.doc) });
       return;
     },
     profile: (msg, ws, reply) => {
-      reply(ws, { op: "profile", ...session.documentProfile(msg.doc) });
+      reply(ws, { op: "profile", ...session.profilesPart.documentProfile(msg.doc) });
       return;
     },
     "link.check": (_msg, ws, reply) => {
-      reply(ws, { op: "link.check", ...session.linkCheck() });
+      reply(ws, { op: "link.check", ...session.linkCheckPart.linkCheck() });
       return;
     },
     "link.graph": (msg, ws, reply) => {
       const { op: _op, ...opts } = msg;
-      reply(ws, { op: "link.graph", ...session.linkGraph(graphOptions(opts)) });
+      reply(ws, { op: "link.graph", ...session.linkReports.linkGraph(graphOptions(opts)) });
       return;
     },
     "fs.list": (msg, ws, reply) => {

@@ -89,7 +89,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
   const { saveWakes } = messages;
 
   const noteFacts = (slug: string, note: Note) =>
-    noteEventFacts(slug, note, session.noteLines(slug, note), sessionId);
+    noteEventFacts(slug, note, session.notes.noteLines(slug, note), sessionId);
 
   /** Open a document for the human, and send the opener its text straight away. */
   const openForHuman = (
@@ -97,13 +97,13 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
     path: string,
     reply: (w: import("bun").ServerWebSocket<unknown>, f: ServerOp | { op: string }) => void,
   ): { slug: string; version: number; text: string } => {
-    const r = session.openPath(path);
+    const r = session.documents.openPath(path);
     syncWatchers();
     broadcastState();
     // The opener gets the active version's text straight away: the
     // snapshot carries no texts, and a viewer must not wait on a second ask.
-    const d = session.doc(r.slug);
-    const text = session.readVersion(r.slug, d.active).text;
+    const d = session.views.doc(r.slug);
+    const text = session.documents.readVersion(r.slug, d.active).text;
     reply(ws, {
       op: "version.text",
       doc: r.slug,
@@ -112,7 +112,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       origin: "load",
     });
     if (r.created)
-      emit("doc.opened", { doc: r.slug, path: session.activePath(r.slug), by: "human" });
+      emit("doc.opened", { doc: r.slug, path: session.documents.activePath(r.slug), by: "human" });
     return { slug: r.slug, version: d.active, text };
   };
 
@@ -136,7 +136,11 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
     "link.open": (msg, ws, reply) => {
       // Followed only when the target is in the session; one outside it is
       // reported so the surface can say which folder to add, never added.
-      const r = session.resolveLink(msg.target, msg.doc ?? null, msg.from ?? "document");
+      const r = session.linkResolve.resolveLink(
+        msg.target,
+        msg.doc ?? null,
+        msg.from ?? "document",
+      );
       // A link to an image the tree shows lands in the context like a
       // document's, and opens it in the viewer, as a click on its row would
       // (Close brings the document back). One that is not shown answers
@@ -172,7 +176,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       return;
     },
     "open.doc": (msg) => {
-      session.openSlug(msg.doc);
+      session.documents.openSlug(msg.doc);
       broadcastState();
       return;
     },
@@ -180,7 +184,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       // Typed in a version that a switch just left while the edit waited
       // out its pause (the agent switched): it goes to that version. Any
       // other version that is not active is refused, below, as before.
-      const typedIn = session.findDoc(msg.doc);
+      const typedIn = session.documents.findDoc(msg.doc);
       const left =
         typedIn && typedIn.active !== msg.version
           ? switchLeaving(typedIn.slug, msg.version)
@@ -211,7 +215,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
         const more = deletes.also?.length ?? 0;
         reply(ws, {
           op: "error",
-          message: `Undoing "${act.label}" would delete ${session.display(deletes.path)}${more > 0 ? ` and ${more} more` : ""}: confirm it first.`,
+          message: `Undoing "${act.label}" would delete ${session.places.display(deletes.path)}${more > 0 ? ` and ${more} more` : ""}: confirm it first.`,
         });
         return;
       }
@@ -285,7 +289,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
         );
       // Loaded on the first note that needs it, not at start (`loadNoteGuard`).
       if (msg.seen !== undefined) await loadNoteGuard();
-      const r = session.addNote({
+      const r = session.notes.addNote({
         doc: msg.doc,
         body: msg.body,
         by: "human",
@@ -305,7 +309,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       return;
     },
     "note.edit": (msg) => {
-      const r = session.editNote({ doc: msg.doc, id: msg.id, body: msg.body, by: "human" });
+      const r = session.notes.editNote({ doc: msg.doc, id: msg.id, body: msg.body, by: "human" });
       // A Save with nothing changed is not a rewrite: nothing to tell anyone.
       if (!r.changed) return;
       // A human's rewrite is owed an answer again, so it says what the note
@@ -321,7 +325,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       return;
     },
     "note.resolve": (msg) => {
-      const r = session.resolveNote({
+      const r = session.notes.resolveNote({
         doc: msg.doc,
         id: msg.id,
         resolved: msg.resolved,
@@ -340,16 +344,16 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       return;
     },
     "note.remove": (msg) => {
-      const r = session.removeNote({ doc: msg.doc, id: msg.id });
+      const r = session.notes.removeNote({ doc: msg.doc, id: msg.id });
       emit("system", { fact: "note.removed", doc: r.slug, note: r.note.id, by: "human" });
       broadcastState();
       return;
     },
     "version.delete": async (msg) => {
       await mayDeleteVersion(msg.doc, msg.version, "human");
-      const r = session.deleteVersion({ doc: msg.doc, version: msg.version });
+      const r = session.documents.deleteVersion({ doc: msg.doc, version: msg.version });
       await afterDelete(r.slug, r.version, "human");
-      const m = session.addMessage({
+      const m = session.chats.addMessage({
         from: "system",
         type: "info",
         text: `Deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`,
@@ -359,7 +363,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       return;
     },
     "version.new": (msg) => {
-      const r = session.newVersion({
+      const r = session.documents.newVersion({
         doc: msg.doc,
         ...(msg.from === undefined ? {} : { from: msg.from }),
         ...(msg.label ? { label: msg.label } : {}),
@@ -369,10 +373,10 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       // version and going quiet about which one the human is editing is how
       // someone types into v1 believing they are in v2.
       if (msg.activate) {
-        const a = session.activate({ doc: r.slug, version: r.version.n });
+        const a = session.documents.activate({ doc: r.slug, version: r.version.n });
         recordSwitch(r.slug, a.previous, "human");
       }
-      const m = session.addMessage({
+      const m = session.chats.addMessage({
         from: "system",
         type: "info",
         text:
@@ -396,10 +400,10 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
     },
     save: (msg) => {
       // Asked before the write, to tell whether the save changed a finding.
-      const findingsBefore = findingsKey(session.reportedFindings());
-      let r: ReturnType<typeof session.save>;
+      const findingsBefore = findingsKey(session.views.reportedFindings());
+      let r: ReturnType<typeof session.saving.save>;
       try {
-        r = session.save(
+        r = session.saving.save(
           msg.doc,
           msg.recreate === "file" || msg.recreate === "folder" ? { recreate: msg.recreate } : {},
         );
@@ -410,7 +414,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
         broadcastState();
         throw e;
       }
-      const m = session.addMessage({
+      const m = session.chats.addMessage({
         from: "system",
         type: "info",
         text:
@@ -440,13 +444,13 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       return;
     },
     "doc.close": (msg) => {
-      session.closeDoc(msg.doc);
+      session.saving.closeDoc(msg.doc);
       forgetRewrite(msg.doc);
       broadcastState();
       return;
     },
     revert: (msg) => {
-      const r = session.revert(msg.doc);
+      const r = session.reconcile.revert(msg.doc);
       send({
         op: "version.text",
         doc: msg.doc,
@@ -454,7 +458,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
         text: r.text,
         origin: "remote",
       });
-      const m = session.addMessage({
+      const m = session.chats.addMessage({
         from: "system",
         type: "info",
         text: `Reverted v${r.version} of ${docName(msg.doc)} to the saved file.`,
@@ -466,7 +470,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
     "reveal.version": (msg) => {
       // The daemon resolves it, so the surface never names a path outside
       // what the session already owns.
-      const target = revealPath(session.readVersion(msg.doc, msg.version).path);
+      const target = revealPath(session.documents.readVersion(msg.doc, msg.version).path);
       emit("system", { fact: "reveal", by: "human", path: target, text: `Revealed ${target}` });
       return;
     },
@@ -475,7 +479,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
         op: "version.text",
         doc: msg.doc,
         version: msg.version,
-        text: session.readVersion(msg.doc, msg.version).text,
+        text: session.documents.readVersion(msg.doc, msg.version).text,
         origin: "load",
       });
       return;
@@ -483,7 +487,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
     diff: (msg, ws, reply) => {
       reply(ws, {
         op: "diff",
-        ...session.compare({
+        ...session.comparePart.compare({
           doc: msg.doc,
           against: msg.against,
           ...(msg.pick ? { pick: true } : {}),
@@ -492,7 +496,7 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
       return;
     },
     merge: (msg) => {
-      const r = session.merge({ doc: msg.doc, against: msg.against, hunks: msg.hunks });
+      const r = session.comparePart.merge({ doc: msg.doc, against: msg.against, hunks: msg.hunks });
       // The buffer the human is looking at must be told: the merge wrote the
       // active version's file, and the editor's text is now behind it.
       send({
@@ -502,10 +506,10 @@ export function createDocumentOps(n: DocumentOpsNeeds): SurfaceOpMap {
         text: r.text,
         origin: "remote",
       });
-      const m = session.addMessage({
+      const m = session.chats.addMessage({
         from: "system",
         type: "info",
-        text: `Took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(msg.against, session.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`,
+        text: `Took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(msg.against, session.views.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`,
       });
       emit("merged", {
         doc: r.slug,

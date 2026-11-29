@@ -156,7 +156,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
     // change to show; a passage is looked for in the file itself. Then it is
     // opened the way `version-new` opens one, under the same admission rule;
     // the human's view moves only below.
-    if (cmd.doc && isAbsolute(cmd.doc) && !session.findDoc(cmd.doc)) {
+    if (cmd.doc && isAbsolute(cmd.doc) && !session.documents.findDoc(cmd.doc)) {
       if (byHunk)
         throw new SessionError(
           `${basename(cmd.doc)} is not open in this session, so it has no changes to show`,
@@ -176,21 +176,25 @@ export function createAgentOps(n: AgentOpsNeeds) {
           `${basename(cmd.doc)} does not contain that text: quote it exactly as it appears`,
           404,
         );
-      const o = session.openPath(cmd.doc, { focus: false });
+      const o = session.documents.openPath(cmd.doc, { focus: false });
       syncWatchers();
       if (o.created)
-        emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
+        emit("doc.opened", {
+          doc: o.slug,
+          path: session.documents.activePath(o.slug),
+          by: "agent",
+        });
     }
     const key = cmd.doc ?? session.openDocSlug;
     if (!key) throw new SessionError("no document is open: name one with --doc", 409);
-    const d = session.doc(slugOf(key), { takesPath: true });
+    const d = session.views.doc(slugOf(key), { takesPath: true });
 
     let target: ShowTarget;
     let said: string;
     let answer: Record<string, unknown>;
     if (byHunk) {
       const against = cmd.against ?? "original";
-      const p = session.compare({ doc: d.slug, against });
+      const p = session.comparePart.compare({ doc: d.slug, against });
       const hunks = p.diff.hunks;
       const i = hunks.findIndex((h) => h.id === cmd.hunk);
       const side = sideName(against, d.name);
@@ -209,7 +213,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
     } else if (byHeading) {
       // A heading is pointed at as its whole line: the passage path the
       // surface already marks without selecting or taking focus.
-      const text = session.readVersion(d.slug, d.active).text;
+      const text = session.documents.readVersion(d.slug, d.active).text;
       const m = headingIn(text, `v${d.active} of ${d.slug}`);
       const { from, to } = lineRange(text, m.heading.line);
       const quote = text.slice(from, to);
@@ -225,7 +229,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
       };
     } else {
       const quote = cmd.quote as string;
-      const text = session.readVersion(d.slug, d.active).text;
+      const text = session.documents.readVersion(d.slug, d.active).text;
       const at = text.indexOf(quote);
       if (at === -1)
         throw new SessionError(
@@ -238,7 +242,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
     }
 
     if (session.openDocSlug !== d.slug) {
-      session.openSlug(d.slug);
+      session.documents.openSlug(d.slug);
       broadcastState();
     }
     send({ op: "show", ...target });
@@ -253,31 +257,31 @@ export function createAgentOps(n: AgentOpsNeeds) {
     if (isStructureOp(cmd)) return structure.structure(anchorSurfacePaths(cmd), "agent");
     switch (cmd.op) {
       case "doctor": {
-        const list = session.checkup();
+        const list = session.views.checkup();
         return { findings: list, count: list.length };
       }
       case "search":
-        return { ...session.search(cmd) };
+        return { ...session.searchPart.search(cmd) };
       case "backlinks": {
         const edge = edgeKinds(cmd.edge, "backlinks");
-        return { ...session.backlinks(cmd.doc, edge ? { edge } : {}) };
+        return { ...session.linkReports.backlinks(cmd.doc, edge ? { edge } : {}) };
       }
       case "link.check": {
         const edge = edgeKinds(cmd.edge, "link-check");
-        return { ...session.linkCheck(edge ? { edge } : {}) };
+        return { ...session.linkCheckPart.linkCheck(edge ? { edge } : {}) };
       }
       case "graph": {
         const { op: _op, ...opts } = cmd;
-        return { ...session.linkGraph(graphOptions(opts)) };
+        return { ...session.linkReports.linkGraph(graphOptions(opts)) };
       }
       case "profiles":
-        return { ...session.profiles() };
+        return { ...session.profilesPart.profiles() };
       case "profile":
-        return { ...session.documentProfile(cmd.doc) };
+        return { ...session.profilesPart.documentProfile(cmd.doc) };
       case "profile.check":
-        return { ...session.profileCheck() };
+        return { ...session.profilesPart.profileCheck() };
       case "relations":
-        return { ...session.relations() };
+        return { ...session.relationsPart.relations() };
       case "image.settings": {
         // The app's image import settings: read, or set the ones given. The
         // user's preference, so a change by the agent is said in the chat.
@@ -321,7 +325,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
             400,
             [...IMAGE_SOURCES],
           );
-        const made = session.describeImage(cmd.image, source);
+        const made = session.imageImport.describeImage(cmd.image, source);
         syncWatchers();
         // Undone like any creation: the empty description is the session's own.
         // On the one undo stack, as every structure act is, the agent's
@@ -332,14 +336,18 @@ export function createAgentOps(n: AgentOpsNeeds) {
           inverse: { kind: "delete", path: made.path, dir: false, unchanged: made.hash },
         });
         announce(
-          `Agent started a description of ${session.display(made.image)}, in ${session.display(made.path)}.`,
+          `Agent started a description of ${session.places.display(made.image)}, in ${session.places.display(made.path)}.`,
           { fact: "image.describe", by: "agent", path: made.path, image: made.image },
         );
-        const o = session.openPath(made.path, { focus: false });
+        const o = session.documents.openPath(made.path, { focus: false });
         if (o.created)
-          emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
+          emit("doc.opened", {
+            doc: o.slug,
+            path: session.documents.activePath(o.slug),
+            by: "agent",
+          });
         const label = cmd.label ?? "Description";
-        const v = session.newVersion({ doc: o.slug, label, by: "agent" });
+        const v = session.documents.newVersion({ doc: o.slug, label, by: "agent" });
         line(
           `Agent created v${v.version.n} of ${docName(v.slug)} from v${v.version.fromVersion}: ${label}.`,
         );
@@ -368,14 +376,14 @@ export function createAgentOps(n: AgentOpsNeeds) {
       }
       case "version.delete": {
         await mayDeleteVersion(cmd.doc, cmd.version, "agent");
-        const r = session.deleteVersion({ doc: cmd.doc, version: cmd.version });
+        const r = session.documents.deleteVersion({ doc: cmd.doc, version: cmd.version });
         await afterDelete(r.slug, r.version, "agent");
         line(`Agent deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`);
         emit("version.deleted", { doc: r.slug, version: r.version, by: "agent" });
         return { doc: r.slug, version: r.version, remaining: r.remaining };
       }
       case "note.add": {
-        const r = session.addNote({
+        const r = session.notes.addNote({
           doc: cmd.doc,
           body: cmd.body,
           by: "agent",
@@ -388,13 +396,13 @@ export function createAgentOps(n: AgentOpsNeeds) {
         return { doc: r.slug, note: r.note.id, quote: r.note.quote };
       }
       case "notes": {
-        const r = session.notesOf({ doc: cmd.doc, ...(cmd.all ? { all: true } : {}) });
+        const r = session.notes.notesOf({ doc: cmd.doc, ...(cmd.all ? { all: true } : {}) });
         return { doc: r.slug, notes: r.notes };
       }
       case "note.reply": {
         // The agent's answer to a note: a message about it, shown with the
         // note. It answers this note's wait and the chat's, no other note's.
-        const r = session.replyToNote({ doc: cmd.doc, id: cmd.id, text: cmd.body });
+        const r = session.notes.replyToNote({ doc: cmd.doc, id: cmd.id, text: cmd.body });
         broadcastState();
         return { id: r.message.id, doc: r.slug, note: r.note.id };
       }
@@ -402,7 +410,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
         // Only the agent's own note: the session refuses one in the human's
         // words, naming `note-reply`. A rewrite answers the note
         // (`notesWaiting`): an act on this note, seen on this note.
-        const r = session.editNote({ doc: cmd.doc, id: cmd.id, body: cmd.body, by: "agent" });
+        const r = session.notes.editNote({ doc: cmd.doc, id: cmd.id, body: cmd.body, by: "agent" });
         if (!r.changed) return { doc: r.slug, note: r.note.id, body: r.note.body, unchanged: true };
         line(`Agent rewrote a note on ${docName(r.slug)}: "${quoteLabel(r.note.quote)}".`);
         emit(
@@ -413,7 +421,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
         return { doc: r.slug, note: r.note.id, body: r.note.body };
       }
       case "note.resolve": {
-        const r = session.resolveNote({
+        const r = session.notes.resolveNote({
           doc: cmd.doc,
           id: cmd.id,
           resolved: cmd.resolved,
@@ -438,7 +446,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
         const acknowledgedUntil = Date.now() + Math.max(0, ms);
         messages.snooze(acknowledgedUntil);
         // Whatever is pending is acknowledged, so it is never nudged again.
-        const w = waitingOn(session.messages(), Date.now(), {
+        const w = waitingOn(session.chats.messages(), Date.now(), {
           acknowledgedUntil,
           stallMs: opts.stallMs,
         });
@@ -459,8 +467,8 @@ export function createAgentOps(n: AgentOpsNeeds) {
         if (!title) throw new SessionError("a task needs to say what the work is", 400);
         // Checked before the announcement is posted, so a refusal leaves no
         // orphan line in the chat.
-        if (cmd.parent) session.task(cmd.parent);
-        const m = session.addMessage({ from: "agent", type: "message", text: title });
+        if (cmd.parent) session.taskList.task(cmd.parent);
+        const m = session.chats.addMessage({ from: "agent", type: "message", text: title });
         const t = engine.create({
           title,
           by: "agent",
@@ -489,7 +497,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
         return { task: r.task.id, status: r.task.status, already: r.already };
       }
       case "diff": {
-        const p = session.compare({ doc: cmd.doc, against: cmd.against });
+        const p = session.comparePart.compare({ doc: cmd.doc, against: cmd.against });
         return {
           doc: p.doc,
           active: p.active,
@@ -499,13 +507,13 @@ export function createAgentOps(n: AgentOpsNeeds) {
           hunks: p.diff.hunks,
           unified: unified(p.diff, {
             from: `v${p.active}`,
-            to: sideName(p.against, session.doc(p.doc).name),
+            to: sideName(p.against, session.views.doc(p.doc).name),
             ...(cmd.context === undefined ? {} : { context: cmd.context }),
           }),
         };
       }
       case "merge": {
-        const r = session.merge({
+        const r = session.comparePart.merge({
           doc: cmd.doc,
           against: cmd.against,
           hunks: cmd.hunks,
@@ -519,7 +527,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
           origin: "remote",
         });
         line(
-          `Agent took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(cmd.against, session.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`,
+          `Agent took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(cmd.against, session.views.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`,
         );
         emit("merged", {
           doc: r.slug,
@@ -542,15 +550,19 @@ export function createAgentOps(n: AgentOpsNeeds) {
         // under the same admission rule as the surface's `open` (a
         // document-type file inside a context entry) without moving the human's
         // open document.
-        if (cmd.doc && isAbsolute(cmd.doc) && !session.findDoc(cmd.doc)) {
-          const o = session.openPath(cmd.doc, { focus: false });
+        if (cmd.doc && isAbsolute(cmd.doc) && !session.documents.findDoc(cmd.doc)) {
+          const o = session.documents.openPath(cmd.doc, { focus: false });
           syncWatchers();
           if (o.created)
-            emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
+            emit("doc.opened", {
+              doc: o.slug,
+              path: session.documents.activePath(o.slug),
+              by: "agent",
+            });
         }
         if (cmd.body !== undefined && typeof cmd.body !== "string")
           throw new SessionError("version.new: body must be text", 400);
-        const r = session.newVersion({
+        const r = session.documents.newVersion({
           doc: cmd.doc,
           from: cmd.from,
           label: cmd.label,
@@ -589,7 +601,7 @@ export function createAgentOps(n: AgentOpsNeeds) {
         const noteId = typeof raw?.noteId === "string" && raw.noteId ? raw.noteId : undefined;
         const about: Pick<MessageAbout, "noteId"> | undefined = noteId ? { noteId } : undefined;
         const { via, advice } = viaOf(cmd.via, "agent");
-        const m = session.addMessage({
+        const m = session.chats.addMessage({
           from: "agent",
           type: "message",
           text: cmd.text,

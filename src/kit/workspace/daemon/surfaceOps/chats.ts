@@ -113,11 +113,11 @@ export function createChatOps(n: ChatOpsNeeds): SurfaceOpMap {
           ? msg.about.noteId
           : undefined;
       if (asking) {
-        const n = session
+        const n = session.notes
           .noteFacts()
           .flatMap((d) => d.notes)
           .find((x) => x.id === asking);
-        if (n && askOutstanding(n, session.messages())) {
+        if (n && askOutstanding(n, session.chats.messages())) {
           replyRaw(
             ws,
             {
@@ -136,7 +136,7 @@ export function createChatOps(n: ChatOpsNeeds): SurfaceOpMap {
       // app's words (`ChatSidebar`'s `aboutPart`).
       const { about, advice: appAdvice } = withAppAbout(kitAbout, surfaceId(ws));
       const advice = [...viaAdvice, ...aboutAdvice, ...appAdvice];
-      const m = session.addMessage({
+      const m = session.chats.addMessage({
         from: "human",
         type: "message",
         text,
@@ -152,7 +152,7 @@ export function createChatOps(n: ChatOpsNeeds): SurfaceOpMap {
         ...(about ? { about } : {}),
       });
       // The note's own document, which need not be the one open now.
-      const noteSlug = about?.noteId ? session.noteDoc(about.noteId) : undefined;
+      const noteSlug = about?.noteId ? session.notes.noteDoc(about.noteId) : undefined;
       const noteDoc = noteSlug ? ` --doc ${noteSlug}` : "";
       emit("message", {
         message_id: m.id,
@@ -175,7 +175,7 @@ export function createChatOps(n: ChatOpsNeeds): SurfaceOpMap {
       // A human task is a request for the agent, not a chat message: it is
       // how the human hands work over without one. One made from a chat
       // message keeps that message's id.
-      if (msg.messageId && !session.messages().some((m) => m.id === msg.messageId))
+      if (msg.messageId && !session.chats.messages().some((m) => m.id === msg.messageId))
         throw new SessionError(`no message ${msg.messageId} in this session`, 404);
       engine.create({
         title: msg.title,
@@ -191,12 +191,12 @@ export function createChatOps(n: ChatOpsNeeds): SurfaceOpMap {
       return;
     },
     "task.remove": (msg) => {
-      session.removeTask(msg.id);
+      session.taskList.removeTask(msg.id);
       broadcastState();
       return;
     },
     "tasks.clear": () => {
-      session.clearFinishedTasks();
+      session.taskList.clearFinishedTasks();
       broadcastState();
       return;
     },
