@@ -79,21 +79,6 @@
       }
     },
     {
-      "includes": ["src/kit/workspace/server.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noExcessiveLinesPerFile": {
-              "level": "error",
-              "options": {
-                "maxLines": 2482
-              }
-            }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/bounty/backend/server.ts"],
       "linter": {
         "rules": {

@@ -2,7 +2,8 @@
  * The daemon's types: what an app passes `createWorkspaceDaemon`
  * (`WorkspaceDaemonOptions`), the daemon it gets back, what a verb, a runner's
  * host or an `http` hook may do (`WorkspaceContext`), how a verb was reached,
- * and a frame on the event log. Tier 0 of the daemon parts
+ * a frame on the event log, and the shape of a surface op's handler
+ * (`SurfaceOpMap`). Tier 0 of the daemon parts
  * (docs/architecture/workspace-session.md); `server.ts` re-exports every name.
  */
 
@@ -11,7 +12,14 @@ import type { ClosedBy, TailRule } from "../events";
 import type { AppAct, Follow } from "../history";
 import type { LinkSlot } from "../linkEdges";
 import type { PickKind } from "../picker";
-import type { LinkCheckOptions, Message, MessageAbout, MessageAboutOnTail } from "../protocol";
+import type {
+  ClientOp,
+  LinkCheckOptions,
+  Message,
+  MessageAbout,
+  MessageAboutOnTail,
+  ServerOp,
+} from "../protocol";
 import type { AppDeclaration, WorkspaceSession } from "../session";
 import type { Actor, TaskEngine, TaskRunner } from "../tasks";
 import type { TrashFn } from "../trash";
@@ -336,3 +344,26 @@ export type WorkspaceDaemon = {
   readonly session: WorkspaceSession;
   readonly context: WorkspaceContext;
 };
+
+/** A page's socket. */
+export type PageSocket = import("bun").ServerWebSocket<unknown>;
+
+/** A surface frame whose op is one of `K`. */
+export type SurfaceMsg<K extends ClientOp["op"]> = Extract<ClientOp, { op: K }>;
+
+/** The reply a surface op's handler is handed, bound to its frame's `rid`. */
+export type SurfaceReply = (w: PageSocket, f: ServerOp | { op: string }) => void;
+
+/**
+ * One surface op's handler (`daemon/surfaceOps/`): the frame, the page's
+ * socket, the reply bound to the frame's `rid`, and the `rid` itself.
+ */
+export type SurfaceHandler<K extends ClientOp["op"]> = (
+  msg: SurfaceMsg<K>,
+  ws: PageSocket,
+  reply: SurfaceReply,
+  rid: string | number | undefined,
+) => void | Promise<void>;
+
+/** A topic's surface ops, by name (`daemon/surfaceOps/`). */
+export type SurfaceOpMap = { [K in ClientOp["op"]]?: SurfaceHandler<K> };

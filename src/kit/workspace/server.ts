@@ -27,127 +27,41 @@
  * resolves a session that will refuse it.
  */
 
-import { closeSync, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { existsSync, statSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseArgs as nodeParseArgs } from "node:util";
-import { isImageName } from "../lib/docFormat.ts";
-import { findHeading, headingPlainText, lineRange, nearestHeading } from "../lib/headingAnchor.ts";
-import { headingsOf } from "../lib/headings.ts";
 import { homeDir } from "../lib/home.ts";
-import {
-  describeImageImport,
-  IMAGE_PREF_KEYS,
-  readImageImportSettings,
-} from "../lib/imageImport.ts";
-import { splitTarget } from "../lib/linkTarget.ts";
-import { IMAGE_SOURCES } from "../lib/sidecar.ts";
 import { type DaemonLock, releaseDaemonLock, takeDaemonLock } from "../wire/daemonLock.ts";
 import { pointerPath, publishPointer, recordLastOpened, removePointer } from "../wire/discovery.ts";
 import { drainAndStop, readSeconds, startHousekeeping } from "../wire/housekeeping.ts";
-import { refuseForeignOrigin } from "../wire/origin.ts";
-import { resolveMode, serveFromDist } from "../wire/serveDist.ts";
-import { sseResponse } from "../wire/sse.ts";
-import { linesOf, quoteLabel } from "./anchors";
+import { resolveMode } from "../wire/serveDist.ts";
+import { createAgentOps } from "./daemon/agentOps.ts";
 import { createAppWork } from "./daemon/appWork.ts";
 import { createCore } from "./daemon/core.ts";
+import { createHttp } from "./daemon/http.ts";
 import { createImagesIn } from "./daemon/imagesIn.ts";
-import {
-  anchorSurfacePaths,
-  edgeKinds,
-  expandHome,
-  graphOptions,
-  headingLanding,
-  surfacePath,
-} from "./daemon/landings.ts";
 import { createLinkFollow } from "./daemon/linkFollow.ts";
 import { createMessages } from "./daemon/messages.ts";
 import { createPicker } from "./daemon/picker.ts";
 import { createPrefs } from "./daemon/prefs.ts";
 import { createPresence } from "./daemon/presence.ts";
-import {
-  CLIENT_OPS,
-  checkAgentCmd,
-  findingsKey,
-  historyRefusal,
-  ImageTakenError,
-  isStructureOp,
-  messageOf,
-  PartialUndo,
-  QUIET,
-  SessionLockedError,
-  STRUCTURE_OPS,
-} from "./daemon/rules.ts";
+import { messageOf, SessionLockedError } from "./daemon/rules.ts";
 import { createSaving } from "./daemon/saving.ts";
 import { createStructure } from "./daemon/structure.ts";
+import { createSurfaceOps } from "./daemon/surfaceOps.ts";
 import { createTrash } from "./daemon/trash.ts";
-import type {
-  VerbCall,
-  WorkspaceContext,
-  WorkspaceDaemon,
-  WorkspaceDaemonOptions,
-} from "./daemon/types.ts";
+import type { WorkspaceContext, WorkspaceDaemon, WorkspaceDaemonOptions } from "./daemon/types.ts";
 import { createViews } from "./daemon/views.ts";
 import { createWatching } from "./daemon/watching.ts";
-import { unified } from "./diff";
 import { overlapMessage, summary } from "./doctor";
 import { type ClosedBy, KIT_EVENT_TAIL, type TailRule } from "./events";
-import {
-  AGENT_ALL_PARAM,
-  AGENT_ONCE_PARAM,
-  AGENT_TAIL_PARAM,
-  IDLE_TIMEOUT_SEC,
-  NOT_PRESENCE_HEADER,
-  SSE_HEARTBEAT_MS,
-} from "./heartbeat";
-import { deletesOf, History } from "./history";
-import {
-  crossSite,
-  IMAGE_MAX_BYTES,
-  ImageError,
-  imageRefusal,
-  imageResponse,
-  readAllFd,
-  readCapped,
-  THUMB_SOURCE_MAX_BYTES,
-  THUMB_WIDTHS,
-  thumbnail,
-} from "./images";
-import { cleanAppAbout, messageVia } from "./messageParts";
+import { History } from "./history";
 import { missingDir } from "./noHome";
 import { pickerCommand } from "./picker";
-import type {
-  AgentCmd,
-  ClientOp,
-  DiffHunk,
-  MessageAbout,
-  MessageAboutOnTail,
-  Note,
-  ServerOp,
-  ShowTarget,
-} from "./protocol";
-import { PICK_WANTS } from "./protocol";
-import {
-  checkApp,
-  checkSessionId,
-  GoneError,
-  loadNoteGuard,
-  newSessionId,
-  SessionError,
-  sideName,
-  UnseenChangeError,
-  WorkspaceSession,
-} from "./session";
+import type { MessageAboutOnTail, ServerOp } from "./protocol";
+import { checkApp, checkSessionId, newSessionId, SessionError, WorkspaceSession } from "./session";
 import { TaskEngine } from "./tasks";
-import { listDir, PathError, sameFileAt } from "./tree";
-import {
-  askOutstanding,
-  attentionKey,
-  DEFAULT_SNOOZE_MS,
-  noteEventFacts,
-  notesWaiting,
-  waitingHint,
-  waitingOn,
-} from "./waiting";
+import { attentionKey, notesWaiting, waitingHint, waitingOn } from "./waiting";
 
 export {
   expandHome,
@@ -322,14 +236,14 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       viewState: () => views.viewState(),
       sendState: (ws, state, view, frames) => views.sendState(ws, state, view, frames),
     });
-    const { log, sseClients, send, emit, broadcastState, touch, surfaceId } = core;
+    const { log, sseClients, send, emit, broadcastState, touch } = core;
     // Presence (`daemon/presence.ts`): the held selection, and the agent's
     // tails and the grace that holds it.
     const presence = createPresence({ core, session, opts });
-    const { heldSelection, agentListening, holdAgent, agentTailOpened, agentTailClosed } = presence;
+    const { heldSelection, agentListening } = presence;
     // The prefs (`daemon/prefs.ts`), read fresh from their file.
     const prefs = createPrefs({ core, prefsFile });
-    const { readPrefs, setPrefs } = prefs;
+    const { readPrefs } = prefs;
     // The chat on the tail (`daemon/messages.ts`): the snooze and the nudges,
     // a human message's subject and `via`, a save's wakes and the reply hint.
     const messages = createMessages({
@@ -340,7 +254,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       heldSelection,
       activeOf: (doc) => activeOf(doc),
     });
-    const { aboutFor, viaOf, saveWakes, pickReplyHint } = messages;
 
     // The task engine is built before the snapshot because the snapshot reads it.
     const engine = new TaskEngine(session, opts.runners ?? {}, {
@@ -436,8 +349,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       announce,
       docName,
     });
-    const { syncWatchers, pruneImageThumbs, handleFileEvent, announceOutside, tellInvalidJson } =
-      watching;
+    const { syncWatchers, pruneImageThumbs, handleFileEvent, announceOutside } = watching;
 
     const activeOf = (doc?: string) => {
       const slug = doc ?? session.openDocSlug;
@@ -462,7 +374,6 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       syncWatchers,
       placeOf: (p, word) => placeOf(p, word),
     });
-    const { trashForHuman } = trash;
 
     // --- images brought in from outside, and addPaths (daemon/imagesIn.ts) ----
     // Every image from outside as it will be written, the human's drop, a
@@ -479,7 +390,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       syncWatchers,
       trash,
     });
-    const { imageIn, imageIntoBundle, imageBeside, addPaths } = imagesIn;
+    const { addPaths } = imagesIn;
 
     // --- saving (daemon/saving.ts) ----------------------------------------------
     // Switching versions, deleting them, and the edit relay. Built where the
@@ -494,16 +405,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       docName,
       forgetRewrite: (slug) => forgetRewrite(slug),
     });
-    const {
-      recordSwitch,
-      switchLeaving,
-      activate,
-      slugOf,
-      mayDeleteVersion,
-      afterDelete,
-      editActive,
-      editLeft,
-    } = saving;
+    const { editActive } = saving;
 
     // --- structure, and how an act names what it acted on (daemon/structure.ts)
     // One structure change from either party, and the names an act gives.
@@ -554,22 +456,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       nameOf,
       renamedNames,
     });
-    const {
-      relinkView,
-      clearRelinkOffer,
-      setRelinkOffer,
-      plural,
-      brokenFact,
-      forgetRewrite,
-      followedEdit,
-      relink,
-      linkNote,
-      clearLinkNote,
-      clearRedoBroke,
-      redoBrokeNow,
-      withoutLinkCount,
-      applyInverse,
-    } = linkFollow;
+    const { forgetRewrite } = linkFollow;
 
     // --- the native picker, one dialog at a time (daemon/picker.ts) --------------
     // Built where its code ran: building it makes no call and arms no timer.
@@ -583,47 +470,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       addPaths,
       replyRaw: (ws, frame, requestId) => replyRaw(ws, frame, requestId),
     });
-    const { pickGuarded, openPicker } = picker;
-
-    /**
-     * `fs.same`, asked before a copy: only a name in a folder the session shows
-     * (the destination the human just chose), never any path on disk, and each
-     * field checked, so a bad frame is refused in words.
-     */
-    const answerSame = async (
-      ws: import("bun").ServerWebSocket<unknown>,
-      msg: Record<string, unknown>,
-      rid: string | number | undefined,
-    ) => {
-      const reply = (f: ServerOp) => replyRaw(ws, f, rid);
-      const { dir, name, size, sha256 } = msg;
-      if (
-        typeof dir !== "string" ||
-        typeof name !== "string" ||
-        typeof size !== "number" ||
-        !Number.isSafeInteger(size) ||
-        size < 0 ||
-        typeof sha256 !== "string" ||
-        !/^[0-9a-f]{64}$/i.test(sha256)
-      ) {
-        reply({
-          op: "error",
-          message:
-            "fs.same takes { dir, name, size, sha256 }: a folder the session shows, a file name, its byte count and its hex SHA-256",
-        });
-        return;
-      }
-      if (name === "" || name === "." || name === ".." || /[/\\\0]/.test(name)) {
-        reply({ op: "error", message: `fs.same: ${JSON.stringify(name)} is not a file name` });
-        return;
-      }
-      try {
-        const at = session.shownFolderOrDie(surfacePath(dir));
-        reply({ op: "fs.same", dir, name, ...(await sameFileAt(join(at, name), size, sha256)) });
-      } catch (e) {
-        reply({ op: "error", message: messageOf(e) });
-      }
-    };
+    const { pickGuarded } = picker;
 
     // --- surface messages (WebSocket) ------------------------------------------
     /**
@@ -644,1574 +491,90 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       }
     };
 
-    /**
-     * The `about` a human message is stored with and the agent's tail gets: the
-     * kit's, plus what the app adds from what the sending page shows
-     * (`hooks.messageAbout`). A part may not take a kit key or a reserved name,
-     * and an app hook that throws costs its parts, never the message. A part
-     * JSON cannot carry, or over the size caps, costs only itself, and the
-     * `advice` says so (`cleanAppAbout`).
-     */
-    const withAppAbout = (
-      about: MessageAbout | undefined,
-      surface: string,
-    ): { about: MessageAboutOnTail | undefined; advice: string[] } => {
-      const hook = opts.hooks?.messageAbout;
-      if (!hook) return { about, advice: [] };
-      let given: unknown;
-      try {
-        given = hook(surface, ctx);
-      } catch (e) {
-        process.stderr.write(`${app.name}: messageAbout failed: ${messageOf(e)}\n`);
-      }
-      const { parts, advice } = cleanAppAbout(given);
-      if (parts.length === 0) return { about, advice };
-      return { about: { ...(about ?? {}), ...Object.fromEntries(parts) }, advice };
-    };
-
-    const noteFacts = (slug: string, note: Note) =>
-      noteEventFacts(slug, note, session.noteLines(slug, note), sessionId);
-
-    /** An app's own pending writes, made before a kit act reads or replaces a document. */
-    const beforeKitAct = (op: unknown) => {
-      if (typeof op !== "string" || !opts.hooks?.beforeKitAct) return;
-      opts.hooks.beforeKitAct(op, ctx);
-    };
-
-    /** Open a document for the human, and send the opener its text straight away. */
-    const openForHuman = (
-      ws: import("bun").ServerWebSocket<unknown>,
-      path: string,
-      reply: (w: import("bun").ServerWebSocket<unknown>, f: ServerOp | { op: string }) => void,
-    ): { slug: string; version: number; text: string } => {
-      const r = session.openPath(path);
-      syncWatchers();
-      broadcastState();
-      // The opener gets the active version's text straight away: the
-      // snapshot carries no texts, and a viewer must not wait on a second ask.
-      const d = session.doc(r.slug);
-      const text = session.readVersion(r.slug, d.active).text;
-      reply(ws, {
-        op: "version.text",
-        doc: r.slug,
-        version: d.active,
-        text,
-        origin: "load",
-      });
-      if (r.created)
-        emit("doc.opened", { doc: r.slug, path: session.activePath(r.slug), by: "human" });
-      return { slug: r.slug, version: d.active, text };
-    };
-
-    const handleClientOp = async (
-      ws: import("bun").ServerWebSocket<unknown>,
-      msg: ClientOp,
-      rid: string | number | undefined,
-    ): Promise<void> => {
-      const reply = (w: import("bun").ServerWebSocket<unknown>, f: ServerOp | { op: string }) =>
-        replyRaw(w, f, rid);
-      if (isStructureOp(msg)) {
-        refuseMissingDir(msg);
-        const r = structure.structure(anchorSurfacePaths(msg), "human");
-        if (typeof r.path === "string")
-          reply(ws, {
-            op: "structure.done",
-            of: msg.op,
-            path: r.path,
-            ...(msg.op === "doc.create" && msg.stay === true ? { stay: true as const } : {}),
-            ...(msg.op === "bundle.create" && msg.stay === "rename"
-              ? { stay: "rename" as const }
-              : {}),
-            ...((msg.op === "rename" || msg.op === "move") && typeof r.from === "string"
-              ? { from: r.from }
-              : {}),
-          });
-        return;
-      }
-      switch (msg.op) {
-        case "open": {
-          const path = surfacePath(msg.path);
-          // An image opens in the viewer, never as a document: no text is read.
-          if (isImageName(path)) {
-            session.openImage(path);
-            broadcastState();
-            return;
-          }
-          openForHuman(ws, path, reply);
-          return;
-        }
-        case "image.close":
-          session.closeImage();
-          broadcastState();
-          return;
-        case "link.open": {
-          // Followed only when the target is in the session; one outside it is
-          // reported so the surface can say which folder to add, never added.
-          const r = session.resolveLink(msg.target, msg.doc ?? null, msg.from ?? "document");
-          // A link to an image the tree shows lands in the context like a
-          // document's, and opens it in the viewer, as a click on its row would
-          // (Close brings the document back). One that is not shown answers
-          // `not-a-doc`, and the surface says it as an image.
-          if (r.state === "in-context" && isImageName(r.path)) {
-            try {
-              const { path } = session.openImage(r.path);
-              broadcastState();
-              reply(ws, { op: "link.target", target: msg.target, state: "in-context", path });
-            } catch (e) {
-              // Shown in the tree, yet refused (a link leading out of its set):
-              // the answer to the link names why, rather than a bare error.
-              reply(ws, { op: "link.target", target: msg.target, ...r, refused: messageOf(e) });
-            }
-            return;
-          }
-          if (r.state !== "in-context") {
-            reply(ws, { op: "link.target", target: msg.target, ...r });
-            return;
-          }
-          const opened = openForHuman(ws, r.path, reply);
-          // A `#anchor` names a heading (kit-heading-links-build), found in the
-          // version just opened, so the surface can show it; one not found
-          // still opened the document, and the surface says which heading.
-          const anchor = splitTarget(msg.target).anchor;
-          const heading = anchor === undefined ? undefined : headingLanding(opened, anchor);
-          reply(ws, {
-            op: "link.target",
-            target: msg.target,
-            ...r,
-            ...(heading ? { heading } : {}),
-          });
-          return;
-        }
-        case "open.doc":
-          session.openSlug(msg.doc);
-          broadcastState();
-          return;
-        case "edit": {
-          // Typed in a version that a switch just left while the edit waited
-          // out its pause (the agent switched): it goes to that version. Any
-          // other version that is not active is refused, below, as before.
-          const typedIn = session.findDoc(msg.doc);
-          const left =
-            typedIn && typedIn.active !== msg.version
-              ? switchLeaving(typedIn.slug, msg.version)
-              : undefined;
-          if (left) {
-            editLeft(msg.doc, msg.version, msg.text, left.by);
-            return;
-          }
-          const followed = followedEdit(msg.doc, msg.version, msg.text, msg.base);
-          // A stale edit was rebased onto a link rewrite: the editor is told the text kept.
-          editActive(
-            msg.doc,
-            msg.version,
-            followed.text,
-            followed.rev !== null ? followed.rev : undefined,
-            ws,
-          );
-          return;
-        }
-        case "history.undo": {
-          const act = history.peekUndo();
-          if (!act) return;
-          // A deleting undo needs the human's word, carried explicitly. A client
-          // that simply omits the flag gets a refusal rather than a deletion, so
-          // "forgot to confirm" can never become "deleted anyway".
-          const deletes = deletesOf(act);
-          if (deletes && msg.confirmDelete !== true) {
-            const more = deletes.also?.length ?? 0;
-            reply(ws, {
-              op: "error",
-              message: `Undoing "${act.label}" would delete ${session.display(deletes.path)}${more > 0 ? ` and ${more} more` : ""}: confirm it first.`,
-            });
-            return;
-          }
-          try {
-            clearLinkNote();
-            history.tookUndo(await applyInverse(act.inverse, "undo"));
-            // Only a done undo ends the offer: a refused one changed nothing.
-            clearRelinkOffer();
-            syncWatchers();
-            announce(`You undid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
-              fact: "history.undo",
-            });
-            broadcastState();
-          } catch (e) {
-            // The refusal the human needs to read: a folder with things in it, or
-            // a world that has moved under a recorded inverse. The act stays on
-            // the stack: nothing happened, so nothing should be forgotten. Unless
-            // it can never succeed (a place it names is gone): then it comes off,
-            // or it would hide every older act.
-            if (e instanceof GoneError) {
-              history.dropUndo();
-              // An undo done only in part changed the context: the watches
-              // follow it, and the chat (so the agent too) says what was done.
-              if (e instanceof PartialUndo) {
-                syncWatchers();
-                announce(`You undid in part: ${e.message}.`, { fact: "history.undo" });
-              }
-              broadcastState();
-            }
-            reply(ws, { op: "error", message: historyRefusal(e) });
-          }
-          return;
-        }
-        case "history.redo": {
-          const act = history.peekRedo();
-          if (!act) return;
-          try {
-            clearLinkNote();
-            clearRedoBroke();
-            const back = await applyInverse(act.inverse, "redo");
-            history.tookRedo(back);
-            clearRelinkOffer();
-            // Read through a call: set inside `applyInverse`, which the compiler cannot see.
-            const broke = redoBrokeNow();
-            if (broke && back && broke.fixes.length > 0)
-              setRelinkOffer({ act: back, ...broke, by: "human" });
-            syncWatchers();
-            announce(`You redid: ${withoutLinkCount(act.label)}.${linkNote()}`, {
-              fact: "history.redo",
-              ...(broke ? { broken: brokenFact(broke.fixes, broke.wiki) } : {}),
-            });
-            broadcastState();
-          } catch (e) {
-            if (e instanceof GoneError) {
-              history.dropRedo();
-              broadcastState();
-            }
-            reply(ws, { op: "error", message: historyRefusal(e, "redo") });
-          }
-          return;
-        }
-        case "select":
-          // Ambient state: stored and shown, never pushed onto the agent's tail.
-          // One naming a document that is not on screen is a stale echo from
-          // before a switch, and is not held.
-          presence.select(msg.selection);
-          return;
-        case "say": {
-          const text = msg.text.trim();
-          if (!text) return;
-          // The gesture, stored as sent (cut to its length); one outside the
-          // app's list is answered on the tail's message, never refused.
-          const { via, advice: viaAdvice } = viaOf(msg.via);
-          // One ask at a time: `via: "ask"` naming a note whose last ask is
-          // still owed an answer is a double-click, so it is not sent, and only
-          // the sender is told. Any other `via` naming a note is a typed
-          // follow-up, and always goes.
-          const asking =
-            via === "ask" && typeof msg.about?.noteId === "string" && msg.about.noteId
-              ? msg.about.noteId
-              : undefined;
-          if (asking) {
-            const n = session
-              .noteFacts()
-              .flatMap((d) => d.notes)
-              .find((x) => x.id === asking);
-            if (n && askOutstanding(n, session.messages())) {
-              replyRaw(
-                ws,
-                {
-                  op: "error",
-                  message: `note ${asking} is already with the agent, and the agent has not answered yet: the ask was not sent again`,
-                },
-                rid,
-              );
-              return;
-            }
-          }
-          const { about: kitAbout, advice: aboutAdvice } = aboutFor(msg.withSelection, msg.about);
-          // What the app adds to `about` from what this page shows (Atlas: its
-          // map). Stored with the message as the tail carries it: the record
-          // shows what was sent, and the chip names the app's parts in the
-          // app's words (`ChatSidebar`'s `aboutPart`).
-          const { about, advice: appAdvice } = withAppAbout(kitAbout, surfaceId(ws));
-          const advice = [...viaAdvice, ...aboutAdvice, ...appAdvice];
-          const m = session.addMessage({
-            from: "human",
-            type: "message",
-            text,
-            ...(about ? { about } : {}),
-            ...(via ? { via } : {}),
-          });
-          // Every human message names the three honest answers: the one that
-          // goes wrong is work done with no task, which the human cannot see.
-          const reply = pickReplyHint({
-            session: sessionId,
-            messageId: m.id,
-            text,
-            ...(about ? { about } : {}),
-          });
-          // The note's own document, which need not be the one open now.
-          const noteSlug = about?.noteId ? session.noteDoc(about.noteId) : undefined;
-          const noteDoc = noteSlug ? ` --doc ${noteSlug}` : "";
-          emit("message", {
-            message_id: m.id,
-            text,
-            // Always said, so the agent can tell a typed question from a pressed button.
-            via: messageVia(m),
-            ...(about ? { about } : {}),
-            // What the page sent that was not taken as sent: said to the agent,
-            // who can act on it, rather than to a log nobody reads.
-            ...(advice.length > 0 ? { warning: advice.join(" ") } : {}),
-            ts: m.ts,
-            hint: about?.noteId
-              ? `about note ${about.noteId}: \`notes --session ${sessionId}${noteDoc}\` has it whole, \`note-reply ${about.noteId} --session ${sessionId}${noteDoc} "<answer>"\` answers it beside the note (its words stay the human's), and \`note-resolve ${about.noteId} --session ${sessionId}${noteDoc}\` when it is dealt with. ${reply}`
-              : reply,
-          });
-          broadcastState();
-          return;
-        }
-        case "activate":
-          activate(msg.doc, msg.version, "human");
-          return;
-        case "note.add": {
-          if (msg.seen !== undefined && typeof msg.seen !== "string")
-            throw new SessionError(
-              "note.add: seen must be the selected text: nothing was applied",
-              400,
-            );
-          // Loaded on the first note that needs it, not at start (`loadNoteGuard`).
-          if (msg.seen !== undefined) await loadNoteGuard();
-          const r = session.addNote({
-            doc: msg.doc,
-            body: msg.body,
-            by: "human",
-            range: { from: msg.from, to: msg.to },
-            ...(msg.seen !== undefined ? { seen: msg.seen } : {}),
-          });
-          // The event carries the note itself when it is short, and names the
-          // act that closes it: an agent should not have to go and ask what just
-          // arrived before it can start.
-          emit("note.added", {
-            doc: r.slug,
-            note: r.note.id,
-            by: "human",
-            ...noteFacts(r.slug, r.note),
-          });
-          broadcastState();
-          return;
-        }
-        case "note.edit": {
-          const r = session.editNote({ doc: msg.doc, id: msg.id, body: msg.body, by: "human" });
-          // A Save with nothing changed is not a rewrite: nothing to tell anyone.
-          if (!r.changed) return;
-          // A human's rewrite is owed an answer again, so it says what the note
-          // now says, as `note.added` does.
-          emit("system", {
-            fact: "note.edited",
-            doc: r.slug,
-            note: r.note.id,
-            by: "human",
-            ...noteFacts(r.slug, r.note),
-          });
-          broadcastState();
-          return;
-        }
-        case "note.resolve": {
-          const r = session.resolveNote({
-            doc: msg.doc,
-            id: msg.id,
-            resolved: msg.resolved,
-            by: "human",
-          });
-          emit("note.resolved", {
-            doc: r.slug,
-            note: r.note.id,
-            by: "human",
-            resolved: r.note.resolved,
-            // A human reopening a note is asking again, so it carries what
-            // `note.added` carries.
-            ...(r.note.resolved ? {} : noteFacts(r.slug, r.note)),
-          });
-          broadcastState();
-          return;
-        }
-        case "note.remove": {
-          const r = session.removeNote({ doc: msg.doc, id: msg.id });
-          emit("system", { fact: "note.removed", doc: r.slug, note: r.note.id, by: "human" });
-          broadcastState();
-          return;
-        }
-        case "task.create": {
-          // A human task is a request for the agent, not a chat message: it is
-          // how the human hands work over without one. One made from a chat
-          // message keeps that message's id.
-          if (msg.messageId && !session.messages().some((m) => m.id === msg.messageId))
-            throw new SessionError(`no message ${msg.messageId} in this session`, 404);
-          engine.create({
-            title: msg.title,
-            by: "human",
-            ...(msg.detail ? { detail: msg.detail } : {}),
-            ...(msg.parent ? { parent: msg.parent } : {}),
-            ...(msg.messageId ? { messageId: msg.messageId } : {}),
-          });
-          return;
-        }
-        case "task.cancel":
-          engine.cancel(msg.id, "human");
-          return;
-        case "task.remove":
-          session.removeTask(msg.id);
-          broadcastState();
-          return;
-        case "tasks.clear":
-          session.clearFinishedTasks();
-          broadcastState();
-          return;
-        case "version.delete": {
-          await mayDeleteVersion(msg.doc, msg.version, "human");
-          const r = session.deleteVersion({ doc: msg.doc, version: msg.version });
-          await afterDelete(r.slug, r.version, "human");
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: `Deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`,
-          });
-          emit("version.deleted", { doc: r.slug, version: r.version, by: "human", ts: m.ts });
-          broadcastState();
-          return;
-        }
-        case "version.new": {
-          const r = session.newVersion({
-            doc: msg.doc,
-            ...(msg.from === undefined ? {} : { from: msg.from }),
-            ...(msg.label ? { label: msg.label } : {}),
-            by: "human",
-          });
-          // Say where they are, not just what was made: announcing the new
-          // version and going quiet about which one the human is editing is how
-          // someone types into v1 believing they are in v2.
-          if (msg.activate) {
-            const a = session.activate({ doc: r.slug, version: r.version.n });
-            recordSwitch(r.slug, a.previous, "human");
-          }
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text:
-              `Made v${r.version.n} of ${docName(r.slug)} from v${r.version.fromVersion}${msg.label ? `: ${msg.label}` : ""}. ` +
-              (msg.activate
-                ? `You are now editing v${r.version.n}.`
-                : `You are still editing v${r.version.fromVersion}.`),
-          });
-          emit("version.created", {
-            doc: r.slug,
-            version: r.version.n,
-            fromVersion: r.version.fromVersion,
-            ...(msg.label ? { label: msg.label } : {}),
-            activated: msg.activate === true,
-            by: "human",
-            path: r.version.path,
-            ts: m.ts,
-          });
-          broadcastState();
-          return;
-        }
-        case "save": {
-          // Asked before the write, to tell whether the save changed a finding.
-          const findingsBefore = findingsKey(session.reportedFindings());
-          let r: ReturnType<typeof session.save>;
-          try {
-            r = session.save(
-              msg.doc,
-              msg.recreate === "file" || msg.recreate === "folder"
-                ? { recreate: msg.recreate }
-                : {},
-            );
-          } catch (e) {
-            // A refused Save may have found the file gone and marked it, or
-            // changed unseen and said what the watcher would have: show that.
-            if (e instanceof UnseenChangeError && e.event) handleFileEvent(e.event);
-            broadcastState();
-            throw e;
-          }
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text:
-              r.recreated === "folder"
-                ? `Saved v${r.version} to ${r.original}, making its folder again.`
-                : r.recreated === "file"
-                  ? `Saved v${r.version} to ${r.original}, recreating the file.`
-                  : `Saved v${r.version} to ${r.original}.`,
-          });
-          const wakes = saveWakes(msg.doc, r, findingsBefore);
-          emit(
-            "saved",
-            {
-              doc: msg.doc,
-              version: r.version,
-              original: r.original,
-              by: "human",
-              ts: m.ts,
-              ...(r.recreated ? { recreated: r.recreated } : {}),
-              ...(r.unchanged ? { unchanged: true } : {}),
-              ...(wakes.because.length > 0 ? { because: wakes.because } : {}),
-              ...(wakes.findings ? { findings: wakes.findings } : {}),
-            },
-            { wake: wakes.because.length > 0 },
-          );
-          broadcastState();
-          return;
-        }
-        case "doc.close":
-          session.closeDoc(msg.doc);
-          forgetRewrite(msg.doc);
-          broadcastState();
-          return;
-        case "trash.preview":
-          reply(ws, { op: "trash.preview", ...session.trashPreview(surfacePath(msg.path)) });
-          return;
-        case "trash": {
-          const path = await trashForHuman(msg.path);
-          reply(ws, { op: "trash.done", path });
-          return;
-        }
-        case "relink":
-          relink("human");
-          return;
-        case "relink.leave": {
-          const offer = relinkView();
-          clearRelinkOffer();
-          if (offer)
-            announce(
-              `You left ${plural(offer.count, "link")} pointing at where ${offer.what} was; the link check lists ${offer.count === 1 ? "it" : "them"}.`,
-              { fact: "relink.left", by: "human", count: offer.count },
-            );
-          return;
-        }
-        case "revert": {
-          const r = session.revert(msg.doc);
-          send({
-            op: "version.text",
-            doc: msg.doc,
-            version: r.version,
-            text: r.text,
-            origin: "remote",
-          });
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: `Reverted v${r.version} of ${docName(msg.doc)} to the saved file.`,
-          });
-          emit("reverted", { doc: msg.doc, version: r.version, by: "human", ts: m.ts });
-          broadcastState();
-          return;
-        }
-        case "context.add": {
-          if (typeof msg.path !== "string") {
-            reply(ws, { op: "error", message: "context.add takes { path }: a full path, as text" });
-            return;
-          }
-          const added = addPaths([surfacePath(msg.path)]);
-          // The asker learns it landed, so one waiting on it (a dialog) can go on.
-          reply(ws, { op: "context.added", ids: added.map((a) => a.entry.id) });
-          return;
-        }
-        case "reveal": {
-          const target = revealPath(surfacePath(msg.path));
-          emit("system", { fact: "reveal", by: "human", path: target, text: `Revealed ${target}` });
-          return;
-        }
-        case "reveal.version": {
-          // The daemon resolves it, so the surface never names a path outside
-          // what the session already owns.
-          const target = revealPath(session.readVersion(msg.doc, msg.version).path);
-          emit("system", { fact: "reveal", by: "human", path: target, text: `Revealed ${target}` });
-          return;
-        }
-        case "pick":
-          if (!(PICK_WANTS as readonly unknown[]).includes(msg.want)) {
-            reply(ws, {
-              op: "error",
-              message: `pick takes want ${PICK_WANTS.join(", ")}: ${JSON.stringify(msg.want)} is none of them, and no dialog was opened`,
-              choices: [...PICK_WANTS],
-            });
-            return;
-          }
-          void openPicker(ws, msg.want, rid);
-          return;
-        case "context.remove":
-          session.removeContext(msg.id);
-          syncWatchers();
-          broadcastState();
-          // The thumbnails of the images it showed are no longer worth keeping.
-          pruneImageThumbs();
-          return;
-        case "read":
-          reply(ws, {
-            op: "version.text",
-            doc: msg.doc,
-            version: msg.version,
-            text: session.readVersion(msg.doc, msg.version).text,
-            origin: "load",
-          });
-          return;
-        case "diff":
-          reply(ws, {
-            op: "diff",
-            ...session.compare({
-              doc: msg.doc,
-              against: msg.against,
-              ...(msg.pick ? { pick: true } : {}),
-            }),
-          });
-          return;
-        case "merge": {
-          const r = session.merge({ doc: msg.doc, against: msg.against, hunks: msg.hunks });
-          // The buffer the human is looking at must be told: the merge wrote the
-          // active version's file, and the editor's text is now behind it.
-          send({
-            op: "version.text",
-            doc: r.slug,
-            version: r.version,
-            text: r.text,
-            origin: "remote",
-          });
-          const m = session.addMessage({
-            from: "system",
-            type: "info",
-            text: `Took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(msg.against, session.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`,
-          });
-          emit("merged", {
-            doc: r.slug,
-            version: r.version,
-            against: msg.against,
-            hunks: msg.hunks,
-            by: "human",
-            ts: m.ts,
-          });
-          broadcastState();
-          return;
-        }
-        case "prefs.set": {
-          // The image import settings are among them, checked here; the agent
-          // reads them with `image-settings` when it needs them.
-          setPrefs({ [msg.key]: msg.value });
-          return;
-        }
-        case "close":
-          // The page already asked the human to confirm. Same teardown as the
-          // CLI's close, and the agent's tail hears `closed` with `by: "human"`.
-          resolveDone({ code: 0, reason: "close", by: "human" });
-          return;
-        case "search":
-          reply(ws, { op: "search.results", ...session.search(msg) });
-          return;
-        case "link.targets":
-          reply(ws, { op: "link.targets", ...session.linkTargets(msg.doc) });
-          return;
-        case "link.headings":
-          reply(ws, { op: "link.headings", ...session.linkHeadings(msg.doc, msg.path) });
-          return;
-        case "link.embeds": {
-          const targets: unknown = msg.targets;
-          if (!Array.isArray(targets) || !targets.every((t) => typeof t === "string"))
-            throw new SessionError("link.embeds: targets must be a list of strings", 400);
-          reply(ws, {
-            op: "link.embeds",
-            doc: msg.doc,
-            embeds: session.embeds(msg.doc, targets),
-          });
-          return;
-        }
-        case "link.drop": {
-          const paths: unknown = msg.paths;
-          if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string"))
-            throw new SessionError("link.drop: paths must be a list of strings", 400);
-          reply(ws, { op: "link.drop", doc: msg.doc, links: session.droppedLinks(msg.doc, paths) });
-          return;
-        }
-        case "link.backlinks":
-          reply(ws, { op: "link.backlinks", ...session.backlinks(msg.doc) });
-          return;
-        case "profile":
-          reply(ws, { op: "profile", ...session.documentProfile(msg.doc) });
-          return;
-        case "link.check":
-          reply(ws, { op: "link.check", ...session.linkCheck() });
-          return;
-        case "link.graph": {
-          const { op: _op, ...opts } = msg;
-          reply(ws, { op: "link.graph", ...session.linkGraph(graphOptions(opts)) });
-          return;
-        }
-        case "fs.list": {
-          try {
-            reply(ws, { op: "fs.list", path: msg.path, entries: listDir(expandHome(msg.path)) });
-          } catch (e) {
-            reply(ws, { op: "fs.list", path: msg.path, entries: [], error: messageOf(e) });
-          }
-          return;
-        }
-        case "fs.same":
-          void answerSame(ws, msg as unknown as Record<string, unknown>, rid);
-          return;
-        default: {
-          // Named, with what would have been accepted, like `/cmd` does: a frame
-          // the daemon does not know must not vanish without a word.
-          const op = (msg as { op?: unknown }).op;
-          reply(ws, {
-            op: "error",
-            message:
-              typeof op === "string"
-                ? `unrecognised op ${JSON.stringify(op)}: nothing was applied`
-                : "a frame needs an op: nothing was applied",
-            choices: [...CLIENT_OPS, ...verbs.keys()],
-          });
-        }
-      }
-    };
-
-    /** An app's own op, from either side; `null` when the name is not one of its verbs. */
-    const callVerb = async (
-      name: string,
-      args: Record<string, unknown>,
-      call: VerbCall,
-    ): Promise<{ result: unknown } | null> => {
-      const handler = verbs.get(name);
-      if (!handler) return null;
-      return { result: await handler(ctx, args, call) };
-    };
-
-    /**
-     * `show`: the agent points the human's view at a change or a passage. Checked
-     * first and moved second, so a hunk or a quote that is not there moves
-     * nothing. The document becomes the open one, every surface is told where to
-     * scroll, and the chat says so: a view that moves on its own must say why.
-     */
-    const showForAgent = (cmd: Extract<AgentCmd, { op: "show" }>): Record<string, unknown> => {
-      const byHunk = cmd.hunk !== undefined;
-      const byQuote = typeof cmd.quote === "string" && cmd.quote !== "";
-      const byHeading = typeof cmd.heading === "string" && cmd.heading.trim() !== "";
-      if ([byHunk, byQuote, byHeading].filter(Boolean).length !== 1)
-        throw new SessionError(
-          "show needs one of hunk (a change), quote (a passage) or heading (a heading)",
-          400,
-        );
-      /** The heading named in `text`, or a 404 naming the nearest one. */
-      const headingIn = (text: string, where: string) => {
-        const hs = headingsOf(text);
-        const m = findHeading(hs, cmd.heading as string);
-        if (m) return m;
-        const near = nearestHeading(hs, cmd.heading as string);
-        throw new SessionError(
-          `${where} has no heading "${cmd.heading}"${
-            near ? `; the nearest is "${headingPlainText(near.text)}"` : ""
-          }`,
-          404,
-          hs.map((h) => headingPlainText(h.text)),
-        );
-      };
-      if (byHunk && (!Number.isInteger(cmd.hunk) || (cmd.hunk as number) < 1))
-        throw new SessionError(`show: ${String(cmd.hunk)} is not a hunk id`, 400);
-      // A path the session does not hold yet is checked before it is opened, so a
-      // target that is not there leaves the session as it was. Not held, it has
-      // no versions but the copy of its file that opening makes, so it has no
-      // change to show; a passage is looked for in the file itself. Then it is
-      // opened the way `version-new` opens one, under the same admission rule;
-      // the human's view moves only below.
-      if (cmd.doc && isAbsolute(cmd.doc) && !session.findDoc(cmd.doc)) {
-        if (byHunk)
-          throw new SessionError(
-            `${basename(cmd.doc)} is not open in this session, so it has no changes to show`,
-            404,
-            undefined,
-            "run: version-new --doc <path>, write the version, then diff and show",
-          );
-        let onDisk: string;
-        try {
-          onDisk = readFileSync(cmd.doc, "utf8");
-        } catch {
-          throw new SessionError(`no document at ${cmd.doc}`, 404);
-        }
-        if (byHeading) headingIn(onDisk, basename(cmd.doc));
-        else if (!onDisk.includes(cmd.quote as string))
-          throw new SessionError(
-            `${basename(cmd.doc)} does not contain that text: quote it exactly as it appears`,
-            404,
-          );
-        const o = session.openPath(cmd.doc, { focus: false });
-        syncWatchers();
-        if (o.created)
-          emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
-      }
-      const key = cmd.doc ?? session.openDocSlug;
-      if (!key) throw new SessionError("no document is open: name one with --doc", 409);
-      const d = session.doc(slugOf(key), { takesPath: true });
-
-      let target: ShowTarget;
-      let said: string;
-      let answer: Record<string, unknown>;
-      if (byHunk) {
-        const against = cmd.against ?? "original";
-        const p = session.compare({ doc: d.slug, against });
-        const hunks = p.diff.hunks;
-        const i = hunks.findIndex((h) => h.id === cmd.hunk);
-        const side = sideName(against, d.name);
-        if (i === -1)
-          throw new SessionError(
-            hunks.length === 0
-              ? `v${d.active} of ${d.slug} has no changes against ${side}`
-              : `v${d.active} of ${d.slug} has no hunk ${cmd.hunk} against ${side}: run diff again for the ids`,
-            404,
-            hunks.map((h) => String(h.id)),
-          );
-        const h = hunks[i] as DiffHunk;
-        target = { doc: d.slug, version: d.active, hunk: h.id, against };
-        said = `Agent is showing you change ${i + 1} of ${hunks.length} in ${docName(d.slug)}, v${d.active} compared with ${side}.`;
-        answer = { hunk: h.id, of: hunks.length, against, line: h.aFrom + 1 };
-      } else if (byHeading) {
-        // A heading is pointed at as its whole line: the passage path the
-        // surface already marks without selecting or taking focus.
-        const text = session.readVersion(d.slug, d.active).text;
-        const m = headingIn(text, `v${d.active} of ${d.slug}`);
-        const { from, to } = lineRange(text, m.heading.line);
-        const quote = text.slice(from, to);
-        const name = headingPlainText(m.heading.text);
-        target = { doc: d.slug, version: d.active, from, to, quote };
-        said = `Agent is showing you the heading "${quoteLabel(name)}" in ${docName(d.slug)}.`;
-        answer = {
-          heading: name,
-          from,
-          to,
-          line: m.heading.line,
-          ...(m.ambiguous ? { ambiguous: true } : {}),
-        };
-      } else {
-        const quote = cmd.quote as string;
-        const text = session.readVersion(d.slug, d.active).text;
-        const at = text.indexOf(quote);
-        if (at === -1)
-          throw new SessionError(
-            `v${d.active} of ${d.slug} does not contain that text: quote it exactly as it appears`,
-            404,
-          );
-        target = { doc: d.slug, version: d.active, from: at, to: at + quote.length, quote };
-        said = `Agent is showing you "${quoteLabel(quote)}" in ${docName(d.slug)}.`;
-        answer = { quote, from: at, to: at + quote.length, line: linesOf(text, at, at + 1).from };
-      }
-
-      if (session.openDocSlug !== d.slug) {
-        session.openSlug(d.slug);
-        broadcastState();
-      }
-      send({ op: "show", ...target });
-      line(said);
-      // How many pages were told: none means nobody saw it, and the agent should
-      // say so in words instead.
-      return { doc: d.slug, version: d.active, ...answer, surfaces: core.sockets().size };
-    };
-
-    // --- agent commands (POST /cmd) -----------------------------------------------
-    const handleAgentCmd = async (cmd: AgentCmd): Promise<Record<string, unknown>> => {
-      if (isStructureOp(cmd)) return structure.structure(anchorSurfacePaths(cmd), "agent");
-      switch (cmd.op) {
-        case "doctor": {
-          const list = session.checkup();
-          return { findings: list, count: list.length };
-        }
-        case "search":
-          return { ...session.search(cmd) };
-        case "backlinks": {
-          const edge = edgeKinds(cmd.edge, "backlinks");
-          return { ...session.backlinks(cmd.doc, edge ? { edge } : {}) };
-        }
-        case "link.check": {
-          const edge = edgeKinds(cmd.edge, "link-check");
-          return { ...session.linkCheck(edge ? { edge } : {}) };
-        }
-        case "graph": {
-          const { op: _op, ...opts } = cmd;
-          return { ...session.linkGraph(graphOptions(opts)) };
-        }
-        case "profiles":
-          return { ...session.profiles() };
-        case "profile":
-          return { ...session.documentProfile(cmd.doc) };
-        case "profile.check":
-          return { ...session.profileCheck() };
-        case "relations":
-          return { ...session.relations() };
-        case "image.settings": {
-          // The app's image import settings: read, or set the ones given. The
-          // user's preference, so a change by the agent is said in the chat.
-          const given: Record<string, string> = {};
-          for (const [field, key] of Object.entries(IMAGE_PREF_KEYS)) {
-            const v = cmd[field as keyof typeof IMAGE_PREF_KEYS];
-            if (v !== undefined) given[key] = String(v).trim();
-          }
-          const before = readImageImportSettings(readPrefs());
-          // Refused whole, before anything is written, when any value is bad.
-          if (Object.keys(given).length > 0) setPrefs(given);
-          const settings = readImageImportSettings(readPrefs());
-          const changed = JSON.stringify(before) !== JSON.stringify(settings);
-          if (changed) {
-            // Each change named, so one the summary does not show (a quality
-            // while the format is kept) is still said.
-            const what = [
-              ...(before.format !== settings.format
-                ? [settings.format === "webp" ? "convert to WebP" : "keep the format they come in"]
-                : []),
-              ...(before.quality !== settings.quality ? [`quality ${settings.quality}`] : []),
-              ...(before.maxSide !== settings.maxSide
-                ? [
-                    settings.maxSide === null
-                      ? "no limit on size"
-                      : `longest side ${settings.maxSide} px`,
-                  ]
-                : []),
-            ];
-            line(
-              `Agent changed the image import settings: ${what.join(", ")}. Images brought in are now ${describeImageImport(settings)}.`,
-            );
-          }
-          return { settings, summary: describeImageImport(settings), changed, file: prefsFile };
-        }
-        case "image.describe": {
-          const source = cmd.source ?? "user";
-          if (!(IMAGE_SOURCES as readonly string[]).includes(source))
-            throw new SessionError(
-              `describe-image: --source must be one of ${IMAGE_SOURCES.join(", ")}`,
-              400,
-              [...IMAGE_SOURCES],
-            );
-          const made = session.describeImage(cmd.image, source);
-          syncWatchers();
-          // Undone like any creation: the empty description is the session's own.
-          // On the one undo stack, as every structure act is, the agent's
-          // included (`new-doc`, `rename`, `move`). Its undo sends the
-          // description to the Trash only while it is still the skeleton.
-          history.did({
-            label: `created ${basename(made.path)}`,
-            inverse: { kind: "delete", path: made.path, dir: false, unchanged: made.hash },
-          });
-          announce(
-            `Agent started a description of ${session.display(made.image)}, in ${session.display(made.path)}.`,
-            { fact: "image.describe", by: "agent", path: made.path, image: made.image },
-          );
-          const o = session.openPath(made.path, { focus: false });
-          if (o.created)
-            emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
-          const label = cmd.label ?? "Description";
-          const v = session.newVersion({ doc: o.slug, label, by: "agent" });
-          line(
-            `Agent created v${v.version.n} of ${docName(v.slug)} from v${v.version.fromVersion}: ${label}.`,
-          );
-          emit("version.created", {
-            doc: v.slug,
-            version: v.version.n,
-            fromVersion: v.version.fromVersion,
-            label,
-            by: "agent",
-            path: v.version.path,
-          });
-          broadcastState();
-          return {
-            image: made.image,
-            sidecar: made.path,
-            doc: v.slug,
-            version: v.version.n,
-            from: v.version.fromVersion,
-            path: v.version.path,
-          };
-        }
-        case "reveal": {
-          const target = revealPath(cmd.path);
-          emit("system", { fact: "reveal", by: "agent", path: target, text: `Revealed ${target}` });
-          return { path: target, revealed: true };
-        }
-        case "version.delete": {
-          await mayDeleteVersion(cmd.doc, cmd.version, "agent");
-          const r = session.deleteVersion({ doc: cmd.doc, version: cmd.version });
-          await afterDelete(r.slug, r.version, "agent");
-          line(
-            `Agent deleted v${r.version} of ${docName(r.slug)}${r.label ? `: ${r.label}` : ""}.`,
-          );
-          emit("version.deleted", { doc: r.slug, version: r.version, by: "agent" });
-          return { doc: r.slug, version: r.version, remaining: r.remaining };
-        }
-        case "note.add": {
-          const r = session.addNote({
-            doc: cmd.doc,
-            body: cmd.body,
-            by: "agent",
-            quote: cmd.quote,
-          });
-          line(`Agent noted "${quoteLabel(r.note.quote)}" on ${docName(r.slug)}.`);
-          // The agent's own acts on notes stay on the log and off its tail: it
-          // knows what it just did, and its reply already says it.
-          emit("note.added", { doc: r.slug, note: r.note.id, by: "agent" }, { wake: false });
-          return { doc: r.slug, note: r.note.id, quote: r.note.quote };
-        }
-        case "notes": {
-          const r = session.notesOf({ doc: cmd.doc, ...(cmd.all ? { all: true } : {}) });
-          return { doc: r.slug, notes: r.notes };
-        }
-        case "note.reply": {
-          // The agent's answer to a note: a message about it, shown with the
-          // note. It answers this note's wait and the chat's, no other note's.
-          const r = session.replyToNote({ doc: cmd.doc, id: cmd.id, text: cmd.body });
-          broadcastState();
-          return { id: r.message.id, doc: r.slug, note: r.note.id };
-        }
-        case "note.edit": {
-          // Only the agent's own note: the session refuses one in the human's
-          // words, naming `note-reply`. A rewrite answers the note
-          // (`notesWaiting`): an act on this note, seen on this note.
-          const r = session.editNote({ doc: cmd.doc, id: cmd.id, body: cmd.body, by: "agent" });
-          if (!r.changed)
-            return { doc: r.slug, note: r.note.id, body: r.note.body, unchanged: true };
-          line(`Agent rewrote a note on ${docName(r.slug)}: "${quoteLabel(r.note.quote)}".`);
-          emit(
-            "system",
-            { fact: "note.edited", doc: r.slug, note: r.note.id, by: "agent" },
-            { wake: false },
-          );
-          return { doc: r.slug, note: r.note.id, body: r.note.body };
-        }
-        case "note.resolve": {
-          const r = session.resolveNote({
-            doc: cmd.doc,
-            id: cmd.id,
-            resolved: cmd.resolved,
-            by: "agent",
-          });
-          line(
-            `Agent ${cmd.resolved ? "resolved" : "reopened"} a note on ${docName(r.slug)}: "${quoteLabel(r.note.quote)}".`,
-          );
-          emit(
-            "note.resolved",
-            { doc: r.slug, note: r.note.id, by: "agent", resolved: r.note.resolved },
-            { wake: false },
-          );
-          return { doc: r.slug, note: r.note.id, resolved: r.note.resolved };
-        }
-        case "working": {
-          // The snooze. It does not post to the chat: an agent saying "still
-          // working" in the conversation is a reply, and it can do that with
-          // `say`. This is the quieter thing, for when there is nothing to
-          // report yet but the alarm should stop.
-          const ms = cmd.seconds !== undefined ? cmd.seconds * 1000 : DEFAULT_SNOOZE_MS;
-          const acknowledgedUntil = Date.now() + Math.max(0, ms);
-          messages.snooze(acknowledgedUntil);
-          // Whatever is pending is acknowledged, so it is never nudged again.
-          const w = waitingOn(session.messages(), Date.now(), {
-            acknowledgedUntil,
-            stallMs: opts.stallMs,
-          });
-          if (w) messages.nudge(w.messageId);
-          broadcastState();
-          return {
-            until: new Date(acknowledgedUntil).toISOString(),
-            seconds: Math.round(Math.max(0, ms) / 1000),
-            ...(w ? { waiting: w.messageId } : {}),
-          };
-        }
-        case "task.create": {
-          // A task the agent creates is announced as a chat message from the
-          // agent and keeps that message's id, so the two stay one thing: the
-          // conversation reads as a narrative and the list reads as state. The
-          // agent is starting it, so it is `running` from the first moment.
-          const title = cmd.title.trim();
-          if (!title) throw new SessionError("a task needs to say what the work is", 400);
-          // Checked before the announcement is posted, so a refusal leaves no
-          // orphan line in the chat.
-          if (cmd.parent) session.task(cmd.parent);
-          const m = session.addMessage({ from: "agent", type: "message", text: title });
-          const t = engine.create({
-            title,
-            by: "agent",
-            status: "running",
-            messageId: m.id,
-            ...(cmd.detail ? { detail: cmd.detail } : {}),
-            ...(cmd.parent ? { parent: cmd.parent } : {}),
-          });
-          return { task: t.id, title: t.title, status: t.status, message_id: m.id };
-        }
-        case "task.status": {
-          const t = engine.setDetail(cmd.id, cmd.detail, "agent");
-          return { task: t.id, status: t.status, detail: t.detail };
-        }
-        case "task.done": {
-          const r = engine.finish(
-            cmd.id,
-            cmd.failed ? "failed" : "done",
-            cmd.failed ? { detail: cmd.outcome } : { outcome: cmd.outcome },
-            "agent",
-          );
-          return { task: r.task.id, status: r.task.status, already: r.already };
-        }
-        case "task.cancel": {
-          const r = engine.cancel(cmd.id, "agent");
-          return { task: r.task.id, status: r.task.status, already: r.already };
-        }
-        case "diff": {
-          const p = session.compare({ doc: cmd.doc, against: cmd.against });
-          return {
-            doc: p.doc,
-            active: p.active,
-            against: p.against,
-            same: p.diff.same,
-            coarse: p.diff.coarse,
-            hunks: p.diff.hunks,
-            unified: unified(p.diff, {
-              from: `v${p.active}`,
-              to: sideName(p.against, session.doc(p.doc).name),
-              ...(cmd.context === undefined ? {} : { context: cmd.context }),
-            }),
-          };
-        }
-        case "merge": {
-          const r = session.merge({
-            doc: cmd.doc,
-            against: cmd.against,
-            hunks: cmd.hunks,
-            json: "refuse",
-          });
-          send({
-            op: "version.text",
-            doc: r.slug,
-            version: r.version,
-            text: r.text,
-            origin: "remote",
-          });
-          line(
-            `Agent took ${r.applied} change${r.applied === 1 ? "" : "s"} from ${sideName(cmd.against, session.doc(r.slug).name)} into v${r.version} of ${docName(r.slug)}.`,
-          );
-          emit("merged", {
-            doc: r.slug,
-            version: r.version,
-            against: cmd.against,
-            hunks: cmd.hunks,
-            by: "agent",
-          });
-          return { doc: r.slug, version: r.version, applied: r.applied };
-        }
-        case "show":
-          return showForAgent(cmd);
-        case "context.add": {
-          const added = addPaths(cmd.paths);
-          return { entries: added.map((a) => ({ ...a.entry, added: a.added })) };
-        }
-        case "version.new": {
-          // The agent may name a doc the human has not opened, by absolute path
-          // (the CLI resolves it against its own cwd); it is opened implicitly
-          // under the same admission rule as the surface's `open` (a
-          // document-type file inside a context entry) without moving the human's
-          // open document.
-          if (cmd.doc && isAbsolute(cmd.doc) && !session.findDoc(cmd.doc)) {
-            const o = session.openPath(cmd.doc, { focus: false });
-            syncWatchers();
-            if (o.created)
-              emit("doc.opened", { doc: o.slug, path: session.activePath(o.slug), by: "agent" });
-          }
-          if (cmd.body !== undefined && typeof cmd.body !== "string")
-            throw new SessionError("version.new: body must be text", 400);
-          const r = session.newVersion({
-            doc: cmd.doc,
-            from: cmd.from,
-            label: cmd.label,
-            ...(cmd.body !== undefined ? { body: cmd.body } : {}),
-            by: "agent",
-          });
-          line(
-            `Agent created v${r.version.n} of ${docName(r.slug)} from v${r.version.fromVersion}${cmd.label ? `: ${cmd.label}` : ""}.`,
-          );
-          // Written in the same act, so no file event carries it: say here what
-          // the watcher says of a JSON version that does not parse.
-          if (cmd.body !== undefined) tellInvalidJson(r.slug, r.version.n);
-          emit("version.created", {
-            doc: r.slug,
-            version: r.version.n,
-            fromVersion: r.version.fromVersion,
-            ...(cmd.label ? { label: cmd.label } : {}),
-            by: "agent",
-            path: r.version.path,
-          });
-          return {
-            doc: r.slug,
-            version: r.version.n,
-            from: r.version.fromVersion,
-            path: r.version.path,
-            written: cmd.body !== undefined,
-          };
-        }
-        case "say": {
-          // Only what an agent's message may point at: a note. The rest of
-          // `MessageAbout` is the human's (`refs`, `docs`, a subject and a
-          // passage are what the human pointed at), so it is dropped, not
-          // stored as sent, and so is any other key sent (the retired
-          // `entryIds` among them).
-          const raw = cmd.about as Partial<MessageAbout> | null | undefined;
-          const noteId = typeof raw?.noteId === "string" && raw.noteId ? raw.noteId : undefined;
-          const about: Pick<MessageAbout, "noteId"> | undefined = noteId ? { noteId } : undefined;
-          const { via, advice } = viaOf(cmd.via, "agent");
-          const m = session.addMessage({
-            from: "agent",
-            type: "message",
-            text: cmd.text,
-            ...(about ? { about } : {}),
-            ...(via ? { via } : {}),
-          });
-          broadcastState();
-          // Stored as sent; one outside the list is answered, not refused.
-          return { id: m.id, ...(advice.length > 0 ? { warning: advice.join(" ") } : {}) };
-        }
-        case "activate":
-          return activate(cmd.doc, cmd.version, "agent");
-        case "relink":
-          return relink("agent");
-        case "close":
-          resolveDone({ code: 0, reason: "close", by: "agent" });
-          return {};
-        default:
-          throw new SessionError(
-            `unrecognised command ${JSON.stringify((cmd as { op?: unknown }).op)}: nothing was applied`,
-            400,
-            [
-              "context.add",
-              "version.new",
-              "say",
-              "activate",
-              "close",
-              "doctor",
-              "search",
-              "backlinks",
-              "link.check",
-              "graph",
-              "profiles",
-              "profile",
-              "profile.check",
-              "relations",
-              "image.describe",
-              "image.settings",
-              "reveal",
-              ...STRUCTURE_OPS,
-              ...verbs.keys(),
-            ],
-          );
-      }
-    };
-
-    const refusal = (e: unknown): Response => {
-      if (e instanceof SessionError)
-        return Response.json(
-          {
-            ok: false,
-            error: e.message,
-            ...(e.choices ? { choices: e.choices } : {}),
-            ...(e.hint ? { hint: e.hint } : {}),
-            ...(e instanceof ImageTakenError ? { name: e.takenName } : {}),
-          },
-          { status: e.status },
-        );
-      if (e instanceof PathError)
-        return Response.json({ ok: false, error: e.message }, { status: 404 });
-      return Response.json({ ok: false, error: String(e) }, { status: 500 });
-    };
-
-    const eventsResponse = (req: Request, url: URL): Response => {
-      touch();
-      const agent = url.searchParams.get(AGENT_TAIL_PARAM) === "1";
-      const once = url.searchParams.get(AGENT_ONCE_PARAM) === "1";
-      const all = url.searchParams.get(AGENT_ALL_PARAM) === "1";
-      const since = Number.parseInt(url.searchParams.get("since") ?? "-1", 10);
-      // Whether this stream sent a frame: a `--once` that did woke the agent. Not
-      // the log's cursor, which quiet frames the agent was never sent also move.
-      let sent = false;
-      return sseResponse({
-        log,
-        since,
-        heartbeatMs: SSE_HEARTBEAT_MS,
-        clients: sseClients,
-        signal: req.signal,
-        // ⛔ ONLY THE AGENT'S TAIL IS FILTERED. A quiet event is still on the log
-        // and every other reader is sent it. The agent's cursor stays at the
-        // last frame it was sent, so a re-arm's `--since` replays the quiet
-        // frames after it and they are filtered again: nothing lost, nothing doubled.
-        filter: (frame) => {
-          const pass = !agent || all || !(QUIET in frame);
-          if (pass) sent = true;
-          return pass;
-        },
-        onOpen: () => {
-          touch();
-          if (agent) agentTailOpened();
-        },
-        onClose: () => {
-          touch();
-          // A `--once` that closes having been sent a frame: the agent was woken,
-          // and is at work.
-          if (agent) agentTailClosed(once && sent);
-        },
-      });
-    };
-
-    // --- serve ------------------------------------------------------------------
-    const distDir = opts.surface?.distDir;
-    const server = Bun.serve({
-      port: opts.port ?? 0,
-      hostname: "127.0.0.1",
-      routes,
-      idleTimeout: IDLE_TIMEOUT_SEC,
-      development: { hmr: mode === "dev" && devIndex !== undefined },
-      async fetch(req, srv) {
-        // Refused on the request, not on a list of paths: no inventory of
-        // "dangerous routes" can go stale.
-        {
-          const refused = refuseForeignOrigin(req, srv.port, srv.hostname);
-          if (refused) return refused;
-        }
-        const url = new URL(req.url);
-        const path = url.pathname;
-        if (path === "/ws")
-          return srv.upgrade(req) ? undefined : new Response("upgrade required", { status: 426 });
-        if (req.method === "GET" && path === "/state") {
-          touch();
-          const state = viewState();
-          const full = url.searchParams.get("full") === "1";
-          return Response.json({
-            ...state,
-            chat: full ? state.chat : state.chat.slice(-10),
-            chatTotal: state.chat.length,
-            active: activeOf(),
-            cursor: log.cursor(),
-            epoch: log.epoch,
-          });
-        }
-        if (req.method === "GET" && path === "/events") return eventsResponse(req, url);
-        if (req.method === "GET" && path === "/fs/version") {
-          touch();
-          try {
-            return Response.json(
-              session.readVersion(
-                url.searchParams.get("doc") ?? "",
-                Number.parseInt(url.searchParams.get("v") ?? "", 10),
-              ),
-            );
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        if (req.method === "GET" && path === "/fs/list") {
-          touch();
-          try {
-            return Response.json({
-              entries: listDir(expandHome(url.searchParams.get("path") ?? "~")),
-            });
-          } catch (e) {
-            return Response.json({ ok: false, error: messageOf(e) }, { status: 404 });
-          }
-        }
-        // Images: the bytes of an image the tree shows, a cached thumbnail of
-        // one, and a dropped image coming in. `imageFile` is the guard.
-        if (req.method === "GET" && (path === "/fs/file" || path === "/fs/thumb")) {
-          touch();
-          if (crossSite(req)) return imageRefusal(403, "images are served to this app's own page");
-          const w = Number(url.searchParams.get("w") ?? THUMB_WIDTHS[0]);
-          const width = THUMB_WIDTHS.find((x) => x === w);
-          if (path === "/fs/thumb" && width === undefined)
-            return imageRefusal(400, `a thumbnail is ${THUMB_WIDTHS.join(" or ")} pixels wide`);
-          try {
-            // The guard opens the file once; every byte below comes from `f.fd`.
-            const f = session.imageFile(url.searchParams.get("path") ?? "");
-            const original = { fd: f.fd, size: f.size };
-            if (path === "/fs/file" || width === undefined)
-              return imageResponse(req, original, f.type, f.stamp);
-            try {
-              const out = await thumbnail(
-                session.dir,
-                () => {
-                  if (f.size > THUMB_SOURCE_MAX_BYTES)
-                    throw new ImageError("the image is too large to preview", "too-large");
-                  return readAllFd(f.fd, f.size);
-                },
-                f.stamp,
-                width,
-              );
-              closeSync(f.fd);
-              return imageResponse(req, { path: out }, "image/webp", `${f.stamp}-${width}`);
-            } catch {
-              // A machine that cannot decode it (an AVIF without an AV1
-              // decoder): the original stands in, which the browser may read.
-              return imageResponse(req, original, f.type, f.stamp);
-            }
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        if (req.method === "POST" && path === "/fs/image") {
-          touch();
-          if (crossSite(req)) return imageRefusal(403, "images come in from this app's own page");
-          try {
-            const q = url.searchParams;
-            const onTaken = q.get("onTaken") ?? "ask";
-            if (onTaken !== "ask" && onTaken !== "keep-both" && onTaken !== "replace")
-              throw new SessionError(`onTaken is ask, keep-both or replace, not ${onTaken}`, 400, [
-                "ask",
-                "keep-both",
-                "replace",
-              ]);
-            const dir = q.get("dir");
-            const doc = q.get("doc");
-            const how = q.get("how") ?? "drop";
-            if (how !== "paste" && how !== "drop")
-              throw new SessionError(`how is paste or drop, not ${how}`, 400, ["paste", "drop"]);
-            const tooLarge = () =>
-              new SessionError(
-                `that file is larger than ${IMAGE_MAX_BYTES / 1024 / 1024} MB: not brought in`,
-                400,
-              );
-            const declared = Number(req.headers.get("content-length") ?? 0);
-            if (declared > IMAGE_MAX_BYTES) throw tooLarge();
-            // Counted as it streams in: a chunked body with no length stops at the cap.
-            const bytes = await readCapped(req.body, IMAGE_MAX_BYTES);
-            if (!bytes) throw tooLarge();
-            // A body that ended before its declared length is a cut-off upload:
-            // written as it stands it would be a broken file under a good name.
-            // Bun aborts the read when the connection closes early (the catch
-            // below refuses it); this holds should a body ever end short instead.
-            if (req.headers.has("content-length") && bytes.byteLength < declared)
-              throw new SessionError(
-                `the upload ended after ${bytes.byteLength} of ${declared} bytes: not brought in`,
-                400,
-              );
-            // Onto a bundle's view (a board): into its own `assets/`.
-            const bundle = q.get("bundle");
-            if (bundle)
-              return Response.json({
-                ok: true,
-                ...(await imageIntoBundle(surfacePath(bundle), q.get("name") ?? "", bytes, how)),
-              });
-            // Into a document's editor: beside the document, never asked about.
-            if (doc)
-              return Response.json({
-                ok: true,
-                ...(await imageBeside(surfacePath(doc), q.get("name") ?? "", bytes, how)),
-              });
-            const r = await imageIn(q.get("name") ?? "", bytes, {
-              ...(dir ? { dir: surfacePath(dir) } : {}),
-              onTaken,
-            });
-            return Response.json({ ok: true, ...r });
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        if (req.method === "POST" && path === "/cmd") {
-          let body: unknown;
-          try {
-            body = await req.json();
-          } catch {
-            return Response.json({ ok: false, error: "bad json" }, { status: 400 });
-          }
-          touch();
-          // Only the agent's CLI posts here: a call is the agent at work, unless
-          // the CLI says it is its own bookkeeping (`open` adding its paths).
-          if (req.headers.get(NOT_PRESENCE_HEADER) !== "1") holdAgent(presence.agentGraceMs());
-          if (body === null || typeof body !== "object" || Array.isArray(body))
-            return Response.json(
-              { ok: false, error: 'a command must be a JSON object, with its "op"' },
-              { status: 400 },
-            );
-          try {
-            const cmd = body as Record<string, unknown> & { op?: string };
-            const hit = typeof cmd.op === "string" ? verbs.has(cmd.op) : false;
-            if (hit) {
-              const r = await callVerb(cmd.op as string, cmd, { from: "agent", reply: () => {} });
-              const result = r?.result;
-              return Response.json({
-                ok: true,
-                ...(result && typeof result === "object" ? (result as object) : {}),
-              });
-            }
-            refuseMissingDir(cmd);
-            checkAgentCmd(cmd);
-            beforeKitAct(cmd.op);
-            return Response.json({ ok: true, ...(await handleAgentCmd(body as AgentCmd)) });
-          } catch (e) {
-            return refusal(e);
-          }
-        }
-        const custom = await opts.http?.(req, url, ctx);
-        if (custom) return custom;
-        if (mode === "release" && distDir) {
-          const asset = serveFromDist(distDir, path === "/" ? "index.html" : path.slice(1));
-          if (asset) return asset;
-        }
-        return Response.json({ error: "not found" }, { status: 404 });
-      },
-      websocket: {
-        open(ws) {
-          core.addSocket(ws);
-          touch();
-          // A new connection (a reconnect too) is a new key in `viewSent`, so
-          // its first frame carries the app's view whole.
-          const state = viewState();
-          sendState(ws, state, opts.appState ? JSON.stringify(state.appState) : null, {});
-        },
-        async message(ws, raw) {
-          touch();
-          let msg: ClientOp;
-          let rid: string | number | undefined;
-          try {
-            msg = JSON.parse(
-              typeof raw === "string" ? raw : new TextDecoder().decode(raw),
-            ) as ClientOp;
-          } catch (e) {
-            process.stderr.write(`${app.name}: bad json from browser: ${e}\n`);
-            return;
-          }
-          const idOf = (msg as { rid?: unknown } | null)?.rid;
-          rid = typeof idOf === "string" || typeof idOf === "number" ? idOf : undefined;
-          // An edit is the daemon's to answer from here, taken or refused (an
-          // app's `beforeKitAct`, a non-active version): the stamp on what this
-          // surface is sent next (`relayEdit`). Set before anything can refuse
-          // it, or the surface would wait on it, passing over every relay.
-          if (rid !== undefined && (msg as { op?: unknown } | null)?.op === "edit")
-            saving.markEditTaken(ws, rid);
-          try {
-            const name = (msg as { op?: unknown } | null)?.op;
-            if (typeof name === "string" && verbs.has(name)) {
-              await callVerb(name, msg as unknown as Record<string, unknown>, {
-                from: "surface",
-                surface: surfaceId(ws),
-                reply: (frame) => replyRaw(ws, frame, rid),
-              });
-              return;
-            }
-            beforeKitAct(name);
-            await handleClientOp(ws, msg, rid);
-          } catch (e) {
-            // A refusal the human caused (edit a non-active version, open a
-            // vanished file) reaches them as an error frame the surface shows: a
-            // chat-visible system line would be too loud for a keystroke.
-            replyRaw(
-              ws,
-              {
-                op: "error",
-                message: messageOf(e),
-                ...(e instanceof SessionError && e.hint ? { hint: e.hint } : {}),
-              },
-              rid,
-            );
-          }
-        },
-        close(ws) {
-          core.dropSocket(ws);
-          const id = core.surfaceIdOf(ws);
-          if (id && opts.hooks?.onSurfaceClose) {
-            try {
-              opts.hooks.onSurfaceClose(id, ctx);
-            } catch (e) {
-              process.stderr.write(`${app.name}: onSurfaceClose failed: ${messageOf(e)}\n`);
-            }
-          }
-        },
-      },
+    // --- the surface's ops, by topic (daemon/surfaceOps.ts, daemon/surfaceOps/)
+    // `handleClientOp` and the topic maps it dispatches to. Built where its
+    // code ran, after the picker: every need is built before it, so none is
+    // an arrow but `resolveDone`; building it makes no call and arms no timer.
+    const surfaceOps = createSurfaceOps({
+      core,
+      session,
+      opts,
+      app,
+      sessionId,
+      ctx,
+      engine,
+      history,
+      verbs,
+      announce,
+      revealPath,
+      docName,
+      refuseMissingDir,
+      replyRaw,
+      resolveDone: (v) => resolveDone(v),
+      messages,
+      presence,
+      prefs,
+      watching,
+      trash,
+      imagesIn,
+      saving,
+      structure,
+      linkFollow,
+      picker,
     });
+
+    // --- agent commands (POST /cmd) (daemon/agentOps.ts) --------------------------
+    // An app's verb, `show`, and every kit command. Built where its code ran:
+    // building it makes no call and arms no timer.
+    const agentOps = createAgentOps({
+      core,
+      session,
+      opts,
+      ctx,
+      verbs,
+      engine,
+      history,
+      prefsFile,
+      line,
+      announce,
+      revealPath,
+      docName,
+      resolveDone: (v) => resolveDone(v),
+      prefs,
+      messages,
+      watching,
+      imagesIn,
+      saving,
+      structure,
+      linkFollow,
+    });
+
+    // --- serve (daemon/http.ts) ----------------------------------------------------
+    // The routes and the WebSocket. Built where `Bun.serve` ran: building it
+    // binds the port, as that line did, and arms no timer.
+    const http = createHttp({
+      core,
+      session,
+      opts,
+      app,
+      mode,
+      devIndex,
+      routes,
+      ctx,
+      verbs,
+      activeOf,
+      refuseMissingDir,
+      replyRaw,
+      viewState,
+      sendState,
+      presence,
+      imagesIn,
+      saving,
+      callVerb: agentOps.callVerb,
+      handleAgentCmd: agentOps.handleAgentCmd,
+      handleClientOp: surfaceOps.handleClientOp,
+    });
+    const { server } = http;
 
     const boundPort = server.port as number;
     unwindBoot = () => {

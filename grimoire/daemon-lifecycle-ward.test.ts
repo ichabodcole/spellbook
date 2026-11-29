@@ -212,11 +212,12 @@ function daemons(): Backend[] {
   // a pointer, and clause 1 (the one whose last violation was a real bug)
   // would stop looking at Scriptorium's daemon.
   // Its code is `server.ts` and the parts the kit split moved out of it
-  // (`daemon/*.ts`): the prefs write this clause counted moved to
-  // `daemon/prefs.ts` at D3.
+  // (`daemon/**/*.ts`): the prefs write this clause counted moved to
+  // `daemon/prefs.ts` at D3, and `Bun.serve` with its `idleTimeout` to
+  // `daemon/http.ts` at D9, when the first subfolder (`surfaceOps/`) came.
   const kitDaemon = join(srcRoot, "kit", "workspace", "server.ts");
   const kitParts = join(srcRoot, "kit", "workspace", "daemon");
-  const partFiles = [...new Glob("*.ts").scanSync(kitParts)]
+  const partFiles = [...new Glob("**/*.ts").scanSync(kitParts)]
     .filter((f) => !f.endsWith(".test.ts"))
     .sort();
   out.push({

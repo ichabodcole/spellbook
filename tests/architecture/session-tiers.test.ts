@@ -471,7 +471,8 @@ describe("the session parts import only downward", () => {
 // through a sibling module at run time. Parts may import the session and its
 // parts, and nothing in `session/` imports `daemon/`. Strict from the start:
 // each step of the split adds its parts here and on the page as it builds
-// them. D1 built the first (tier 0), D2 the kernel and the views (tier 1).
+// them. D1 built the first (tier 0), D2 the kernel and the views (tier 1),
+// D9 the last (tier 5), the first in a subfolder (`surfaceOps/`).
 
 const DAEMON_DIR = join(WORKSPACE, "daemon");
 
@@ -511,6 +512,16 @@ export const DAEMON_TIERS: Record<string, number> = {
   structure: 4,
   linkFollow: 4,
   appWork: 4,
+  // Tier 5: the dispatchers and the routes, over every part (D9). Within it,
+  // one way: `surfaceOps` merges its topic maps (`surfaceOps/documents`,
+  // `surfaceOps/chats`, `surfaceOps/tree`), and `http` takes the types of
+  // `surfaceOps` and `agentOps`.
+  "surfaceOps/documents": 5,
+  "surfaceOps/chats": 5,
+  "surfaceOps/tree": 5,
+  surfaceOps: 5,
+  agentOps: 5,
+  http: 5,
 };
 
 /** The kernel: it imports no part, only tier 0. */
@@ -642,6 +653,18 @@ describe("the daemon's parts import only downward", () => {
         .map((f) => daemonPartOf(f.file)),
     );
     expect(Object.keys(DAEMON_TIERS).filter((p) => !built.has(p))).toEqual([]);
+  });
+
+  test("the walk reads the subfolders: every daemon module, surfaceOps/ among them, is in the table", () => {
+    // The rule above names a file with no tier; this holds that the walk the
+    // rule reads goes below daemon/ itself, so a module in a subfolder cannot
+    // sit outside the table unseen.
+    const walked = tree(DAEMON_DIR)
+      .filter((f) => !isTest(f.file))
+      .map((f) => daemonPartOf(f.file))
+      .sort();
+    expect(walked).toContain("surfaceOps/tree");
+    expect(walked).toEqual(Object.keys(DAEMON_TIERS).sort());
   });
 
   test("nothing in workspace/session/ imports workspace/daemon/", () => {
