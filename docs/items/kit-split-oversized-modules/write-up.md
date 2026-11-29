@@ -668,7 +668,7 @@ Cole, 2026-11-24: all eight decisions as recommended.
    [D5](../kit-split-d5/item.md), [D6](../kit-split-d6/item.md),
    [D7](../kit-split-d7/item.md), [D9](../kit-split-d9/item.md);
    [R1](../kit-split-r1/item.md); [V1](../kit-split-v1/item.md) to
-   [V4](../kit-split-v4.md); [W1](../kit-split-w1/item.md) to
+   [V4](../kit-split-v4/item.md); [W1](../kit-split-w1/item.md) to
    [W5](../kit-split-w5/item.md); [P1](../kit-split-p1/item.md) to
    [P6](../kit-split-p6/item.md); and
    [cli-yaml-off-start-path](../cli-yaml-off-start-path/item.md) for decision 6.
