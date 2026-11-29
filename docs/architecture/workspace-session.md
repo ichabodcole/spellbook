@@ -911,9 +911,10 @@ The playbook that applies these when adding behaviour or splitting a file is
   Biome count, which the step splitting the file lowers, and removes once the
   file is under 1,200. `session.ts` was frozen at 7,848, S2 lowered it to 7,210,
   S3 to 6,768, S4 to 6,700, S5 to 4,649, S6 to 4,462, S7 to 3,671, S8 to 3,386,
-  S9 to 3,189, S10 to 1,690 and S11 to 1,628 (still over 1,200 while the
-  delegates stay); `server.ts` was frozen at 4,876, D1 lowered it to 4,367, D2
-  to 4,216 and D3 to 3,918.
+  S9 to 3,189, S10 to 1,690, S11 to 1,628 and D9 to 1,468 (still over 1,200
+  while the delegates with callers stay); `server.ts` was frozen at 4,876, D1
+  lowered it to 4,367, D2 to 4,216, D3 to 3,918, D4 to 3,641, D5 to 3,361, D6 to
+  3,095 and D7 to 2,482, and D9 removed it (861, under the limit).
 - **The start path** (`src/kit/workspace/noteGuard.lazy.test.ts`, ours): the CLI
   entry loads neither `session.ts` nor `server.ts`, nor micromark or mdast; the
   daemon entry loads no `document/projection` or mdast until `loadNoteGuard`
@@ -927,31 +928,33 @@ The playbook that applies these when adding behaviour or splitting a file is
 
 ## The daemon's parts, by tier
 
-`server.ts` (`createWorkspaceDaemon` and its `boot()`) is to be split the same
-way, into `src/kit/workspace/daemon/`, in the D steps. A daemon part is a
-closure, not a class: its module exports a `create…` function that takes what it
-needs (`n`) and returns its functions and reads. Its state lives inside it as
-`let`s and maps, so only its own functions change it. `boot()` builds each part
-where its code ran before the split, or earlier when building it makes no call
-and arms no timer (D3's three parts, below), so boot runs in the order it always
-did; that is not tier order. A need built before the part is handed to it as a
-value; one built after it is handed as an arrow
-(`viewState: () => views.viewState()`, the kernel's need of the views), which is
-read only when called.
+`server.ts` (`createWorkspaceDaemon` and its `boot()`) is split the same way,
+into `src/kit/workspace/daemon/`, in the D steps (D1 to D7 and D9; there is no
+D8, since we have no auto mode or projects). A daemon part is a closure, not a
+class: its module exports a `create…` function that takes what it needs (`n`)
+and returns its functions and reads. Its state lives inside it as `let`s and
+maps, so only its own functions change it. `boot()` builds each part where its
+code ran before the split, or earlier when building it makes no call and arms no
+timer (D3's three parts, below), so boot runs in the order it always did; that
+is not tier order. A need built before the part is handed to it as a value; one
+built after it is handed as an arrow (`viewState: () => views.viewState()`, the
+kernel's need of the views), which is read only when called.
 
-| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4, tier 3 at D5, tier 4 at D6 and D7; tier 5 planned) | Story Studio's, not ours                                   |
-| ---- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| 0    | `types`, `rules`, `landings`                                                                                       | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
-| 1    | `core` (the kernel), `views`                                                                                       |                                                            |
-| 2    | `prefs`, `presence`, `messages`, `watching`                                                                        |                                                            |
-| 3    | `saving`, `trash`, `picker`                                                                                        | `asks`, `libraryLinks`                                     |
-| 4    | `imagesIn`, `structure`, `linkFollow`, `appWork`                                                                   | `adding` (ours is one function), `auto`, `projects`        |
-| 5    | `surfaceOps/documents`, `surfaceOps/chats`, `surfaceOps/tree`, `surfaceOps`, `agentOps`, `http`                    |                                                            |
+| Tier | Modules (tier 0 built at D1, tier 1 at D2, tier 2 at D3 and D4, tier 3 at D5, tier 4 at D6 and D7, tier 5 at D9) | Story Studio's, not ours                                   |
+| ---- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| 0    | `types`, `rules`, `landings`                                                                                     | `askStudio`, `navFacts`, `vocabularyVersions`, `verbChain` |
+| 1    | `core` (the kernel), `views`                                                                                     |                                                            |
+| 2    | `prefs`, `presence`, `messages`, `watching`                                                                      |                                                            |
+| 3    | `saving`, `trash`, `picker`                                                                                      | `asks`, `libraryLinks`                                     |
+| 4    | `imagesIn`, `structure`, `linkFollow`, `appWork`                                                                 | `adding` (ours is one function), `auto`, `projects`        |
+| 5    | `surfaceOps/documents`, `surfaceOps/chats`, `surfaceOps/tree`, `surfaceOps`, `agentOps`, `http`                  |                                                            |
 
 What each module owns is in the write-up's
 [module map for server.ts](../items/kit-split-oversized-modules/write-up.md#the-proposed-module-map-serverts).
-`server.ts` keeps the shell: building the parts, `ctx`, `close`,
-`runWorkspaceDaemon`.
+`server.ts` keeps the shell: `createWorkspaceDaemon`, the lock, `boot()`
+building the parts and `ctx` (with `replyRaw`, `docName`, `refuseMissingDir` and
+`activeOf`, which parts on both sides take), the pointer, the restore report,
+the attention timer, `close` and `runWorkspaceDaemon`.
 
 **D1 built tier 0**: `types.ts`, `rules.ts` and `landings.ts`, the module-level
 code of `server.ts` moved as it was. They hold no daemon state and import no
@@ -1240,6 +1243,83 @@ out of `boot()`. None of them owns a timer, so `close` is unchanged.
   links would leave the offer up, and a second redo that breaks nothing would
   offer the first one's links (filed as `link-follow-test-gaps`).
 
+**D9 built tier 5, the dispatchers**, and left `server.ts` the shell:
+`surfaceOps.ts` with its topic maps in `surfaceOps/` (`documents.ts`,
+`chats.ts`, `tree.ts`), `agentOps.ts` and `http.ts`, moved out of `boot()`. None
+owns a timer, so `close` is unchanged; it reads `http`'s `server`.
+
+| Module                    | Lines (wc / Biome) | Owns                                                                                                                                                                                                                                                        |
+| ------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `surfaceOps.ts`           | 94 / 86            | `handleClientOp`: the structure ops first, as before, then the op's handler by its name (`Object.hasOwn`, so `constructor` is not an op), then the unknown op's refusal with `CLIENT_OPS` and the app's verbs; `surfaceOpMap`, the three topic maps merged. |
+| `surfaceOps/documents.ts` | 522 / 514          | `open`, `open.doc`, `image.close`, `link.open`, `edit`, `history.undo`, `history.redo`, `activate`, the versions, the notes, `save`, `revert`, `doc.close`, `read`, `diff`, `merge`, `reveal.version`, with `openForHuman` and `noteFacts`.                 |
+| `surfaceOps/chats.ts`     | 216 / 202          | `say` with `withAppAbout`, `select`, the human's tasks, `prefs.set`, `close`.                                                                                                                                                                               |
+| `surfaceOps/tree.ts`      | 224 / 211          | `fs.list`, `fs.same` (`answerSame`), `context.add`, `context.remove`, `reveal`, `pick`, `trash` and its preview, `relink` and `relink.leave`, `search`, the link pickers and reports, `profile`.                                                            |
+| `agentOps.ts`             | 640 / 626          | `callVerb`, `showForAgent` and `handleAgentCmd`, whole.                                                                                                                                                                                                     |
+| `http.ts`                 | 441 / 432          | `beforeKitAct`, `refusal`, `eventsResponse`, and `Bun.serve` with its `fetch` and `websocket` handlers; it returns the server it bound.                                                                                                                     |
+
+- **A switch became a map.** Each of the switch's 48 cases is its handler's
+  body, token for token (a whitespace-blind comparison of every case and every
+  moved block against the old file found each exactly once):
+  `case "x": … return;` is `"x": (msg, ws, reply, rid) => { … return; }`. No
+  case fell through. `say`'s third parameter is `_reply`, since its body
+  declares its own `reply` (the hint). A handler that does not await is not
+  `async`; a throw in one still rejects `handleClientOp`, which the WebSocket's
+  handler answers as an error frame, as before. The handler's shape
+  (`SurfaceHandler`, `SurfaceOpMap`, `PageSocket`) is in `types.ts`, as Story
+  Studio's.
+- **Where `boot()` builds them**, each where its code ran: `surfaceOps`,
+  `agentOps` and `http` after the picker and `replyRaw`, in that order. Every
+  need is built before them, so the only arrow is `resolveDone`
+  (`createWorkspaceDaemon`'s, set before `boot()` runs). Building `http` binds
+  the port, as the `Bun.serve` line did; the others make no call.
+- **Free names**: a type-checker scan of each new file's free identifiers finds
+  only the ES and DOM library's types (`Request`, `Response`, `URL` and
+  `TextDecoder`, as in `server.ts`), `Bun` and `process`. `history` is handed
+  in; planted dropped, it resolved to the DOM's and failed the typecheck.
+- **Departures from Story Studio's map**: ours has no auto mode, projects, asks
+  or `adding`, so the maps are smaller and `handleClientOp` answers only the
+  structure ops first (theirs also a dropped document and Save As). `CLIENT_OPS`
+  stays in `rules.ts` (theirs moved to `surfaceOps.ts`). The agent's commands
+  stay one switch, with no agent map. `Bun.serve` is in `http.ts`, as the
+  write-up's map has it, where theirs stays in `server.ts` and takes `http`'s
+  `fetch` and `websocket`: the origin-guard ward reads the file that calls
+  `Bun.serve`, and the guard must be in it. `server.ts` is 920 lines (Biome
+  861), where theirs stopped at 1,274.
+- **The session calls** go through the parts: `session.documents`,
+  `session.views`, `session.notes`, `session.chats`, `session.comparePart`,
+  `session.saving`, `session.reconcile`, `session.taskList`,
+  `session.contextPart`, `session.places`, `session.linkResolve`,
+  `session.linkReports`, `session.linkCheckPart`, `session.profilesPart`,
+  `session.relationsPart`, `session.searchPart`, `session.trash`,
+  `session.media` and `session.imageImport`. `openImage`, `closeImage` and
+  `openDocSlug` stay on the facade, since they read or write the session's
+  private core.
+- **The delegates with no caller left are retired** (decision 5). Of the
+  facade's 124 delegates (a member whose whole body forwards to a public part
+  with the same arguments), the language service's references over `src/`,
+  `grimoire/`, `tests/`, `plugins/` (not `dist/`), `scripts/` and `scaffold/`
+  found 29 with none once the dispatchers called the parts: `isWorkspace`,
+  `namedAsContext`, `heldPaths`, `itemName`, `bundleTitleAt`, `editLeft`,
+  `checkDeletable`, `noteDoc`, `imageFile`, the sidecar four, `unchangedOrDie`,
+  the image import's seven, `refreshBundle`, `rebaseCopy`, `docView`,
+  `linkHeadings`, `droppedLinks`, `embeds`, `contextDocs` and `contextDocEach`.
+  They went. The other 95 stay: 32 have a caller in source (the shell,
+  `tasks.ts`, Scriptorium's wiki, and an app through `ctx.session`), 63 only in
+  tests, which were not repointed. `session.ts` is 1,535 lines, Biome's count
+  1,468, its override lowered to it.
+- **Tests and wards.** `daemon/surfaceOps.test.ts` (new) holds the merged map's
+  keys to `CLIENT_OPS` less the structure ops, with no op in two topics, and to
+  the old switch's case labels; `CLIENT_OPS` unchanged; and an unknown op, or
+  one named for `Object.prototype`, refused with the list, as the agent's
+  unknown command is with its own. Planted, a renamed key, an op in two topics
+  and a lookup without `Object.hasOwn` each failed it. The tier test lists the
+  six and checks that its walk reads `daemon/`'s subfolders. The origin-guard
+  ward reads `daemon/http.ts` where it read `server.ts` (the same nine servers);
+  the daemon lifecycle ward reads `daemon/**/*.ts`. `DocumentPane.contextMenu`'s
+  lone-CR test stubbed `daemon.session.addNote`, which the surface's `note.add`
+  no longer calls, and failed; it stubs `daemon.session.notes.addNote`, and with
+  `seen` planted out of `note.add` it fails again.
+
 The rules. The import rules and strictness are checked by the second half of
 `tests/architecture/session-tiers.test.ts` (`DAEMON_TIERS`, `daemonBreaks`); the
 two marked _(review)_ are conventions that review enforces, not the test:
@@ -1428,3 +1508,10 @@ that finds the same in our code records our instance under it.
   owner and the views' arrow to it, the free-name check, the departures from
   Story Studio's, and their session calls moved onto the parts; `DAEMON_TIERS`
   lists them, and `server.ts`'s override went from 3,095 to 2,482.
+- **2026-11-28**: D9 built the daemon's tier 5, the dispatchers (`surfaceOps`
+  with `surfaceOps/documents`, `chats` and `tree`, `agentOps`, `http`), and left
+  `server.ts` the shell: what each owns, the switch become a map, where `boot()`
+  builds them, the departures from Story Studio's, their session calls moved
+  onto the parts, and the 29 delegates with no caller retired; `DAEMON_TIERS`
+  lists them, `server.ts`'s override is removed, and `session.ts`'s went from
+  1,628 to 1,468.
