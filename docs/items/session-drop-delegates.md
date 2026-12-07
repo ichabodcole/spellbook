@@ -6,7 +6,7 @@ description:
   session.save()); the session keeps its lifecycle, its parts and the few
   methods with logic of their own, and falls under 1,200 lines.
 status: stable
-lifecycle: active
+lifecycle: review
 id: 01a21eed-fc13-7160-bbbc-3377be195992
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-27 }
