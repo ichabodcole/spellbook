@@ -27796,12 +27796,6 @@ class WorkspaceSession {
     this.sets = new Sets(this.core, this.places, this.placing, this.follow, this.relinkOnMove, this.structure, { persist: () => this.persist() });
     this.views = new Views(this.core, this.places, this.workspacePart, this.documents, this.taskList, this.notes, this.profilesPart, this.relationsPart, this.linkCheckPart, { imageView: () => this.imageView() });
   }
-  setLinkSlot(slot) {
-    this.readIndex.setLinkSlot(slot);
-  }
-  setLinkCheck(opts) {
-    this.readIndex.setLinkCheck(opts);
-  }
   static create(sessionsRoot, app, sessionId = newSessionId(), workspace) {
     checkApp(app);
     checkSessionId(sessionId);
@@ -27886,7 +27880,7 @@ class WorkspaceSession {
     }
     const s = new WorkspaceSession(sessionsRoot, app, m);
     s.restoreReport = report;
-    s.setAppHome(opts.appHome);
+    s.workspacePart.setAppHome(opts.appHome);
     s.own.mkdir(join25(s.dir, "docs"), { recursive: true });
     s.core.pinDir();
     s.settleOwnPlaceSets(report);
@@ -27979,29 +27973,11 @@ class WorkspaceSession {
     this.contextPart.relink();
     return folder;
   }
-  setWorkspace(rawPath) {
-    return this.workspacePart.setWorkspace(rawPath);
-  }
-  workspaceOverlap() {
-    return this.workspacePart.workspaceOverlap();
-  }
-  overlapToSay() {
-    return this.workspacePart.overlapToSay();
-  }
   get openDocSlug() {
     return this.core.m.openDoc;
   }
   get context() {
     return this.core.m.context;
-  }
-  get appSlot() {
-    return this.workspacePart.appSlot;
-  }
-  updateApp(change) {
-    this.workspacePart.updateApp(change);
-  }
-  watchRoots() {
-    return this.contextPart.watchRoots();
   }
   get id() {
     return this.core.id;
@@ -28024,22 +28000,10 @@ class WorkspaceSession {
   persist() {
     this.core.persist();
   }
-  display(abs) {
-    return this.places.display(abs);
-  }
-  shownFolderOrDie(dir) {
-    return this.places.shownFolderOrDie(dir);
-  }
-  revealTarget(rawPath) {
-    return this.places.revealTarget(rawPath);
-  }
   isOwnWrite(path, text) {
     return this.writes.isOwnWrite(path, text);
   }
   static OWN_BUNDLE_ECHO_MS = Writes.OWN_BUNDLE_ECHO_MS;
-  setAppHome(appHome) {
-    this.workspacePart.setAppHome(appHome);
-  }
   writeShown(rawPath, text) {
     const { abs } = this.contextPart.shownAt(rawPath);
     this.places.world.writeFile(abs, text);
@@ -28069,93 +28033,6 @@ class WorkspaceSession {
       this.viewer.closeOrphaned();
     }
   }
-  addContext(rawPath) {
-    return this.contextPart.addContext(rawPath);
-  }
-  removeContext(id) {
-    return this.contextPart.removeContext(id);
-  }
-  restoreContext(entry, index = this.core.m.context.length) {
-    return this.contextPart.restoreContext(entry, index);
-  }
-  rescan(entryId) {
-    return this.contextPart.rescan(entryId);
-  }
-  refilter(entryId) {
-    return this.contextPart.refilter(entryId);
-  }
-  shownAt(rawPath) {
-    return this.contextPart.shownAt(rawPath);
-  }
-  findDoc(key) {
-    return this.documents.findDoc(key);
-  }
-  openPath(rawPath, opts = {}) {
-    return this.documents.openPath(rawPath, opts);
-  }
-  openSlug(slug) {
-    this.documents.openSlug(slug);
-  }
-  readVersion(slug, n) {
-    return this.documents.readVersion(slug, n);
-  }
-  activePath(slug) {
-    return this.documents.activePath(slug);
-  }
-  edit(slug, n, text) {
-    return this.documents.edit(slug, n, text);
-  }
-  newVersion(opts) {
-    return this.documents.newVersion(opts);
-  }
-  deleteVersion(opts) {
-    return this.documents.deleteVersion(opts);
-  }
-  activate(opts) {
-    return this.documents.activate(opts);
-  }
-  compare(opts) {
-    return this.comparePart.compare(opts);
-  }
-  merge(opts) {
-    return this.comparePart.merge(opts);
-  }
-  addNote(opts) {
-    return this.notes.addNote(opts);
-  }
-  noteLines(doc, note) {
-    return this.notes.noteLines(doc, note);
-  }
-  notesOf(opts) {
-    return this.notes.notesOf(opts);
-  }
-  noteFacts() {
-    return this.notes.noteFacts();
-  }
-  editNote(opts) {
-    return this.notes.editNote(opts);
-  }
-  replyToNote(opts) {
-    return this.notes.replyToNote(opts);
-  }
-  resolveNote(opts) {
-    return this.notes.resolveNote(opts);
-  }
-  removeNote(opts) {
-    return this.notes.removeNote(opts);
-  }
-  jsonProblemOf(slug, version) {
-    return this.documents.jsonProblemOf(slug, version);
-  }
-  save(slug, opts = {}) {
-    return this.saving.save(slug, opts);
-  }
-  closeDoc(slug) {
-    return this.saving.closeDoc(slug);
-  }
-  forgetDoc(ref) {
-    return this.reconcile.forgetDoc(ref);
-  }
   openImage(rawPath) {
     if (!isAbsolute14(rawPath))
       throw new SessionError(`"${rawPath}" is not a full path: start it with /`, 400);
@@ -28171,9 +28048,6 @@ class WorkspaceSession {
   closeImage() {
     this.viewer.closeImage();
     this.persist();
-  }
-  imageStamps() {
-    return this.media.imageStamps();
   }
   get openImagePath() {
     return this.core.m.openImage ?? null;
@@ -28211,167 +28085,6 @@ class WorkspaceSession {
     } finally {
       closeSync7(fd);
     }
-  }
-  describeImage(rawImage, source = "user") {
-    return this.imageImport.describeImage(rawImage, source);
-  }
-  importImage(name, bytes, opts) {
-    return this.imageImport.importImage(name, bytes, opts);
-  }
-  copyImageIntoBundle(rawImage, rawBundle) {
-    return this.imageImport.copyImageIntoBundle(rawImage, rawBundle);
-  }
-  importImageBeside(rawDoc, name, bytes, how) {
-    return this.imageImport.importImageBeside(rawDoc, name, bytes, how);
-  }
-  static TRASH_COUNT_CAP = Trash.TRASH_COUNT_CAP;
-  trashPreview(rawPath) {
-    return this.trash.trashPreview(rawPath);
-  }
-  trashed(path) {
-    return this.trash.trashed(path);
-  }
-  originalsUnder(abs) {
-    return this.reconcile.originalsUnder(abs);
-  }
-  revert(slug) {
-    return this.reconcile.revert(slug);
-  }
-  onFileEvents(abs) {
-    return this.reconcile.onFileEvents(abs);
-  }
-  onFileEvent(abs) {
-    return this.reconcile.onFileEvent(abs);
-  }
-  createDoc(rawDir, name, opts = {}) {
-    return this.structure.createDoc(rawDir, name, opts);
-  }
-  createFolder(rawDir, name) {
-    return this.structure.createFolder(rawDir, name);
-  }
-  createBundle(rawDir, extension, name) {
-    return this.structure.createBundle(rawDir, extension, name);
-  }
-  duplicate(rawPath) {
-    return this.structure.duplicate(rawPath);
-  }
-  move(rawPath, rawInto, opts = {}) {
-    return this.structure.move(rawPath, rawInto, opts);
-  }
-  movePlan(rawPath, rawInto) {
-    return this.movePlanPart.movePlan(rawPath, rawInto);
-  }
-  rename(rawPath, name, opts = {}) {
-    return this.structure.rename(rawPath, name, opts);
-  }
-  rewriteLinks(edits, opts = {}) {
-    return this.relinkOnMove.rewriteLinks(edits, opts);
-  }
-  removeCreated(rawPath, dir) {
-    return this.relinkOnMove.removeCreated(rawPath, dir);
-  }
-  makeSet(rawPath, opts = {}) {
-    return this.sets.makeSet(rawPath, opts);
-  }
-  unmakeSet(rawPath) {
-    return this.sets.unmakeSet(rawPath);
-  }
-  addFolder(rawPath) {
-    return this.sets.addFolder(rawPath);
-  }
-  static IMPORT_MAX_BYTES = Structure.IMPORT_MAX_BYTES;
-  importText(name, text, into) {
-    return this.structure.importText(name, text, into);
-  }
-  addMessage(input) {
-    return this.chats.addMessage(input);
-  }
-  messages() {
-    return this.chats.messages();
-  }
-  createTask(input) {
-    return this.taskList.createTask(input);
-  }
-  task(id) {
-    return this.taskList.task(id);
-  }
-  transitionTask(id, to, patch = {}) {
-    return this.taskList.transitionTask(id, to, patch);
-  }
-  setTaskDetail(id, detail) {
-    return this.taskList.setTaskDetail(id, detail);
-  }
-  removeTask(id) {
-    return this.taskList.removeTask(id);
-  }
-  clearFinishedTasks() {
-    return this.taskList.clearFinishedTasks();
-  }
-  tasks() {
-    return this.taskList.tasks();
-  }
-  doc(slug, opts = {}) {
-    return this.views.doc(slug, opts);
-  }
-  search(opts) {
-    return this.searchPart.search(opts);
-  }
-  searchEach(opts) {
-    return this.searchPart.searchEach(opts);
-  }
-  linkTargets(slug) {
-    return this.linkResolve.linkTargets(slug);
-  }
-  relationsAt(path) {
-    return this.relationsPart.relationsAt(path);
-  }
-  relations() {
-    return this.relationsPart.relations();
-  }
-  resolveLink(target, from, origin = "document") {
-    return this.linkResolve.resolveLink(target, from, origin);
-  }
-  profiles() {
-    return this.profilesPart.profiles();
-  }
-  documentProfile(key) {
-    return this.profilesPart.documentProfile(key);
-  }
-  profileCheck() {
-    return this.profilesPart.profileCheck();
-  }
-  linkCheck(opts = {}) {
-    return this.linkCheckPart.linkCheck(opts);
-  }
-  linkGraph(opts = {}) {
-    return this.linkReports.linkGraph(opts);
-  }
-  backlinks(key, opts = {}) {
-    return this.linkReports.backlinks(key, opts);
-  }
-  summaries(paths) {
-    return this.linkReports.summaries(paths);
-  }
-  cardSummaries(paths) {
-    return this.linkReports.cardSummaries(paths);
-  }
-  linksAmong(paths) {
-    return this.linkReports.linksAmong(paths);
-  }
-  documentText(key, version) {
-    return this.linkReports.documentText(key, version);
-  }
-  outlinks(key, version) {
-    return this.linkReports.outlinks(key, version);
-  }
-  reportedFindings() {
-    return this.views.reportedFindings();
-  }
-  checkup() {
-    return this.views.checkup();
-  }
-  view() {
-    return this.views.view();
   }
 }
 
@@ -32702,7 +32415,7 @@ class TaskEngine {
     return this.runners.has(kind);
   }
   view() {
-    return this.session.tasks().map((t) => {
+    return this.session.taskList.tasks().map((t) => {
       const progress = this.progress.get(t.id);
       return progress === undefined ? t : { ...t, progress };
     });
@@ -32719,7 +32432,7 @@ class TaskEngine {
           ...this.runners.keys()
         ]);
     }
-    const task = this.session.createTask(input);
+    const task = this.session.taskList.createTask(input);
     if (input.input !== undefined)
       this.inputs.set(task.id, input.input);
     this.hooks.emit("task.created", {
@@ -32741,7 +32454,7 @@ class TaskEngine {
   }
   start(id, by) {
     this.ownedByDaemon(id, by);
-    const { task, changed } = this.session.transitionTask(id, "running");
+    const { task, changed } = this.session.taskList.transitionTask(id, "running");
     if (changed) {
       this.hooks.emit("task.started", this.startedFields(task, by));
       this.hooks.changed();
@@ -32749,13 +32462,13 @@ class TaskEngine {
     return task;
   }
   setDetail(id, detail, by) {
-    const current = this.session.task(id);
+    const current = this.session.taskList.task(id);
     this.ownedByDaemon(id, by);
     if (isFinished(current.status))
       throw new SessionError(`task ${id} is ${current.status}: its detail cannot change`, 409);
     if (current.status === "open")
       this.start(id, by);
-    const task = this.session.setTaskDetail(id, detail);
+    const task = this.session.taskList.setTaskDetail(id, detail);
     this.hooks.emit("task.progress", {
       task: id,
       title: task.title,
@@ -32767,9 +32480,9 @@ class TaskEngine {
   }
   finish(id, status, patch, by) {
     this.ownedByDaemon(id, by);
-    if (this.session.task(id).status === "open")
+    if (this.session.taskList.task(id).status === "open")
       this.start(id, by);
-    const { task, changed } = this.session.transitionTask(id, status, patch);
+    const { task, changed } = this.session.taskList.transitionTask(id, status, patch);
     if (!changed)
       return { task, already: true };
     this.progress.delete(id);
@@ -32804,7 +32517,7 @@ class TaskEngine {
     return { task, already: false };
   }
   cancel(id, by) {
-    const { task, from, changed } = this.session.transitionTask(id, "cancelled");
+    const { task, from, changed } = this.session.taskList.transitionTask(id, "cancelled");
     if (!changed)
       return { task, already: true };
     this.progress.delete(id);
@@ -32828,7 +32541,7 @@ class TaskEngine {
     return { task, already: false };
   }
   report(id, update) {
-    const current = this.session.task(id);
+    const current = this.session.taskList.task(id);
     if (current.status !== "running")
       return;
     const fields = { task: id, title: current.title };
@@ -32838,7 +32551,7 @@ class TaskEngine {
       fields.progress = p;
     }
     if (update.detail !== undefined) {
-      const task = this.session.setTaskDetail(id, update.detail);
+      const task = this.session.taskList.setTaskDetail(id, update.detail);
       if (task.detail)
         fields.detail = task.detail;
     }
@@ -32849,7 +32562,7 @@ class TaskEngine {
   }
   async abortAll() {
     this.closing = true;
-    for (const t of this.session.tasks()) {
+    for (const t of this.session.taskList.tasks()) {
       if (t.by !== "daemon" || !t.kind || !this.runners.has(t.kind) || isFinished(t.status))
         continue;
       try {
@@ -32865,7 +32578,7 @@ class TaskEngine {
       await Promise.all([...this.active.values()].map((r) => r.done));
   }
   ownedByDaemon(id, by) {
-    const task = this.session.task(id);
+    const task = this.session.taskList.task(id);
     if (task.by === "daemon" && by !== "daemon")
       throw new SessionError(`task ${id} is the daemon's (${task.kind ?? "a job"}): it settles itself`, 409, undefined, `only cancel is allowed on a daemon task: task-cancel ${id}`);
   }
@@ -32882,7 +32595,7 @@ class TaskEngine {
     const runner = this.runners.get(kind);
     if (!runner || this.closing || this.active.has(kind))
       return;
-    const next = [...this.session.tasks()].reverse().find((t) => t.kind === kind && t.by === "daemon" && t.status === "open");
+    const next = [...this.session.taskList.tasks()].reverse().find((t) => t.kind === kind && t.by === "daemon" && t.status === "open");
     if (!next)
       return;
     this.execute(next, runner);
@@ -32891,7 +32604,7 @@ class TaskEngine {
     const kind = queued.kind;
     const controller = new AbortController;
     const task = this.start(queued.id, "daemon");
-    const settled = () => isFinished(this.session.task(task.id).status);
+    const settled = () => isFinished(this.session.taskList.task(task.id).status);
     const done = (async () => {
       try {
         const result = await runner.run({ ...task, ...this.inputs.has(task.id) ? { input: this.inputs.get(task.id) } : {} }, controller.signal, (update) => this.report(task.id, update), this.hooks.context());
@@ -33010,11 +32723,11 @@ function createWorkspaceDaemon(opts) {
     if (!opts.restore)
       lockOrRefuse();
     if (opts.links)
-      session.setLinkSlot(opts.links);
+      session.readIndex.setLinkSlot(opts.links);
     if (opts.linkCheck)
-      session.setLinkCheck(opts.linkCheck);
+      session.readIndex.setLinkCheck(opts.linkCheck);
     if (opts.appHome !== undefined)
-      session.setAppHome(opts.appHome);
+      session.workspacePart.setAppHome(opts.appHome);
     const prefsFile = join29(dirname30(opts.sessionsRoot), "prefs.json");
     const userHome = homeDir();
     const zenity = platform === "linux" ? Bun.which("zenity") : null;
@@ -33045,7 +32758,7 @@ function createWorkspaceDaemon(opts) {
     const engine = new TaskEngine(session, opts.runners ?? {}, {
       emit,
       say: (m) => {
-        session.addMessage(m);
+        session.chats.addMessage(m);
         broadcastState();
       },
       changed: () => broadcastState(),
@@ -33073,8 +32786,8 @@ function createWorkspaceDaemon(opts) {
     });
     const { viewState, sendState, refreshAppView, line, announce, revealPath } = views;
     const docName = (slug) => {
-      const d = session.findDoc(slug);
-      return d ? session.display(d.original) : slug;
+      const d = session.documents.findDoc(slug);
+      return d ? session.places.display(d.original) : slug;
     };
     const refuseMissingDir = (cmd) => {
       const r = missingDir(app, cmd);
@@ -33117,8 +32830,8 @@ function createWorkspaceDaemon(opts) {
       if (!slug)
         return null;
       try {
-        const v = session.doc(slug);
-        return { doc: v.slug, version: v.active, path: session.activePath(v.slug) };
+        const v = session.views.doc(slug);
+        return { doc: v.slug, version: v.active, path: session.documents.activePath(v.slug) };
       } catch {
         return null;
       }
@@ -33329,7 +33042,7 @@ function createWorkspaceDaemon(opts) {
         by: "daemon",
         was: t.was,
         restored: true,
-        ...t.now === "failed" ? { message: session.task(t.id).detail } : {}
+        ...t.now === "failed" ? { message: session.taskList.task(t.id).detail } : {}
       });
       line(t.now === "failed" ? `${t.title} was running when the daemon stopped, so it is marked failed.` : `${t.title} had not started when the daemon stopped, so it is cancelled.`);
     }
@@ -33340,8 +33053,8 @@ function createWorkspaceDaemon(opts) {
     for (const o of report.ownPlaceSets ?? [])
       announce(o.outcome === "dropped" ? `${o.label} is no longer in the context: ${o.why}, which no set shows. Its files stay where they are.` : `${o.label} stays a set, but ${app.name}'s own folder inside it (${o.why}), where its sessions live, is left out of its tree, search and links.`, { fact: `set.${o.outcome}`, path: o.root });
     {
-      const overlap = session.overlapToSay();
-      const raw = session.workspaceOverlap();
+      const overlap = session.workspacePart.overlapToSay();
+      const raw = session.workspacePart.workspaceOverlap();
       if (overlap && raw)
         announce(overlapMessage(overlap), {
           fact: "workspace.overlap",
@@ -33355,7 +33068,7 @@ function createWorkspaceDaemon(opts) {
         from: report.slotMigratedFrom
       });
     {
-      const list = session.checkup();
+      const list = session.views.checkup();
       const text = summary(list);
       if (text)
         announce(text, { fact: "doctor", findings: list.length });
@@ -33366,11 +33079,11 @@ function createWorkspaceDaemon(opts) {
     const attentionTimer = setInterval(() => {
       keepPointer();
       const now = Date.now();
-      const w = waitingOn(session.messages(), now, {
+      const w = waitingOn(session.chats.messages(), now, {
         acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs
       });
-      const notes = notesWaiting(session.noteFacts(), session.messages(), now, {
+      const notes = notesWaiting(session.notes.noteFacts(), session.chats.messages(), now, {
         acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs
       });
@@ -33384,7 +33097,7 @@ function createWorkspaceDaemon(opts) {
       if (w.badge !== "stalled" || messages.nudged(w.messageId))
         return;
       messages.nudge(w.messageId);
-      const pendingMsg = session.messages().find((m) => m.id === w.messageId);
+      const pendingMsg = session.chats.messages().find((m) => m.id === w.messageId);
       emit("waiting", {
         message_id: w.messageId,
         seconds: Math.round((Date.now() - Date.parse(w.since)) / 1000),
@@ -34018,7 +33731,7 @@ function fullPathOrDie(path, verb) {
 }
 var live = (s, entryId) => s.context.some((e) => e.id === entryId);
 function setHidden(s, entryId, rels) {
-  s.updateApp((slot) => {
+  s.workspacePart.updateApp((slot) => {
     const next = {};
     for (const [id, list] of Object.entries(hiddenLists(slot)))
       if (live(s, id) && id !== entryId && list.length > 0)
@@ -34028,23 +33741,23 @@ function setHidden(s, entryId, rels) {
     slot.hidden = next;
   });
   if (live(s, entryId))
-    s.refilter(entryId);
+    s.contextPart.refilter(entryId);
 }
 var hiddenOf = (s, entryId) => [
-  ...hiddenLists(s.appSlot)[entryId] ?? []
+  ...hiddenLists(s.workspacePart.appSlot)[entryId] ?? []
 ];
 function liveHiddenLists(s) {
   const out = {};
-  for (const [id, list] of Object.entries(hiddenLists(s.appSlot)))
+  for (const [id, list] of Object.entries(hiddenLists(s.workspacePart.appSlot)))
     if (live(s, id))
       out[id] = list;
   return out;
 }
 function hide(s, rawPath) {
-  const at = s.shownAt(rawPath);
+  const at = s.contextPart.shownAt(rawPath);
   const hidden = hiddenOf(s, at.entryId);
   if (at.whole) {
-    const removed = s.removeContext(at.entryId);
+    const removed = s.contextPart.removeContext(at.entryId);
     setHidden(s, at.entryId, []);
     return { path: at.abs, entry: at.entryId, removedEntry: true, before: { hidden, removed } };
   }
@@ -34064,7 +33777,7 @@ function removalAct(s, label, removed, hidden, after = () => {}) {
   return {
     label,
     undo: () => {
-      s.restoreContext(at.entry, at.index);
+      s.contextPart.restoreContext(at.entry, at.index);
       if (hidden.length > 0)
         setHidden(s, id, hidden);
       after();
@@ -34072,7 +33785,7 @@ function removalAct(s, label, removed, hidden, after = () => {}) {
     redo: () => {
       if (!live(s, id))
         throw new GoneError(`no context entry ${id}: it is no longer in the context`, 409);
-      at = s.removeContext(id);
+      at = s.contextPart.removeContext(id);
       setHidden(s, id, []);
       after();
     }
@@ -34097,7 +33810,7 @@ var hideVerbs = {
     if (typeof args.path !== "string" || args.path === "")
       throw new SessionError("hide needs a path", 400);
     const { before, ...r } = hide(ctx.session, fullPathOrDie(args.path, "hide"));
-    const shown = ctx.session.display(r.path);
+    const shown = ctx.session.places.display(r.path);
     const gone = !existsSync14(r.path);
     const kind = gone ? "" : statSync23(r.path).isDirectory() ? "folder" : "file";
     ctx.announce(gone ? `${who(call.from)} removed ${shown} from Scriptorium (it was already gone from disk).` : `${who(call.from)} removed ${shown} from Scriptorium (the ${kind} is still on disk).`, { fact: "hide", by: by(call.from), ...r });
@@ -34465,7 +34178,7 @@ function contextDocs(s) {
 }
 function shownOrDie(s, rawPath) {
   try {
-    return s.shownAt(rawPath).abs;
+    return s.contextPart.shownAt(rawPath).abs;
   } catch (e) {
     if (e instanceof SessionError && e.status === 404)
       throw new SessionError(`${rawPath} is not shown in this session`, 400);
@@ -34525,8 +34238,8 @@ function noFrontmatter(s) {
   }
   const out = [];
   const seen = new Set;
-  for (const d of s.view().docs) {
-    const path = s.activePath(d.slug);
+  for (const d of s.views.view().docs) {
+    const path = s.documents.activePath(d.slug);
     if (!path)
       continue;
     seen.add(path);
@@ -34661,7 +34374,7 @@ function writeOriginal(s, abs, text) {
   s.writeShown(abs, text);
 }
 function movePlan(s, rawPath, rawInto) {
-  const plan = s.movePlan(rawPath, rawInto);
+  const plan = s.movePlanPart.movePlan(rawPath, rawInto);
   const fromRepo = gitRootOf2(dirname34(plan.from));
   const intoRepo = gitRootOf2(plan.into);
   return {
@@ -34694,7 +34407,7 @@ var wikiVerbs = {
       by: optStr(args, "by") ?? by2(call.from)
     });
     writeOriginal(ctx.session, r.path, text);
-    ctx.announce(`${who2(call.from)} added frontmatter to ${ctx.session.display(r.path)}.`, {
+    ctx.announce(`${who2(call.from)} added frontmatter to ${ctx.session.places.display(r.path)}.`, {
       fact: "meta.init",
       by: by2(call.from),
       ...r
@@ -34714,7 +34427,7 @@ var wikiVerbs = {
       throw new SessionError("meta-set needs fields: an object of key to string value", 400);
     const { text, ...r } = metaSet(ctx.session, pathArg(args, "path", "meta-set"), fields);
     writeOriginal(ctx.session, r.path, text);
-    ctx.announce(`${who2(call.from)} set ${r.set.join(", ")} on ${ctx.session.display(r.path)}.`, {
+    ctx.announce(`${who2(call.from)} set ${r.set.join(", ")} on ${ctx.session.places.display(r.path)}.`, {
       fact: "meta.set",
       by: by2(call.from),
       ...r
@@ -34725,7 +34438,7 @@ var wikiVerbs = {
   "scriptorium.forget": (ctx, args, call) => {
     let f;
     try {
-      f = ctx.session.forgetDoc(optStr(args, "doc"));
+      f = ctx.session.reconcile.forgetDoc(optStr(args, "doc"));
     } catch (e) {
       if (e instanceof SessionError && e.status === 409 && e.message.includes(STILL_ON_DISK))
         throw new SessionError(`${e.message.split(STILL_ON_DISK)[0]}${STILL_ON_DISK} \u2014 forget is for a document whose file is gone. To take it out of the context, remove it from Scriptorium instead.`, 409);
@@ -34744,12 +34457,12 @@ var wikiVerbs = {
   },
   "scriptorium.note.remove": (ctx, args, call) => {
     const doc = optStr(args, "doc");
-    const r = ctx.session.removeNote({
+    const r = ctx.session.notes.removeNote({
       ...doc ? { doc } : {},
       id: str3(args, "id", "note-remove")
     });
-    const held = ctx.session.findDoc(r.slug);
-    const name = held ? ctx.session.display(held.original) : r.slug;
+    const held = ctx.session.documents.findDoc(r.slug);
+    const name = held ? ctx.session.places.display(held.original) : r.slug;
     ctx.announce(`${who2(call.from)} removed a note on ${name}: \u201C${quoteLabel(r.note.quote)}\u201D.`, { fact: "note.removed", doc: r.slug, note: r.note.id, by: by2(call.from) }, `${who2(call.from)} removed a note on ${r.slug}: \u201C${quoteLabel(r.note.quote)}\u201D.`);
     ctx.broadcast();
     return { doc: r.slug, note: r.note.id };
@@ -34758,7 +34471,7 @@ var wikiVerbs = {
     const id = str3(args, "id", "task-remove");
     let t;
     try {
-      t = ctx.session.removeTask(id);
+      t = ctx.session.taskList.removeTask(id);
     } catch (e) {
       if (e instanceof SessionError && e.status === 409 && e.hint === undefined)
         throw new SessionError(e.message, 409, e.choices, `task-cancel ${id}, then task-remove ${id}`);
@@ -34768,7 +34481,7 @@ var wikiVerbs = {
     return { task: t.id, removed: true };
   },
   "scriptorium.tasks.clear": (ctx) => {
-    const cleared = ctx.session.clearFinishedTasks();
+    const cleared = ctx.session.taskList.clearFinishedTasks();
     ctx.broadcast();
     return { cleared };
   }
@@ -34780,7 +34493,7 @@ var mapVerbs = {
     const within = args.within;
     if (typeof within !== "string" || within === "")
       throw new SessionError("map needs within: the set's root, absolute", 400);
-    const graph = ctx.session.linkGraph({ within });
+    const graph = ctx.session.linkReports.linkGraph({ within });
     const all = docMeta(ctx.session).docMeta;
     const meta = {};
     for (const n of graph.nodes) {
