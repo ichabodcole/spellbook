@@ -6,7 +6,7 @@ description:
   session.save()); the session keeps its lifecycle, its parts and the few
   methods with logic of their own, and falls under 1,200 lines.
 status: stable
-lifecycle: review
+lifecycle: done
 id: 01a21eed-fc13-7160-bbbc-3377be195992
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-27 }
@@ -49,14 +49,14 @@ fails to compile and is renamed to the part.
 
 ## Definition of done
 
-- [ ] Every pure pass-through that does not read `core` or `writes` is gone, and
+- [x] Every pure pass-through that does not read `core` or `writes` is gone, and
       its callers (the daemon, the verbs, Scriptorium and the tests) call the
       part's method, with arguments and results unchanged.
-- [ ] No test's expectations change; only the name it calls.
-- [ ] `session.ts` is under 1,200 lines by Biome's count and its override is
+- [x] No test's expectations change; only the name it calls.
+- [x] `session.ts` is under 1,200 lines by Biome's count and its override is
       removed.
-- [ ] The gate passes (`bun run gate`).
+- [x] The gate passes (`bun run gate`).
 
 ## Related Documents
 
-- [Finish the session split: views out, the facade left, the parts public](./kit-split-s11/item.md)
+- [Finish the session split: views out, the facade left, the parts public](../kit-split-s11/item.md)

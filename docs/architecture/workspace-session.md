@@ -827,8 +827,8 @@ someone else's. The tests that need `core.m` cast past `private`
 ours opens the rest because nothing in them lets a caller forge state another
 part trusts. Ruled by Cole, 2026-11-27, at S11's review. The delegates stayed
 while callers used them, and were then dropped
-([session-drop-delegates](../items/session-drop-delegates.md)): callers call the
-part.
+([session-drop-delegates](../items/session-drop-delegates/item.md)): callers
+call the part.
 
 **The facade's comments.** A comment on `session.ts` stays when it states a
 contract or a reason the code cannot show, and is cut when it restates the
