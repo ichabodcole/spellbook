@@ -137,7 +137,7 @@ export type ClientOp =
   | { op: "read"; doc: string; version: number }
   /**
    * `pick`: the daemon chooses the side, one whose text differs from the
-   * active version's (`WorkspaceSession.compare`), and says so (`picked`).
+   * active version's (`WorkspaceSession.comparePart.compare`), and says so (`picked`).
    * `against` is then the side to use if none differs.
    */
   | { op: "diff"; doc?: string; against: DiffSide; pick?: boolean }

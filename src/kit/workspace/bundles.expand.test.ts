@@ -57,7 +57,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const session = () => {
   const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-  s.addContext(set);
+  s.contextPart.addContext(set);
   return s;
 };
 
@@ -222,11 +222,11 @@ describe("the tree", () => {
 
   test("a bundle listed on its own carries its contents too, and its documents open", () => {
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    s.addContext(shelf);
+    s.contextPart.addContext(shelf);
     const only = s.context[0]?.nodes[0];
     expect(only?.kind === "bundle" && only.contents?.length).toBe(4);
-    const { slug } = s.openPath(join(shelf, "docs", "01-arrival.md"));
-    expect(s.doc(slug).rel).toBe(`${R}/docs/01-arrival.md`);
+    const { slug } = s.documents.openPath(join(shelf, "docs", "01-arrival.md"));
+    expect(s.views.doc(slug).rel).toBe(`${R}/docs/01-arrival.md`);
   });
 });
 
@@ -234,43 +234,43 @@ describe("a member's file is a document", () => {
   test("it opens, takes a version and a note, and saves to its file", () => {
     const s = session();
     const file = join(shelf, "docs", "01-arrival.md");
-    const { slug } = s.openPath(file);
+    const { slug } = s.documents.openPath(file);
     expect(slug).toBe("01-arrival");
-    const d = s.doc(slug);
+    const d = s.views.doc(slug);
     expect(d.original).toBe(file);
     expect(d.rel).toBe(`${R}/docs/01-arrival.md`);
-    s.edit(slug, 1, "# Arrival\n\nThe boat came in at dawn.\n");
-    const { version } = s.newVersion({ doc: slug, by: "agent" });
+    s.documents.edit(slug, 1, "# Arrival\n\nThe boat came in at dawn.\n");
+    const { version } = s.documents.newVersion({ doc: slug, by: "agent" });
     expect(version.n).toBe(2);
-    s.addNote({ doc: slug, body: "dawn, not dusk", by: "human", quote: "dawn" });
-    expect(s.doc(slug).notes).toHaveLength(1);
-    s.save(slug);
+    s.notes.addNote({ doc: slug, body: "dawn, not dusk", by: "human", quote: "dawn" });
+    expect(s.views.doc(slug).notes).toHaveLength(1);
+    s.saving.save(slug);
     expect(readFileSync(file, "utf8")).toBe("# Arrival\n\nThe boat came in at dawn.\n");
   });
 
   test("the main file still opens as the bundle, by its folder", () => {
     const s = session();
-    const { slug } = s.openPath(shelf);
-    expect(s.doc(slug).original).toBe(join(shelf, "shelf.json"));
-    expect(s.doc(slug).name).toBe("The lighthouse");
+    const { slug } = s.documents.openPath(shelf);
+    expect(s.views.doc(slug).original).toBe(join(shelf, "shelf.json"));
+    expect(s.views.doc(slug).name).toBe("The lighthouse");
   });
 
   test("a file of the type's own does not open", () => {
     const s = session();
-    const e = refusal(() => s.openPath(join(shelf, "audio", "01-arrival", "take.json")));
+    const e = refusal(() => s.documents.openPath(join(shelf, "audio", "01-arrival", "take.json")));
     expect(e.message).toContain("not in this session's context");
-    expect(() => s.openPath(join(shelf, "info.json"))).toThrow();
+    expect(() => s.documents.openPath(join(shelf, "info.json"))).toThrow();
   });
 });
 
 describe("writing inside: members only", () => {
   test("a new document and a new folder are made in a member folder", () => {
     const s = session();
-    const { path } = s.createDoc(join(shelf, "docs"), "03-the-light.md");
+    const { path } = s.structure.createDoc(join(shelf, "docs"), "03-the-light.md");
     expect(path).toBe(join(shelf, "docs", "03-the-light.md"));
     expect(flat(nodesOf(s)).some((n) => n.rel === `${R}/docs/03-the-light.md`)).toBe(true);
-    const folder = s.createFolder(join(shelf, "docs"), "drafts");
-    s.createDoc(folder.path, "draft.md");
+    const folder = s.structure.createFolder(join(shelf, "docs"), "drafts");
+    s.structure.createDoc(folder.path, "draft.md");
     expect(flat(nodesOf(s)).some((n) => n.rel === `${R}/docs/drafts/draft.md`)).toBe(true);
     // Made where the tree shows it: no second entry for the bundle.
     expect(s.context).toHaveLength(1);
@@ -278,7 +278,7 @@ describe("writing inside: members only", () => {
 
   test("a document dropped in lands in a member folder", () => {
     const s = session();
-    const { path } = s.importText("04-coda.md", "# Coda\n", join(shelf, "docs"));
+    const { path } = s.structure.importText("04-coda.md", "# Coda\n", join(shelf, "docs"));
     expect(path).toBe(join(shelf, "docs", "04-coda.md"));
     expect(existsSync(path)).toBe(true);
   });
@@ -292,11 +292,15 @@ describe("writing inside: members only", () => {
     for (const dir of [audio, take, shelf]) {
       // Refused as inside the bundle (409), or, for the bundle's own folder,
       // as no folder the tree shows (400).
-      expect(refusal(() => s.createDoc(dir, "x.md")).status).toBe(dir === shelf ? 400 : 409);
-      expect(refusal(() => s.createFolder(dir, "x")).status).toBeGreaterThanOrEqual(400);
-      expect(refusal(() => s.importText("x.md", "# X\n", dir)).status).toBeGreaterThanOrEqual(400);
+      expect(refusal(() => s.structure.createDoc(dir, "x.md")).status).toBe(
+        dir === shelf ? 400 : 409,
+      );
+      expect(refusal(() => s.structure.createFolder(dir, "x")).status).toBeGreaterThanOrEqual(400);
+      expect(
+        refusal(() => s.structure.importText("x.md", "# X\n", dir)).status,
+      ).toBeGreaterThanOrEqual(400);
     }
-    expect(refusal(() => s.createDoc(audio, "x.md")).message).toContain(
+    expect(refusal(() => s.structure.createDoc(audio, "x.md")).message).toContain(
       "only its docs/ folder can be written into from here",
     );
     expect(existsSync(join(audio, "x.md"))).toBe(false);
@@ -306,34 +310,37 @@ describe("writing inside: members only", () => {
 
   test("a bundle is never made inside a member folder", () => {
     const s = session();
-    const e = refusal(() => s.createBundle(join(shelf, "docs"), SHELF_BUNDLE.extension));
+    const e = refusal(() => s.structure.createBundle(join(shelf, "docs"), SHELF_BUNDLE.extension));
     expect(e.message).toContain("not made inside");
   });
 
   test("a document moves into a member folder and out of it", () => {
     const s = session();
     const loose = join(set, "loose.md");
-    const { slug } = s.openPath(loose);
-    const into = s.move(loose, join(shelf, "docs"));
+    const { slug } = s.documents.openPath(loose);
+    const into = s.structure.move(loose, join(shelf, "docs"));
     expect(into.path).toBe(join(shelf, "docs", "loose.md"));
     // The held document follows it, and is still one of the context's.
-    expect(s.doc(slug).original).toBe(into.path);
-    expect(s.doc(slug).rel).toBe(`${R}/docs/loose.md`);
-    const out = s.move(into.path, join(set, "part"));
+    expect(s.views.doc(slug).original).toBe(into.path);
+    expect(s.views.doc(slug).rel).toBe(`${R}/docs/loose.md`);
+    const out = s.structure.move(into.path, join(set, "part"));
     expect(out.path).toBe(join(set, "part", "loose.md"));
-    expect(s.doc(slug).rel).toBe("part/loose.md");
+    expect(s.views.doc(slug).rel).toBe("part/loose.md");
   });
 
   test("a document is renamed in a member folder", () => {
     const s = session();
-    const { path } = s.rename(join(shelf, "docs", "02-the-keeper.md"), "02-the-keeper-s-light");
+    const { path } = s.structure.rename(
+      join(shelf, "docs", "02-the-keeper.md"),
+      "02-the-keeper-s-light",
+    );
     expect(path).toBe(join(shelf, "docs", "02-the-keeper-s-light.md"));
     expect(flat(nodesOf(s)).some((n) => n.rel === `${R}/docs/02-the-keeper-s-light.md`)).toBe(true);
   });
 
   test("nothing moves into the type's own folders", () => {
     const s = session();
-    const e = refusal(() => s.move(join(set, "loose.md"), join(shelf, "audio")));
+    const e = refusal(() => s.structure.move(join(set, "loose.md"), join(shelf, "audio")));
     expect(e.status).toBe(409);
     expect(existsSync(join(shelf, "audio", "loose.md"))).toBe(false);
   });
@@ -347,29 +354,29 @@ describe("writing inside: members only", () => {
       join(shelf, "audio", "01-arrival", "take.mp3"),
       join(shelf, "docs"),
     ]) {
-      expect(refusal(() => s.rename(p, "renamed")).message).toContain(
+      expect(refusal(() => s.structure.rename(p, "renamed")).message).toContain(
         p === join(shelf, "docs") ? "folder for its documents" : "own files",
       );
-      expect(refusal(() => s.move(p, join(set, "part"))).status).toBe(409);
-      expect(refusal(() => s.duplicate(p)).status).toBe(409);
+      expect(refusal(() => s.structure.move(p, join(set, "part"))).status).toBe(409);
+      expect(refusal(() => s.structure.duplicate(p)).status).toBe(409);
       expect(existsSync(p)).toBe(true);
     }
   });
 
   test("the Trash takes a member's document, never the type's own files", () => {
     const s = session();
-    expect(s.trashPreview(join(shelf, "docs", "01-arrival.md")).bundle).toBeUndefined();
+    expect(s.trash.trashPreview(join(shelf, "docs", "01-arrival.md")).bundle).toBeUndefined();
     expect(
-      refusal(() => s.trashPreview(join(shelf, "audio", "01-arrival", "take.mp3"))).status,
+      refusal(() => s.trash.trashPreview(join(shelf, "audio", "01-arrival", "take.mp3"))).status,
     ).toBe(409);
-    expect(refusal(() => s.trashPreview(join(shelf, "shelf.json"))).status).toBe(409);
-    expect(refusal(() => s.trashPreview(join(shelf, "docs"))).status).toBe(409);
+    expect(refusal(() => s.trash.trashPreview(join(shelf, "shelf.json"))).status).toBe(409);
+    expect(refusal(() => s.trash.trashPreview(join(shelf, "docs"))).status).toBe(409);
   });
 
   test("a linked folder in a member folder that leads into the type's own files is refused", () => {
     symlinkSync(join(shelf, "audio"), join(shelf, "docs", "sneaky"));
     const s = session();
-    const e = refusal(() => s.createDoc(join(shelf, "docs", "sneaky"), "x.md"));
+    const e = refusal(() => s.structure.createDoc(join(shelf, "docs", "sneaky"), "x.md"));
     expect(e.status).toBe(409);
     expect(existsSync(join(shelf, "audio", "x.md"))).toBe(false);
   });
@@ -380,82 +387,82 @@ describe("writing inside: members only", () => {
     rmSync(join(shelf, "docs"), { recursive: true });
     symlinkSync(outside, join(shelf, "docs"));
     const s = session();
-    const e = refusal(() => s.createDoc(join(shelf, "docs"), "x.md"));
+    const e = refusal(() => s.structure.createDoc(join(shelf, "docs"), "x.md"));
     expect(e.status).toBe(409);
     expect(existsSync(join(outside, "x.md"))).toBe(false);
   });
 
   test("in a bundle listed on its own, a member folder takes a new document as its row's", () => {
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    s.addContext(shelf);
-    const { path } = s.createDoc(join(shelf, "docs"), "03-the-light.md");
+    s.contextPart.addContext(shelf);
+    const { path } = s.structure.createDoc(join(shelf, "docs"), "03-the-light.md");
     expect(existsSync(path)).toBe(true);
     expect(s.context).toHaveLength(1);
     const only = s.context[0]?.nodes[0];
     const rels = only?.kind === "bundle" ? flat(only.contents ?? []).map((n) => n.rel) : [];
     expect(rels).toContain(`${R}/docs/03-the-light.md`);
     // And a rename there is read back into the row too.
-    s.rename(path, "03-the-lamp");
+    s.structure.rename(path, "03-the-lamp");
     const after = s.context[0]?.nodes[0];
     const renamed = after?.kind === "bundle" ? flat(after.contents ?? []).map((n) => n.rel) : [];
     expect(renamed).toContain(`${R}/docs/03-the-lamp.md`);
-    expect(refusal(() => s.createDoc(join(shelf, "audio"), "x.md")).status).toBeGreaterThanOrEqual(
-      400,
-    );
+    expect(
+      refusal(() => s.structure.createDoc(join(shelf, "audio"), "x.md")).status,
+    ).toBeGreaterThanOrEqual(400);
   });
 });
 
 describe("--doc names a bundle by its folder", () => {
   test("the folder, with or without a trailing slash, finds the main file's document", () => {
     const s = session();
-    const { slug } = s.openPath(shelf);
-    expect(s.findDoc(shelf)?.slug).toBe(slug);
-    expect(s.findDoc(`${shelf}/`)?.slug).toBe(slug);
-    expect(s.findDoc(`${shelf}//`)?.slug).toBe(slug);
+    const { slug } = s.documents.openPath(shelf);
+    expect(s.documents.findDoc(shelf)?.slug).toBe(slug);
+    expect(s.documents.findDoc(`${shelf}/`)?.slug).toBe(slug);
+    expect(s.documents.findDoc(`${shelf}//`)?.slug).toBe(slug);
     // And so every verb that takes --doc: a version, a note.
-    expect(s.newVersion({ doc: `${shelf}/`, by: "agent" }).slug).toBe(slug);
-    expect(s.addNote({ doc: shelf, body: "n", by: "agent", quote: "order" }).slug).toBe(slug);
+    expect(s.documents.newVersion({ doc: `${shelf}/`, by: "agent" }).slug).toBe(slug);
+    expect(s.notes.addNote({ doc: shelf, body: "n", by: "agent", quote: "order" }).slug).toBe(slug);
     const well = join(set, "The well.boardbundle");
-    const board = s.openPath(well);
-    expect(s.findDoc(`${well}/`)?.slug).toBe(board.slug);
+    const board = s.documents.openPath(well);
+    expect(s.documents.findDoc(`${well}/`)?.slug).toBe(board.slug);
   });
 
   test("a member's document is found by its own path, not taken for the bundle", () => {
     const s = session();
     const file = join(shelf, "docs", "01-arrival.md");
-    const { slug } = s.openPath(file);
-    expect(s.findDoc(file)?.slug).toBe(slug);
-    expect(s.findDoc(shelf)).toBeUndefined();
+    const { slug } = s.documents.openPath(file);
+    expect(s.documents.findDoc(file)?.slug).toBe(slug);
+    expect(s.documents.findDoc(shelf)).toBeUndefined();
   });
 });
 
 describe("a renamed bundle answers to its new name", () => {
   test("its slug stays, and it answers to the slug of its new title too; state says which", () => {
     const s = session();
-    const made = s.createBundle(set, TEST_BUNDLE.extension);
-    const { slug } = s.openPath(made.path);
+    const made = s.structure.createBundle(set, TEST_BUNDLE.extension);
+    const { slug } = s.documents.openPath(made.path);
     expect(slug).toBe("untitled");
-    expect(s.doc(slug).alias).toBeUndefined();
-    const { path } = s.rename(made.path, "touchstones");
+    expect(s.views.doc(slug).alias).toBeUndefined();
+    const { path } = s.structure.rename(made.path, "touchstones");
     expect(path).toBe(join(set, "touchstones.boardbundle"));
-    const d = s.findDoc("touchstones");
+    const d = s.documents.findDoc("touchstones");
     expect(d?.slug).toBe("untitled");
-    expect(s.findDoc("untitled")?.slug).toBe("untitled");
-    const view = s.view().docs.find((x) => x.slug === "untitled");
+    expect(s.documents.findDoc("untitled")?.slug).toBe("untitled");
+    const view = s.views.view().docs.find((x) => x.slug === "untitled");
     expect(view?.alias).toBe("touchstones");
     expect(view?.name).toBe("touchstones");
-    expect(s.newVersion({ doc: "touchstones", by: "agent" }).slug).toBe("untitled");
+    expect(s.documents.newVersion({ doc: "touchstones", by: "agent" }).slug).toBe("untitled");
   });
 
   test("an alias another document holds as its slug is no alias", () => {
     writeFileSync(join(set, "touchstones.md"), "# T\n");
     const s = session();
-    s.openPath(join(set, "touchstones.md"));
-    const made = s.createBundle(set, TEST_BUNDLE.extension);
-    const { slug } = s.openPath(made.path);
-    s.rename(made.path, "touchstones");
-    expect(s.doc(slug).alias).toBeUndefined();
-    expect(s.findDoc("touchstones")?.slug).toBe("touchstones");
+    s.documents.openPath(join(set, "touchstones.md"));
+    const made = s.structure.createBundle(set, TEST_BUNDLE.extension);
+    const { slug } = s.documents.openPath(made.path);
+    s.structure.rename(made.path, "touchstones");
+    expect(s.views.doc(slug).alias).toBeUndefined();
+    expect(s.documents.findDoc("touchstones")?.slug).toBe("touchstones");
   });
 });
 
@@ -497,7 +504,7 @@ describe("a bundle past its caps", () => {
       if (!entry) throw new Error("no entry");
       expect(docPaths(entry)).toContain(join(shelf, "docs", "01-arrival.md"));
       // The documents still open, and validate is told its listing is partial.
-      expect(s.openPath(join(shelf, "docs", "01-arrival.md")).slug).toBe("01-arrival");
+      expect(s.documents.openPath(join(shelf, "docs", "01-arrival.md")).slug).toBe("01-arrival");
       // Assigned inside validate, which TypeScript cannot see run.
       const got = seen as { files: string[]; truncated?: true } | null;
       expect(got?.truncated).toBe(true);
@@ -532,28 +539,28 @@ describe("a bundle past its caps", () => {
 describe("aliases that collide", () => {
   test("two bundles renamed to one name both lose the alias, and --doc by it is not found", () => {
     const s = session();
-    const a = s.createBundle(set, TEST_BUNDLE.extension, "First");
-    const b = s.createBundle(set, TEST_BUNDLE.extension, "Second");
-    const sa = s.openPath(a.path).slug;
-    const sb = s.openPath(b.path).slug;
+    const a = s.structure.createBundle(set, TEST_BUNDLE.extension, "First");
+    const b = s.structure.createBundle(set, TEST_BUNDLE.extension, "Second");
+    const sa = s.documents.openPath(a.path).slug;
+    const sb = s.documents.openPath(b.path).slug;
     mkdirSync(join(set, "other"));
-    s.rename(a.path, "Twin");
+    s.structure.rename(a.path, "Twin");
     // The second goes to another folder under the same name: both say "Twin".
-    const moved = s.move(b.path, join(set, "other"));
-    s.rename(moved.path, "Twin");
-    expect(s.doc(sa).alias).toBeUndefined();
-    expect(s.doc(sb).alias).toBeUndefined();
-    expect(s.findDoc("twin")).toBeUndefined();
-    const e = refusal(() => s.newVersion({ doc: "twin", by: "agent" }));
+    const moved = s.structure.move(b.path, join(set, "other"));
+    s.structure.rename(moved.path, "Twin");
+    expect(s.views.doc(sa).alias).toBeUndefined();
+    expect(s.views.doc(sb).alias).toBeUndefined();
+    expect(s.documents.findDoc("twin")).toBeUndefined();
+    const e = refusal(() => s.documents.newVersion({ doc: "twin", by: "agent" }));
     expect(e.status).toBe(404);
   });
 
   test("a not-found --doc offers aliases among its choices", () => {
     const s = session();
-    const made = s.createBundle(set, TEST_BUNDLE.extension);
-    s.openPath(made.path);
-    s.rename(made.path, "touchstones");
-    const e = refusal(() => s.newVersion({ doc: "nowhere", by: "agent" }));
+    const made = s.structure.createBundle(set, TEST_BUNDLE.extension);
+    s.documents.openPath(made.path);
+    s.structure.rename(made.path, "touchstones");
+    const e = refusal(() => s.documents.newVersion({ doc: "nowhere", by: "agent" }));
     expect(e.status).toBe(404);
     expect(e.choices).toContain("untitled");
     expect(e.choices).toContain("touchstones");
@@ -563,7 +570,7 @@ describe("aliases that collide", () => {
 describe("the member folder's own refusal", () => {
   test("it says the folder takes documents, not that nothing is written there", () => {
     const s = session();
-    const e = refusal(() => s.rename(join(shelf, "docs"), "chapters"));
+    const e = refusal(() => s.structure.rename(join(shelf, "docs"), "chapters"));
     expect(e.message).toContain("folder for its documents");
     expect(e.message).toContain("documents can be made in it");
     expect(e.message).not.toContain("own files");

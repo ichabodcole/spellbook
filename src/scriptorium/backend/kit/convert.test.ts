@@ -127,12 +127,12 @@ describe("every shape the shipped writer has written", () => {
     const d = (m.docs as Record<string, unknown>[])[0];
     expect(d).toMatchObject({ nextVersion: 2, notes: [], admitted: false });
     expect(d?.versions).toEqual([{ n: 1, by: "human", createdAt: iso(T + 1) }]);
-    expect(s.messages().map((x) => [x.from, x.type, x.ts])).toEqual([
+    expect(s.chats.messages().map((x) => [x.from, x.type, x.ts])).toEqual([
       ["human", "message", iso(T + 2)],
       ["agent", "message", iso(T + 3)],
       ["system", "info", iso(T + 4)],
     ]);
-    expect(s.messages()[0]?.about).toEqual({
+    expect(s.chats.messages()[0]?.about).toEqual({
       doc: "solo",
       version: 1,
       path: join(sessions, "s1", "docs", "solo", "v1.md"),
@@ -140,8 +140,8 @@ describe("every shape the shipped writer has written", () => {
       toLine: 1,
       text: "# Solo",
     });
-    expect(s.messages()[1]?.about).toBeUndefined();
-    expect(s.readVersion("solo", 1).text).toBe("# Solo\n");
+    expect(s.chats.messages()[1]?.about).toBeUndefined();
+    expect(s.documents.readVersion("solo", 1).text).toBe("# Solo\n");
   });
 
   test("1f328241: docs carry admitted", () => {
@@ -202,7 +202,7 @@ describe("every shape the shipped writer has written", () => {
     // nobody chose, and a drop that names no folder is refused.
     expect("workspace" in m).toBe(false);
     expect(s.hasHome).toBe(false);
-    expect(() => s.importText("dropped.md", "x")).toThrow(/no location was named/);
+    expect(() => s.structure.importText("dropped.md", "x")).toThrow(/no location was named/);
     expect(s.restoreReport.manifestMigrated?.note).toContain(
       `Its workspace folder, ${ws}, is now an ordinary added folder`,
     );
@@ -285,7 +285,7 @@ describe("every shape the shipped writer has written", () => {
       ],
     });
     const s = restore("s6");
-    expect([...s.tasks()].reverse()).toEqual([
+    expect([...s.taskList.tasks()].reverse()).toEqual([
       {
         id: "t-1",
         title: "read",
@@ -363,7 +363,7 @@ describe("every shape the shipped writer has written", () => {
       reopenedBy: "human",
     });
     // The kit's one-ask guard keys on the human's `via: "ask"` with `about.noteId`.
-    expect(s.messages()[0]).toMatchObject({
+    expect(s.chats.messages()[0]).toMatchObject({
       from: "human",
       via: "ask",
       about: {
@@ -387,7 +387,7 @@ describe("every shape the shipped writer has written", () => {
       ],
       tasks: [],
     });
-    const msgs = restore("s9").messages();
+    const msgs = restore("s9").chats.messages();
     expect(msgs.map((m) => [m.from, m.via, m.about?.noteId])).toEqual([
       ["agent", undefined, "n-1"],
       ["system", undefined, "n-1"],
@@ -457,7 +457,7 @@ describe("the shipped writer, as it writes today", () => {
       "solo.md",
       "ws",
     ]);
-    const v = k.doc(slug);
+    const v = k.views.doc(slug);
     expect(v.versions.map((x) => [x.n, x.by, x.fromVersion, x.label])).toEqual([
       [1, "human", undefined, undefined],
       [2, "agent", 1, "longer"],
@@ -469,11 +469,13 @@ describe("the shipped writer, as it writes today", () => {
       reopenedBy: "human",
       resolved: false,
     });
-    expect([...k.tasks()].reverse().map((x) => [x.title, x.status, x.detail, x.outcome])).toEqual([
+    expect(
+      [...k.taskList.tasks()].reverse().map((x) => [x.title, x.status, x.detail, x.outcome]),
+    ).toEqual([
       ["read the set", "running", "halfway", undefined],
       ["tidy", "done", undefined, "tidied"],
     ]);
-    expect(k.messages().find((x) => x.via === "ask")?.about?.noteId).toBe(note.id);
+    expect(k.chats.messages().find((x) => x.via === "ask")?.about?.noteId).toBe(note.id);
     // A second restore reads the kit's own shape: nothing converted again.
     expect(restore("today").restoreReport.manifestMigrated).toBeUndefined();
   });
@@ -688,7 +690,7 @@ describe("a converted session the shipped writer wrote to again", () => {
     );
     expect(readFileSync(join(sessions, "back", PRE_MIGRATE_FILE), "utf8")).toBe(written);
 
-    const said = k.messages().map((x) => [x.id, x.from, x.type, x.text, x.ts]);
+    const said = k.chats.messages().map((x) => [x.id, x.from, x.type, x.text, x.ts]);
     expect(said).toContainEqual(["m-5a", "agent", "message", "hello from five two", iso(T5)]);
     expect(said).toContainEqual([
       "m-5c",
@@ -697,7 +699,7 @@ describe("a converted session the shipped writer wrote to again", () => {
       "Agent created v3 of solo from v1 — fromold.",
       iso(T5 + 30),
     ]);
-    const tasks = k.tasks();
+    const tasks = k.taskList.tasks();
     expect(tasks.find((t) => t.id === "t-5a")).toMatchObject({
       title: "old task",
       by: "agent",
@@ -710,7 +712,7 @@ describe("a converted session the shipped writer wrote to again", () => {
       outcome: "read",
       updatedAt: iso(T5 + 40),
     });
-    const v = k.doc("solo");
+    const v = k.views.doc("solo");
     expect(v.versions.map((x) => [x.n, x.by, x.fromVersion, x.label])).toEqual([
       [1, "human", undefined, undefined],
       [2, "agent", 1, "longer"],
@@ -745,7 +747,7 @@ describe("a converted session the shipped writer wrote to again", () => {
       { id: "t-5c", text: "said cancelled", who: "agent", createdAt: T5, status: "cancelled" },
     );
     writeFileSync(join(sessions, "steps", "manifest.json"), JSON.stringify(m));
-    const tasks = restore("steps").tasks();
+    const tasks = restore("steps").taskList.tasks();
     expect(tasks.find((t) => t.id === "t-5d")).toMatchObject({
       title: "said done",
       status: "running",

@@ -72,7 +72,7 @@ function contextDocs(s: WorkspaceSession): { abs: string; entry: string }[] {
  */
 function shownOrDie(s: WorkspaceSession, rawPath: string): string {
   try {
-    return s.shownAt(rawPath).abs;
+    return s.contextPart.shownAt(rawPath).abs;
   } catch (e) {
     if (e instanceof SessionError && e.status === 404)
       throw new SessionError(`${rawPath} is not shown in this session`, 400);
@@ -160,8 +160,8 @@ export function noFrontmatter(s: WorkspaceSession): { noFrontmatter: string[] } 
   }
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const d of s.view().docs) {
-    const path = s.activePath(d.slug);
+  for (const d of s.views.view().docs) {
+    const path = s.documents.activePath(d.slug);
     if (!path) continue;
     seen.add(path);
     let stamp: string;
@@ -348,7 +348,7 @@ function writeOriginal(s: WorkspaceSession, abs: string, text: string): void {
  * can see: whether the item leaves the git working tree it is in.
  */
 export function movePlan(s: WorkspaceSession, rawPath: string, rawInto: string) {
-  const plan = s.movePlan(rawPath, rawInto);
+  const plan = s.movePlanPart.movePlan(rawPath, rawInto);
   const fromRepo = gitRootOf(dirname(plan.from));
   const intoRepo = gitRootOf(plan.into);
   return {
@@ -394,7 +394,7 @@ export const wikiVerbs: Record<string, VerbHandler> = {
       by: optStr(args, "by") ?? by(call.from),
     });
     writeOriginal(ctx.session, r.path, text);
-    ctx.announce(`${who(call.from)} added frontmatter to ${ctx.session.display(r.path)}.`, {
+    ctx.announce(`${who(call.from)} added frontmatter to ${ctx.session.places.display(r.path)}.`, {
       fact: "meta.init",
       by: by(call.from),
       ...r,
@@ -433,19 +433,22 @@ export const wikiVerbs: Record<string, VerbHandler> = {
       fields as Record<string, string>,
     );
     writeOriginal(ctx.session, r.path, text);
-    ctx.announce(`${who(call.from)} set ${r.set.join(", ")} on ${ctx.session.display(r.path)}.`, {
-      fact: "meta.set",
-      by: by(call.from),
-      ...r,
-    });
+    ctx.announce(
+      `${who(call.from)} set ${r.set.join(", ")} on ${ctx.session.places.display(r.path)}.`,
+      {
+        fact: "meta.set",
+        by: by(call.from),
+        ...r,
+      },
+    );
     ctx.broadcast();
     return r;
   },
 
   "scriptorium.forget": (ctx, args, call) => {
-    let f: ReturnType<WorkspaceSession["forgetDoc"]>;
+    let f: ReturnType<WorkspaceSession["reconcile"]["forgetDoc"]>;
     try {
-      f = ctx.session.forgetDoc(optStr(args, "doc"));
+      f = ctx.session.reconcile.forgetDoc(optStr(args, "doc"));
     } catch (e) {
       // The shipped refusal's words: forget is for a record whose file is
       // gone, and taking a live document out is `hide`.
@@ -474,12 +477,12 @@ export const wikiVerbs: Record<string, VerbHandler> = {
 
   "scriptorium.note.remove": (ctx, args, call) => {
     const doc = optStr(args, "doc");
-    const r = ctx.session.removeNote({
+    const r = ctx.session.notes.removeNote({
       ...(doc ? { doc } : {}),
       id: str(args, "id", "note-remove"),
     });
-    const held = ctx.session.findDoc(r.slug);
-    const name = held ? ctx.session.display(held.original) : r.slug;
+    const held = ctx.session.documents.findDoc(r.slug);
+    const name = held ? ctx.session.places.display(held.original) : r.slug;
     // The human reads the sidebar's name; the agent's event keeps the slug.
     ctx.announce(
       `${who(call.from)} removed a note on ${name}: “${quoteLabel(r.note.quote)}”.`,
@@ -492,9 +495,9 @@ export const wikiVerbs: Record<string, VerbHandler> = {
 
   "scriptorium.task.remove": (ctx, args) => {
     const id = str(args, "id", "task-remove");
-    let t: ReturnType<WorkspaceSession["removeTask"]>;
+    let t: ReturnType<WorkspaceSession["taskList"]["removeTask"]>;
     try {
-      t = ctx.session.removeTask(id);
+      t = ctx.session.taskList.removeTask(id);
     } catch (e) {
       // An unfinished task: the refusal names the two verbs that answer it.
       if (e instanceof SessionError && e.status === 409 && e.hint === undefined)
@@ -511,7 +514,7 @@ export const wikiVerbs: Record<string, VerbHandler> = {
   },
 
   "scriptorium.tasks.clear": (ctx) => {
-    const cleared = ctx.session.clearFinishedTasks();
+    const cleared = ctx.session.taskList.clearFinishedTasks();
     ctx.broadcast();
     return { cleared };
   },

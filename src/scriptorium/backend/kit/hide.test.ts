@@ -26,8 +26,8 @@ beforeEach(() => {
   writeFileSync(join(set, "drafts", "old", "older.md"), "# Older\n");
   writeFileSync(join(root, "solo.md"), "# Solo\n");
   s = WorkspaceSession.create(sessions, scriptoriumApp);
-  entry = s.addContext(set).entry.id;
-  s.addContext(join(root, "solo.md"));
+  entry = s.contextPart.addContext(set).entry.id;
+  s.contextPart.addContext(join(root, "solo.md"));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -40,12 +40,12 @@ describe("hide", () => {
     const r = hide(s, join(set, "drafts"));
     expect(r).toMatchObject({ path: join(set, "drafts"), entry, removedEntry: false });
     expect(tree()).toEqual(["a.md"]);
-    expect(s.search({ query: "lighthouse" }).results.map((x) => x.path)).toEqual([
+    expect(s.searchPart.search({ query: "lighthouse" }).results.map((x) => x.path)).toEqual([
       join(set, "a.md"),
     ]);
-    expect(s.backlinks(join(set, "a.md")).backlinks).toEqual([]);
+    expect(s.linkReports.backlinks(join(set, "a.md")).backlinks).toEqual([]);
     expect(existsSync(join(set, "drafts", "old", "older.md"))).toBe(true);
-    expect(hiddenLists(s.appSlot)).toEqual({ [entry]: ["drafts"] });
+    expect(hiddenLists(s.workspacePart.appSlot)).toEqual({ [entry]: ["drafts"] });
     // On the context entry itself, nothing: the kit's entries are the kit's.
     expect(JSON.stringify(s.context)).not.toContain('"hidden"');
   });
@@ -53,7 +53,7 @@ describe("hide", () => {
   test("each hide adds to the set's list, in the order hidden", () => {
     hide(s, join(set, "drafts", "old"));
     hide(s, join(set, "a.md"));
-    expect(hiddenLists(s.appSlot)[entry]).toEqual(["drafts/old", "a.md"]);
+    expect(hiddenLists(s.workspacePart.appSlot)[entry]).toEqual(["drafts/old", "a.md"]);
     expect(tree()).toEqual(["drafts", "drafts/rough.md"]);
   });
 
@@ -61,7 +61,7 @@ describe("hide", () => {
     hide(s, join(set, "drafts"));
     expect(hide(s, set)).toMatchObject({ entry, removedEntry: true });
     expect(s.context.map((e) => e.label)).toEqual(["solo.md"]);
-    expect(hiddenLists(s.appSlot)).toEqual({});
+    expect(hiddenLists(s.workspacePart.appSlot)).toEqual({});
     expect(hide(s, join(root, "solo.md"))).toMatchObject({ removedEntry: true });
     expect(s.context).toEqual([]);
     expect(existsSync(join(root, "solo.md"))).toBe(true);
@@ -81,7 +81,7 @@ describe("unhide", () => {
     expect(unhide(s, entry)).toMatchObject({ entry, restored: 2 });
     expect(tree()).toContain("drafts/old/older.md");
     expect(tree()).toContain("a.md");
-    expect(hiddenLists(s.appSlot)).toEqual({});
+    expect(hiddenLists(s.workspacePart.appSlot)).toEqual({});
   });
 
   test("an entry that is not there is a 404 naming the ones that are", () => {
@@ -102,11 +102,11 @@ describe("the way back (the acts the verbs push)", () => {
     expect(act.label).toBe("removed set from the context");
     act.undo();
     expect(s.context.map((e) => e.id)[0]).toBe(entry);
-    expect(hiddenLists(s.appSlot)).toEqual({ [entry]: ["drafts"] });
+    expect(hiddenLists(s.workspacePart.appSlot)).toEqual({ [entry]: ["drafts"] });
     expect(tree()).toEqual(["a.md"]);
     act.redo?.();
     expect(s.context.map((e) => e.label)).toEqual(["solo.md"]);
-    expect(hiddenLists(s.appSlot)).toEqual({});
+    expect(hiddenLists(s.workspacePart.appSlot)).toEqual({});
     // And back again, from where the redo took it.
     act.undo();
     expect(s.context.map((e) => e.id)[0]).toBe(entry);
@@ -116,14 +116,14 @@ describe("the way back (the acts the verbs push)", () => {
     const r = hide(s, join(root, "solo.md"));
     if (!r.before.removed) throw new Error("no removal recorded");
     const act = removalAct(s, hideLabel(r.path), r.before.removed, r.before.hidden);
-    s.addContext(join(root, "solo.md"));
+    s.contextPart.addContext(join(root, "solo.md"));
     expect(() => act.undo()).toThrow(GoneError);
   });
 
   test("a list act whose entry left the context is a GoneError both ways", () => {
     const r = hide(s, join(set, "drafts"));
     const act = listAct(s, hideLabel(r.path), entry, r.before.hidden);
-    s.removeContext(entry);
+    s.contextPart.removeContext(entry);
     expect(() => act.undo()).toThrow(GoneError);
     expect(() => act.redo?.()).toThrow(GoneError);
   });
@@ -135,23 +135,23 @@ describe("the way back (the acts the verbs push)", () => {
     const act = listAct(s, unhideLabel(u.restored), entry, u.before);
     expect(act.label).toBe("brought back 2 hidden items");
     act.undo();
-    expect(hiddenLists(s.appSlot)[entry]).toEqual(["drafts/old", "a.md"]);
+    expect(hiddenLists(s.workspacePart.appSlot)[entry]).toEqual(["drafts/old", "a.md"]);
     expect(tree()).toEqual(["drafts", "drafts/rough.md"]);
     act.redo?.();
-    expect(hiddenLists(s.appSlot)).toEqual({});
+    expect(hiddenLists(s.workspacePart.appSlot)).toEqual({});
   });
 
   test("a removed entry's list is pruned at the next change, and the agent never reads it", () => {
     const other = join(root, "other");
     mkdirSync(other);
     writeFileSync(join(other, "b.md"), "# B\n");
-    const otherId = s.addContext(other).entry.id;
+    const otherId = s.contextPart.addContext(other).entry.id;
     hide(s, join(set, "drafts"));
     // Taken out by the kit's own removal (`context.remove`), not by hide.
-    s.removeContext(entry);
+    s.contextPart.removeContext(entry);
     expect(liveHiddenLists(s)).toEqual({});
     hide(s, join(other, "b.md"));
-    expect(hiddenLists(s.appSlot)).toEqual({ [otherId]: ["b.md"] });
+    expect(hiddenLists(s.workspacePart.appSlot)).toEqual({ [otherId]: ["b.md"] });
   });
 });
 
@@ -168,7 +168,7 @@ describe("the hidden list survives", () => {
     hide(s, join(set, "drafts"));
     writeFileSync(join(set, "drafts", "new.md"), "# New\n");
     writeFileSync(join(set, "fresh.md"), "# Fresh\n");
-    s.rescan(entry);
+    s.contextPart.rescan(entry);
     expect(tree()).toEqual(["a.md", "fresh.md"]);
   });
 });
@@ -186,7 +186,7 @@ describe("the slot", () => {
     m.app = { version: 1 };
     writeFileSync(path, JSON.stringify(m));
     const back = WorkspaceSession.restore(sessions, scriptoriumApp, s.id);
-    expect(back.appSlot).toEqual({ hidden: {} });
+    expect(back.workspacePart.appSlot).toEqual({ hidden: {} });
     expect(tree(back)).toContain("drafts/rough.md");
   });
 });

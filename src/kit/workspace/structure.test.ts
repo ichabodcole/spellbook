@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { homeDir } from "../lib/home.ts";
 import type { ContextNode } from "./protocol";
 import { tilde, WorkspaceSession } from "./session";
+import { Structure } from "./session/structure.ts";
 import { refusal, tempRoot, testApp } from "./testing";
 
 let root: string;
@@ -40,7 +41,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const session = () => {
   const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-  s.addContext(set);
+  s.contextPart.addContext(set);
   return s;
 };
 
@@ -65,9 +66,9 @@ const overlapping = (at: string): WorkspaceSession => {
 describe("new documents and folders", () => {
   test("a document in a set is a real empty file, shown at once; a default name never collides", () => {
     const s = session();
-    const one = s.createDoc(set);
-    const two = s.createDoc(join(set, "part"));
-    const three = s.createDoc(set);
+    const one = s.structure.createDoc(set);
+    const two = s.structure.createDoc(join(set, "part"));
+    const three = s.structure.createDoc(set);
     expect(one.path).toBe(join(set, "Untitled.md"));
     expect(two.path).toBe(join(set, "part", "Untitled.md"));
     expect(three.path).toBe(join(set, "Untitled 2.md"));
@@ -77,116 +78,122 @@ describe("new documents and folders", () => {
 
   test("an explicit name that exists is refused, and nothing is overwritten", () => {
     const s = session();
-    const e = refusal(() => s.createDoc(set, "a.md"));
+    const e = refusal(() => s.structure.createDoc(set, "a.md"));
     expect(e.status).toBe(409);
     expect(readFileSync(join(set, "a.md"), "utf8")).toBe("# A\n");
   });
 
   test("a name without a document extension gets .md; a path-like name is refused", () => {
     const s = session();
-    expect(s.createDoc(set, "notes").path).toBe(join(set, "notes.md"));
-    expect(refusal(() => s.createDoc(set, "../escape.md")).status).toBe(400);
-    expect(refusal(() => s.createDoc(set, ".secret.md")).status).toBe(400);
+    expect(s.structure.createDoc(set, "notes").path).toBe(join(set, "notes.md"));
+    expect(refusal(() => s.structure.createDoc(set, "../escape.md")).status).toBe(400);
+    expect(refusal(() => s.structure.createDoc(set, ".secret.md")).status).toBe(400);
   });
 
   test("a document may start with text, and `free` takes the next free name rather than refusing", () => {
     const s = session();
-    const one = s.createDoc(set, "a", { text: "A seed note.\n", free: true });
+    const one = s.structure.createDoc(set, "a", { text: "A seed note.\n", free: true });
     expect(one.path).toBe(join(set, "a 2.md"));
     expect(readFileSync(one.path, "utf8")).toBe("A seed note.\n");
     expect(readFileSync(join(set, "a.md"), "utf8")).toBe("# A\n");
-    expect(s.createDoc(set, "fresh", { text: "x", free: true }).path).toBe(join(set, "fresh.md"));
+    expect(s.structure.createDoc(set, "fresh", { text: "x", free: true }).path).toBe(
+      join(set, "fresh.md"),
+    );
     expect(rels(entryAt(s, set)?.nodes ?? [])).toContain("a 2.md");
     // Without `free`, a taken name is still refused.
-    expect(refusal(() => s.createDoc(set, "a", { text: "y" })).status).toBe(409);
+    expect(refusal(() => s.structure.createDoc(set, "a", { text: "y" })).status).toBe(409);
   });
 
   test("a new empty folder is shown: it used to vanish from the mirror", () => {
     const s = session();
-    const f = s.createFolder(set);
+    const f = s.structure.createFolder(set);
     expect(f.path).toBe(join(set, "New folder"));
     expect(rels(entryAt(s, set)?.nodes ?? [])).toContain("New folder");
-    expect(s.createDoc(f.path).path).toBe(join(set, "New folder", "Untitled.md"));
+    expect(s.structure.createDoc(f.path).path).toBe(join(set, "New folder", "Untitled.md"));
   });
 
   test("a folder outside every mirrored entry is refused: the context stays the way in", () => {
     const s = session();
-    expect(refusal(() => s.createDoc(root)).status).toBe(400);
+    expect(refusal(() => s.structure.createDoc(root)).status).toBe(400);
     expect(existsSync(join(root, "Untitled.md"))).toBe(false);
     // A listed entry's folder is not a destination either: it holds one file, not a set.
-    s.addContext(join(root, "solo.md"));
-    expect(refusal(() => s.createDoc(root)).status).toBe(400);
+    s.contextPart.addContext(join(root, "solo.md"));
+    expect(refusal(() => s.structure.createDoc(root)).status).toBe(400);
   });
 });
 
 describe("move and rename: real moves, and the model follows", () => {
   test("a document moved into a folder moves on disk and keeps its versions", () => {
     const s = session();
-    const { slug } = s.openPath(join(set, "a.md"));
-    s.newVersion({ doc: slug, by: "agent" });
-    const r = s.move(join(set, "a.md"), join(set, "part"));
+    const { slug } = s.documents.openPath(join(set, "a.md"));
+    s.documents.newVersion({ doc: slug, by: "agent" });
+    const r = s.structure.move(join(set, "a.md"), join(set, "part"));
     expect(r.path).toBe(join(set, "part", "a.md"));
     expect(existsSync(join(set, "a.md"))).toBe(false);
     expect(readFileSync(r.path, "utf8")).toBe("# A\n");
-    const d = s.doc(slug);
+    const d = s.views.doc(slug);
     expect(d.original).toBe(r.path);
     expect(d.rel).toBe("part/a.md");
     expect(d.versions.map((v) => v.n)).toEqual([1, 2]);
     // Save still writes, to the new path: admission survives the move.
-    s.save(slug);
+    s.saving.save(slug);
     expect(existsSync(r.path)).toBe(true);
   });
 
   test("a single document dragged into a set becomes part of it: its own entry goes", () => {
     const s = session();
-    s.addContext(join(root, "solo.md"));
+    s.contextPart.addContext(join(root, "solo.md"));
     expect(s.context).toHaveLength(2);
-    s.move(join(root, "solo.md"), set);
+    s.structure.move(join(root, "solo.md"), set);
     expect(s.context).toHaveLength(1);
     expect(rels(entryAt(s, set)?.nodes ?? [])).toContain("solo.md");
   });
 
   test("moving into itself, into where it already is, or onto an existing name is refused", () => {
     const s = session();
-    s.createFolder(join(set, "part"), "inner");
-    expect(refusal(() => s.move(join(set, "part"), join(set, "part", "inner"))).status).toBe(400);
-    expect(refusal(() => s.move(join(set, "a.md"), set)).status).toBe(400);
+    s.structure.createFolder(join(set, "part"), "inner");
+    expect(
+      refusal(() => s.structure.move(join(set, "part"), join(set, "part", "inner"))).status,
+    ).toBe(400);
+    expect(refusal(() => s.structure.move(join(set, "a.md"), set)).status).toBe(400);
     writeFileSync(join(set, "part", "a.md"), "other");
-    s.rescan(entryAt(s, set)?.id ?? "");
-    expect(refusal(() => s.move(join(set, "a.md"), join(set, "part"))).status).toBe(409);
+    s.contextPart.rescan(entryAt(s, set)?.id ?? "");
+    expect(refusal(() => s.structure.move(join(set, "a.md"), join(set, "part"))).status).toBe(409);
     expect(readFileSync(join(set, "part", "a.md"), "utf8")).toBe("other");
   });
 
   test("rename keeps a document extension, follows an open doc, and renames a set's folder", () => {
     const s = session();
-    const { slug } = s.openPath(join(set, "part", "b.md"));
-    expect(s.rename(join(set, "part", "b.md"), "beta").path).toBe(join(set, "part", "beta.md"));
-    expect(s.doc(slug).original).toBe(join(set, "part", "beta.md"));
-    const r = s.rename(set, "renamed");
+    const { slug } = s.documents.openPath(join(set, "part", "b.md"));
+    expect(s.structure.rename(join(set, "part", "b.md"), "beta").path).toBe(
+      join(set, "part", "beta.md"),
+    );
+    expect(s.views.doc(slug).original).toBe(join(set, "part", "beta.md"));
+    const r = s.structure.rename(set, "renamed");
     expect(entryAt(s, r.path)?.label).toBe("renamed");
-    expect(s.doc(slug).original).toBe(join(root, "renamed", "part", "beta.md"));
+    expect(s.views.doc(slug).original).toBe(join(root, "renamed", "part", "beta.md"));
   });
 
   test("a path the context does not show cannot be moved or renamed", () => {
     const s = session();
-    expect(refusal(() => s.move(join(root, "solo.md"), set)).status).toBe(404);
-    expect(refusal(() => s.rename(join(root, "solo.md"), "x")).status).toBe(404);
+    expect(refusal(() => s.structure.move(join(root, "solo.md"), set)).status).toBe(404);
+    expect(refusal(() => s.structure.rename(join(root, "solo.md"), "x")).status).toBe(404);
   });
 });
 
 describe("moving out of a set: into the workspace folder, as its own entry", () => {
   test("a document moved out of a set becomes its own listed entry, and keeps its versions", () => {
     const s = session();
-    const { slug } = s.openPath(join(set, "part", "b.md"));
-    s.newVersion({ doc: slug, by: "agent" });
-    const r = s.move(join(set, "part", "b.md"), ws);
+    const { slug } = s.documents.openPath(join(set, "part", "b.md"));
+    s.documents.newVersion({ doc: slug, by: "agent" });
+    const r = s.structure.move(join(set, "part", "b.md"), ws);
     expect(r).toEqual({ path: join(ws, "b.md"), from: join(set, "part", "b.md") });
     expect(existsSync(join(set, "part", "b.md"))).toBe(false);
     expect(readFileSync(join(ws, "b.md"), "utf8")).toBe("# B\n");
     expect(rels(entryAt(s, set)?.nodes ?? [])).not.toContain("part/b.md");
     const own = s.context.filter((e) => e.membership === "listed");
     expect(own.map((e) => [e.root, e.nodes.map((n) => n.rel)])).toEqual([[ws, ["b.md"]]]);
-    const d = s.doc(slug);
+    const d = s.views.doc(slug);
     expect(d.original).toBe(join(ws, "b.md"));
     expect(d.entryId).toBe(own[0]?.id ?? "");
     expect(d.versions.map((v) => v.n)).toEqual([1, 2]);
@@ -194,8 +201,8 @@ describe("moving out of a set: into the workspace folder, as its own entry", () 
 
   test("and back again: a move into the set takes the listed entry away", () => {
     const s = session();
-    s.move(join(set, "a.md"), ws);
-    s.move(join(ws, "a.md"), set);
+    s.structure.move(join(set, "a.md"), ws);
+    s.structure.move(join(ws, "a.md"), set);
     expect(existsSync(join(set, "a.md"))).toBe(true);
     expect(s.context).toHaveLength(1);
     expect(rels(entryAt(s, set)?.nodes ?? [])).toContain("a.md");
@@ -206,8 +213,8 @@ describe("moving out of a set: into the workspace folder, as its own entry", () 
     const png = join(set, "fox.png");
     writeFileSync(png, Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"));
     writeFileSync(`${png}.md`, "---\ntype: image\n---\n");
-    s.rescan(entryAt(s, set)?.id ?? "");
-    const r = s.move(png, ws);
+    s.contextPart.rescan(entryAt(s, set)?.id ?? "");
+    const r = s.structure.move(png, ws);
     expect(r).toEqual({ path: join(ws, "fox.png"), from: png, sidecar: join(ws, "fox.png.md") });
     const listed = s.context
       .filter((e) => e.membership === "listed")
@@ -218,7 +225,7 @@ describe("moving out of a set: into the workspace folder, as its own entry", () 
 
   test("a folder moved out of a set becomes a set of its own", () => {
     const s = session();
-    const r = s.move(join(set, "part"), ws);
+    const r = s.structure.move(join(set, "part"), ws);
     expect(r.path).toBe(join(ws, "part"));
     expect(entryAt(s, join(ws, "part"))?.membership).toBe("mirrored");
     expect(rels(entryAt(s, join(ws, "part"))?.nodes ?? [])).toEqual(["b.md"]);
@@ -227,7 +234,7 @@ describe("moving out of a set: into the workspace folder, as its own entry", () 
   test("a name already in the workspace is refused, and nothing moves", () => {
     const s = session();
     writeFileSync(join(ws, "a.md"), "theirs");
-    expect(refusal(() => s.move(join(set, "a.md"), ws)).status).toBe(409);
+    expect(refusal(() => s.structure.move(join(set, "a.md"), ws)).status).toBe(409);
     expect(readFileSync(join(ws, "a.md"), "utf8")).toBe("theirs");
     expect(existsSync(join(set, "a.md"))).toBe(true);
   });
@@ -237,7 +244,7 @@ describe("the workspace and a set may not overlap", () => {
   test("setting the workspace to a set's folder, or a folder inside one, is refused naming the set", () => {
     const s = session();
     for (const at of [set, join(set, "part")]) {
-      const e = refusal(() => s.setWorkspace(at));
+      const e = refusal(() => s.workspacePart.setWorkspace(at));
       expect(e.status).toBe(409);
       expect(e.message).toContain("the set set");
       expect(e.message).toContain(set);
@@ -250,7 +257,9 @@ describe("the workspace and a set may not overlap", () => {
     const s = session();
     const alias = join(root, "alias");
     symlinkSync(set, alias);
-    expect(refusal(() => s.setWorkspace(join(alias, "part"))).message).toContain("the set set");
+    expect(refusal(() => s.workspacePart.setWorkspace(join(alias, "part"))).message).toContain(
+      "the set set",
+    );
   });
 
   test("a set whose folder is the workspace, or holds it, is refused, and nothing is added", () => {
@@ -258,29 +267,31 @@ describe("the workspace and a set may not overlap", () => {
     mkdirSync(inner, { recursive: true });
     const s = WorkspaceSession.create(sessions, testApp, undefined, inner);
     for (const at of [inner, join(root, "outer")]) {
-      const e = refusal(() => s.addContext(at));
+      const e = refusal(() => s.contextPart.addContext(at));
       expect(e.status).toBe(409);
       expect(e.message).toContain(inner);
     }
-    expect(refusal(() => s.addContext(inner)).message).toContain("is the workspace folder");
-    expect(refusal(() => s.addContext(join(root, "outer"))).message).toContain(
+    expect(refusal(() => s.contextPart.addContext(inner)).message).toContain(
+      "is the workspace folder",
+    );
+    expect(refusal(() => s.contextPart.addContext(join(root, "outer"))).message).toContain(
       "holds the workspace folder",
     );
     expect(s.context).toHaveLength(0);
     // A document in the workspace is no set: it is listed as before.
     writeFileSync(join(inner, "n.md"), "# n\n");
-    expect(s.addContext(join(inner, "n.md")).added).toBe(true);
+    expect(s.contextPart.addContext(join(inner, "n.md")).added).toBe(true);
   });
 
   test("a set inside the workspace is allowed, and its files show once, in the set", () => {
     const s = session();
-    s.setWorkspace(root);
-    expect(s.workspaceOverlap()).toBeNull();
+    s.workspacePart.setWorkspace(root);
+    expect(s.workspacePart.workspaceOverlap()).toBeNull();
     // New things at the top of the workspace, and a move out of the set, are
     // listed entries; nothing in the set is listed beside it.
-    s.createDoc(root, "top.md");
-    s.move(join(set, "a.md"), root);
-    s.importText("dropped.md", "x");
+    s.structure.createDoc(root, "top.md");
+    s.structure.move(join(set, "a.md"), root);
+    s.structure.importText("dropped.md", "x");
     const shown = s.context.flatMap((e) =>
       e.membership === "mirrored"
         ? rels(e.nodes).map((r) => join(e.root, r))
@@ -301,24 +312,24 @@ describe("the workspace and a set may not overlap", () => {
   test("a session that already overlaps still opens, and the checkup says what to change", () => {
     const s = overlapping(join(set, "part"));
     expect(s.workspace).toBe(join(set, "part"));
-    expect(s.workspaceOverlap()).toEqual({ label: "set", root: set, same: false });
-    const f = s.checkup().find((x) => x.kind === "workspace.overlap");
+    expect(s.workspacePart.workspaceOverlap()).toEqual({ label: "set", root: set, same: false });
+    const f = s.views.checkup().find((x) => x.kind === "workspace.overlap");
     expect(f?.message).toContain("inside the set set");
     expect(f?.message).toContain(`such as ${root}`);
     expect(f?.fix).toContain("remove set from the context");
     // Changing it is allowed, to a folder outside the set.
-    s.setWorkspace(ws);
-    expect(s.workspaceOverlap()).toBeNull();
-    expect(s.checkup().some((x) => x.kind === "workspace.overlap")).toBe(false);
+    s.workspacePart.setWorkspace(ws);
+    expect(s.workspacePart.workspaceOverlap()).toBeNull();
+    expect(s.views.checkup().some((x) => x.kind === "workspace.overlap")).toBe(false);
   });
 
   test("the overlap is said once per session, not at every restore, and again only when it changes", () => {
     const s = overlapping(join(set, "part"));
-    expect(s.overlapToSay()?.label).toBe("set");
+    expect(s.workspacePart.overlapToSay()?.label).toBe("set");
     const again = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(again.overlapToSay()).toBeNull();
+    expect(again.workspacePart.overlapToSay()).toBeNull();
     // The doctor still lists it every time.
-    expect(again.checkup().some((x) => x.kind === "workspace.overlap")).toBe(true);
+    expect(again.views.checkup().some((x) => x.kind === "workspace.overlap")).toBe(true);
   });
 
   test("paths in words show the home folder as ~", () => {
@@ -331,12 +342,12 @@ describe("the workspace and a set may not overlap", () => {
 describe("undo of a move goes back, wherever back is", () => {
   test("a set's whole folder moved into the workspace returns to a folder that is no set", () => {
     const s = session();
-    const r = s.move(set, ws);
+    const r = s.structure.move(set, ws);
     expect(r.path).toBe(join(ws, "set"));
     // The folder it came from (root) is not a place a party may move to...
-    expect(refusal(() => s.move(join(ws, "set"), root)).status).toBe(400);
+    expect(refusal(() => s.structure.move(join(ws, "set"), root)).status).toBe(400);
     // ...but the undo of the move takes it back there.
-    const back = s.move(join(ws, "set"), root, { back: true });
+    const back = s.structure.move(join(ws, "set"), root, { back: true });
     expect(back.path).toBe(set);
     expect(entryAt(s, set)?.membership).toBe("mirrored");
     expect(rels(entryAt(s, set)?.nodes ?? [])).toContain("a.md");
@@ -344,10 +355,10 @@ describe("undo of a move goes back, wherever back is", () => {
 
   test("a folder that has gone is a refusal in words", () => {
     const s = session();
-    s.move(join(set, "a.md"), join(set, "part"));
+    s.structure.move(join(set, "a.md"), join(set, "part"));
     rmSync(join(root, "nowhere"), { recursive: true, force: true });
     const e = refusal(() =>
-      s.move(join(set, "part", "a.md"), join(root, "nowhere"), { back: true }),
+      s.structure.move(join(set, "part", "a.md"), join(root, "nowhere"), { back: true }),
     );
     expect(e.status).toBe(409);
     expect(e.message).toContain("no longer a folder");
@@ -362,9 +373,13 @@ describe("the workspace: where drops and new top-level things land", () => {
     expect(bare.workspace).not.toBe(homeDir());
     // Made on demand: a drop and a new document both land there.
     expect(existsSync(bare.workspace)).toBe(false);
-    expect(bare.importText("note.md", "x").path).toBe(join(bare.dir, "imported", "note.md"));
+    expect(bare.structure.importText("note.md", "x").path).toBe(
+      join(bare.dir, "imported", "note.md"),
+    );
     const other = WorkspaceSession.create(sessions, testApp);
-    expect(other.createDoc(other.workspace).path).toBe(join(other.dir, "imported", "Untitled.md"));
+    expect(other.structure.createDoc(other.workspace).path).toBe(
+      join(other.dir, "imported", "Untitled.md"),
+    );
     expect(existsSync(join(other.dir, "imported", "Untitled.md"))).toBe(true);
   });
 
@@ -372,9 +387,9 @@ describe("the workspace: where drops and new top-level things land", () => {
     const s = session();
     rmSync(ws, { recursive: true });
     for (const act of [
-      () => s.createDoc(ws),
-      () => s.createFolder(ws),
-      () => s.importText("a.md", "x"),
+      () => s.structure.createDoc(ws),
+      () => s.structure.createFolder(ws),
+      () => s.structure.importText("a.md", "x"),
     ]) {
       const e = refusal(act);
       expect(e.status).toBe(409);
@@ -396,7 +411,7 @@ describe("the workspace: where drops and new top-level things land", () => {
         writable = false;
       }
       if (!writable) {
-        expect(refusal(() => s.setWorkspace(locked)).status).toBe(400);
+        expect(refusal(() => s.workspacePart.setWorkspace(locked)).status).toBe(400);
         expect(s.workspace).toBe(ws);
       }
     } finally {
@@ -406,16 +421,16 @@ describe("the workspace: where drops and new top-level things land", () => {
 
   test("setWorkspace takes an existing folder, and refuses a missing path or a file", () => {
     const s = session();
-    expect(s.setWorkspace(root)).toEqual({ path: root, from: ws });
+    expect(s.workspacePart.setWorkspace(root)).toEqual({ path: root, from: ws });
     expect(s.workspace).toBe(root);
-    expect(refusal(() => s.setWorkspace(join(root, "nope"))).status).toBe(404);
-    expect(refusal(() => s.setWorkspace(join(root, "solo.md"))).status).toBe(400);
+    expect(refusal(() => s.workspacePart.setWorkspace(join(root, "nope"))).status).toBe(404);
+    expect(refusal(() => s.workspacePart.setWorkspace(join(root, "solo.md"))).status).toBe(400);
     expect(s.workspace).toBe(root);
   });
 
   test("the workspace survives a restore", () => {
     const s = session();
-    s.setWorkspace(root);
+    s.workspacePart.setWorkspace(root);
     expect(WorkspaceSession.restore(sessions, testApp, s.id).workspace).toBe(root);
   });
 
@@ -427,7 +442,7 @@ describe("the workspace: where drops and new top-level things land", () => {
       writeFileSync(file, JSON.stringify(m));
     };
     const withEntry = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    withEntry.addContext(join(root, "solo.md"));
+    withEntry.contextPart.addContext(join(root, "solo.md"));
     strip(withEntry.id);
     const r = WorkspaceSession.restore(sessions, testApp, withEntry.id);
     expect(r.workspace).toBe(root);
@@ -442,7 +457,7 @@ describe("the workspace: where drops and new top-level things land", () => {
     strip(withSet.id);
     const fromSet = WorkspaceSession.restore(sessions, testApp, withSet.id);
     expect(fromSet.workspace).toBe(join(withSet.dir, "imported"));
-    expect(fromSet.workspaceOverlap()).toBeNull();
+    expect(fromSet.workspacePart.workspaceOverlap()).toBeNull();
 
     const empty = WorkspaceSession.create(sessions, testApp, undefined, ws);
     strip(empty.id);
@@ -453,25 +468,25 @@ describe("the workspace: where drops and new top-level things land", () => {
 
   test("a new document or folder in the workspace is real, and shown as its own entry", () => {
     const s = session();
-    const doc = s.createDoc(ws);
+    const doc = s.structure.createDoc(ws);
     expect(doc.path).toBe(join(ws, "Untitled.md"));
     expect(readFileSync(doc.path, "utf8")).toBe("");
     expect(s.context.some((e) => e.membership === "listed" && e.root === ws)).toBe(true);
-    expect(s.createDoc(ws).path).toBe(join(ws, "Untitled 2.md"));
-    const folder = s.createFolder(ws);
+    expect(s.structure.createDoc(ws).path).toBe(join(ws, "Untitled 2.md"));
+    const folder = s.structure.createFolder(ws);
     // A folder made in the workspace is a set, and is named as one.
     expect(folder.path).toBe(join(ws, "New set"));
     expect(entryAt(s, folder.path)?.membership).toBe("mirrored");
-    expect(s.createFolder(ws).path).toBe(join(ws, "New set 2"));
+    expect(s.structure.createFolder(ws).path).toBe(join(ws, "New set 2"));
     // The new folder is a set now, so things can be made in it, and a folder
     // made in it is a folder.
-    expect(s.createDoc(folder.path).path).toBe(join(ws, "New set", "Untitled.md"));
-    expect(s.createFolder(folder.path).path).toBe(join(ws, "New set", "New folder"));
+    expect(s.structure.createDoc(folder.path).path).toBe(join(ws, "New set", "Untitled.md"));
+    expect(s.structure.createFolder(folder.path).path).toBe(join(ws, "New set", "New folder"));
   });
 
   test("a folder inside a set is still created there, not in the workspace", () => {
     const s = session();
-    expect(s.createDoc(set).path).toBe(join(set, "Untitled.md"));
+    expect(s.structure.createDoc(set).path).toBe(join(set, "Untitled.md"));
     expect(existsSync(join(ws, "Untitled.md"))).toBe(false);
   });
 });
@@ -480,27 +495,27 @@ describe("import: a dropped file is a copy in the workspace folder", () => {
   test("it lands in the workspace, is shown, and opens like any document", () => {
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
     expect(s.context).toHaveLength(0);
-    const r = s.importText("note.md", "# Dropped\n");
+    const r = s.structure.importText("note.md", "# Dropped\n");
     expect(r.path).toBe(join(ws, "note.md"));
     expect(readFileSync(r.path, "utf8")).toBe("# Dropped\n");
     expect(s.context.map((e) => [e.membership, e.nodes.map((n) => n.rel)])).toEqual([
       ["listed", ["note.md"]],
     ]);
     expect(existsSync(join(s.dir, "imported"))).toBe(false);
-    expect(s.openPath(r.path).created).toBe(true);
+    expect(s.documents.openPath(r.path).created).toBe(true);
   });
 
   test("a second drop never overwrites: a name in use gets a free one", () => {
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    s.importText("note.md", "first");
-    const again = s.importText("note.md", "second");
+    s.structure.importText("note.md", "first");
+    const again = s.structure.importText("note.md", "second");
     expect(again.path).toBe(join(ws, "note 2.md"));
     expect(readFileSync(join(ws, "note.md"), "utf8")).toBe("first");
   });
 
   test("a drop into a workspace that is a set (a session from before the block) shows in the set", () => {
     const s = overlapping(set);
-    const r = s.importText("extra.md", "x");
+    const r = s.structure.importText("extra.md", "x");
     expect(r.path).toBe(join(set, "extra.md"));
     expect(rels(entryAt(s, set)?.nodes ?? [])).toContain("extra.md");
     expect(s.context).toHaveLength(1);
@@ -508,78 +523,80 @@ describe("import: a dropped file is a copy in the workspace folder", () => {
 
   test("a drop onto a set lands in that set's folder, and onto anything else is refused", () => {
     const s = session();
-    const r = s.importText("extra.md", "x", join(set, "part"));
+    const r = s.structure.importText("extra.md", "x", join(set, "part"));
     expect(r.path).toBe(join(set, "part", "extra.md"));
     expect(existsSync(join(ws, "extra.md"))).toBe(false);
     expect(rels(entryAt(s, set)?.nodes ?? [])).toContain("part/extra.md");
-    expect(refusal(() => s.importText("x.md", "x", root)).status).toBe(400);
+    expect(refusal(() => s.structure.importText("x.md", "x", root)).status).toBe(400);
   });
 
   test("a non-document is refused with the extensions, and a folder name points at the picker", () => {
     const s = session();
-    const e = refusal(() => s.importText("pic.png", "x"));
+    const e = refusal(() => s.structure.importText("pic.png", "x"));
     expect(e.status).toBe(400);
     expect(e.choices).toContain(".md");
-    const folder = refusal(() => s.importText("Some Folder", ""));
+    const folder = refusal(() => s.structure.importText("Some Folder", ""));
     expect(folder.hint).toContain("file picker");
   });
 
   test("an oversized text is refused", () => {
     const s = session();
-    const big = "x".repeat(WorkspaceSession.IMPORT_MAX_BYTES + 1);
-    expect(refusal(() => s.importText("big.md", big)).status).toBe(400);
+    const big = "x".repeat(Structure.IMPORT_MAX_BYTES + 1);
+    expect(refusal(() => s.structure.importText("big.md", big)).status).toBe(400);
     expect(existsSync(join(ws, "big.md"))).toBe(false);
   });
 
   test("a workspace that has gone is refused in words", () => {
     const s = session();
     rmSync(ws, { recursive: true });
-    expect(refusal(() => s.importText("a.md", "x")).status).toBe(409);
+    expect(refusal(() => s.structure.importText("a.md", "x")).status).toBe(409);
   });
 
   test("a name with a path in it cannot reach outside the workspace", () => {
     const s = session();
-    expect(refusal(() => s.importText("../escape.md", "x")).status).toBe(400);
-    expect(refusal(() => s.importText("a/b.md", "x")).status).toBe(400);
+    expect(refusal(() => s.structure.importText("../escape.md", "x")).status).toBe(400);
+    expect(refusal(() => s.structure.importText("a/b.md", "x")).status).toBe(400);
   });
 });
 
 describe("revealTarget: only paths the session already knows", () => {
   test("a shown document, a set folder, the session folder and its contents pass", () => {
     const s = session();
-    const { slug } = s.openPath(join(set, "a.md"));
-    expect(s.revealTarget(join(set, "part", "b.md"))).toBe(join(set, "part", "b.md"));
-    expect(s.revealTarget(set)).toBe(set);
-    expect(s.revealTarget(s.dir)).toBe(s.dir);
-    expect(s.revealTarget(s.readVersion(slug, 1).path)).toBe(s.readVersion(slug, 1).path);
-    s.importText("note.md", "x");
-    expect(s.revealTarget(join(ws, "note.md"))).toBe(join(ws, "note.md"));
+    const { slug } = s.documents.openPath(join(set, "a.md"));
+    expect(s.places.revealTarget(join(set, "part", "b.md"))).toBe(join(set, "part", "b.md"));
+    expect(s.places.revealTarget(set)).toBe(set);
+    expect(s.places.revealTarget(s.dir)).toBe(s.dir);
+    expect(s.places.revealTarget(s.documents.readVersion(slug, 1).path)).toBe(
+      s.documents.readVersion(slug, 1).path,
+    );
+    s.structure.importText("note.md", "x");
+    expect(s.places.revealTarget(join(ws, "note.md"))).toBe(join(ws, "note.md"));
   });
 
   test("anything else is refused as not found, including a path that does not exist", () => {
     const s = session();
     for (const outside of ["/etc/passwd", "/", root, join(root, "solo.md")]) {
-      const e = refusal(() => s.revealTarget(outside));
+      const e = refusal(() => s.places.revealTarget(outside));
       expect(e.status, outside).toBe(404);
     }
-    expect(refusal(() => s.revealTarget(join(set, "nothing-here.md"))).status).toBe(404);
+    expect(refusal(() => s.places.revealTarget(join(set, "nothing-here.md"))).status).toBe(404);
   });
 
   test("a relative path is a usage refusal, never resolved against the daemon's cwd", () => {
     const s = session();
-    expect(refusal(() => s.revealTarget("set/a.md")).status).toBe(400);
+    expect(refusal(() => s.places.revealTarget("set/a.md")).status).toBe(400);
   });
 
   test("a dot-dot cannot carry a request out of the session folder or an entry", () => {
     const s = session();
-    expect(refusal(() => s.revealTarget(join(s.dir, "..", "..", "etc"))).status).toBe(404);
-    expect(refusal(() => s.revealTarget(join(set, "..", "solo.md"))).status).toBe(404);
+    expect(refusal(() => s.places.revealTarget(join(s.dir, "..", "..", "etc"))).status).toBe(404);
+    expect(refusal(() => s.places.revealTarget(join(set, "..", "solo.md"))).status).toBe(404);
   });
 
   test("a symlink inside an entry that points outside is refused", () => {
     symlinkSync(join(root, "solo.md"), join(set, "escape.md"));
     const s = session();
-    expect(refusal(() => s.revealTarget(join(set, "escape.md"))).status).toBe(404);
+    expect(refusal(() => s.places.revealTarget(join(set, "escape.md"))).status).toBe(404);
   });
 
   test("what is revealed is the realpath, and a link from outside pointing in is refused", () => {
@@ -590,12 +607,12 @@ describe("revealTarget: only paths the session already knows", () => {
       // as given is outside, so it is refused even though its realpath is inside.
       symlinkSync(join(set, "a.md"), join(outside, "sneaky.md"));
       symlinkSync(s.dir, join(outside, "session-link"));
-      expect(refusal(() => s.revealTarget(join(outside, "sneaky.md"))).status).toBe(404);
-      expect(refusal(() => s.revealTarget(join(outside, "session-link"))).status).toBe(404);
+      expect(refusal(() => s.places.revealTarget(join(outside, "sneaky.md"))).status).toBe(404);
+      expect(refusal(() => s.places.revealTarget(join(outside, "session-link"))).status).toBe(404);
       // A link inside a root to somewhere else inside a root: allowed, and the
       // file manager is handed the real path, not the link.
       symlinkSync(join(set, "a.md"), join(set, "alias.md"));
-      expect(s.revealTarget(join(set, "alias.md"))).toBe(join(set, "a.md"));
+      expect(s.places.revealTarget(join(set, "alias.md"))).toBe(join(set, "a.md"));
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
@@ -604,9 +621,9 @@ describe("revealTarget: only paths the session already knows", () => {
   test("a listed entry reveals its own file, not its siblings", () => {
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
     writeFileSync(join(root, "sibling.md"), "x");
-    s.addContext(join(root, "solo.md"));
-    expect(s.revealTarget(join(root, "solo.md"))).toBe(join(root, "solo.md"));
-    expect(refusal(() => s.revealTarget(join(root, "sibling.md"))).status).toBe(404);
-    expect(refusal(() => s.revealTarget(root)).status).toBe(404);
+    s.contextPart.addContext(join(root, "solo.md"));
+    expect(s.places.revealTarget(join(root, "solo.md"))).toBe(join(root, "solo.md"));
+    expect(refusal(() => s.places.revealTarget(join(root, "sibling.md"))).status).toBe(404);
+    expect(refusal(() => s.places.revealTarget(root)).status).toBe(404);
   });
 });

@@ -219,6 +219,6 @@ export function refusal(fn: () => unknown): SessionError {
 /** A session whose context is the whole docs folder, so any document in it may be opened. */
 export function inContext(sessions: string, docs: string): WorkspaceSession {
   const s = WorkspaceSession.create(sessions, testApp);
-  s.addContext(docs);
+  s.contextPart.addContext(docs);
   return s;
 }

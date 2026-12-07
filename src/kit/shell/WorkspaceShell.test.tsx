@@ -151,7 +151,7 @@ describe("the shell", () => {
       seen = w.openDoc?.name ?? null;
       return <p>{w.openDoc?.name ?? "no document"}</p>;
     }
-    daemon.session.addContext(join(docs, "solo.md"));
+    daemon.session.contextPart.addContext(join(docs, "solo.md"));
     const m = await mount(<Host extra={{ centre: <Centre /> }} />);
     await waitFor(
       () => (q('[data-pane="context"]')?.textContent ?? "").includes("solo.md"),
@@ -172,7 +172,7 @@ describe("the shell", () => {
       report = w.reportSelection;
       return <p>{w.openDoc ? `open:${w.openDoc.slug}:${w.selection?.text ?? "none"}` : "none"}</p>;
     }
-    daemon.session.addContext(join(docs, "solo.md"));
+    daemon.session.contextPart.addContext(join(docs, "solo.md"));
     const m = await mount(<Host extra={{ centre: <Centre /> }} />);
     await waitFor(
       () => (q('[data-pane="context"]')?.textContent ?? "").includes("solo.md"),
@@ -200,7 +200,7 @@ describe("the shell", () => {
 
   test("the badge slot and the app's menu actions see the document the daemon has open", async () => {
     const targets: Array<{ kind: string; doc?: string }> = [];
-    daemon.session.addContext(join(docs, "solo.md"));
+    daemon.session.contextPart.addContext(join(docs, "solo.md"));
     const m = await mount(
       <Host
         extra={{
@@ -241,7 +241,7 @@ describe("the shell", () => {
   });
 
   test("a document made from the sidebar opens, and arrives in rename mode", async () => {
-    daemon.session.addContext(join(docs, "set"));
+    daemon.session.contextPart.addContext(join(docs, "set"));
     const m = await mount(<Host />);
     await waitFor(() => (q('[data-pane="context"]')?.textContent ?? "").includes("set"), "entry");
     await click(
@@ -678,14 +678,17 @@ describe("the chat rail's mark", () => {
   test("the human's own lines and system lines leave no mark", async () => {
     localStorage.setItem(KEY, SHUT);
     const m = await mount(<Host extra={{ centre: <Centre /> }} />);
-    await waitFor(() => !!reopen() && daemon.session.view().chat !== undefined, "the chat rail");
-    const lines = () => daemon.session.view().chat.length;
+    await waitFor(
+      () => !!reopen() && daemon.session.views.view().chat !== undefined,
+      "the chat rail",
+    );
+    const lines = () => daemon.session.views.view().chat.length;
     const before = lines();
     await settle(() => {
       ws().daemon.send({ op: "say", text: "A note to self." });
     });
     // A revert is the human's own act, reported as a system line.
-    daemon.session.addContext(join(docs, "solo.md"));
+    daemon.session.contextPart.addContext(join(docs, "solo.md"));
     await settle(() => {
       ws().daemon.send({ op: "open", path: join(docs, "solo.md") });
     });
@@ -695,7 +698,7 @@ describe("the chat rail's mark", () => {
     });
     await waitFor(() => lines() >= before + 2, "a human line and a system line");
     expect(
-      daemon.session
+      daemon.session.views
         .view()
         .chat.slice(before)
         .map((l) => l.from),

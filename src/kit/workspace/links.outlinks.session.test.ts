@@ -51,7 +51,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("outlinks", () => {
   test("each link the document writes, in order, with where it landed", () => {
-    const o = s.outlinks(at("index.md"));
+    const o = s.linkReports.outlinks(at("index.md"));
     expect(o).toMatchObject({ path: at("index.md"), shown: "index.md", version: null, count: 6 });
     expect(o.links.map((l) => [l.line, l.raw, l.state, l.path ?? l.scheme ?? null])).toEqual([
       [3, "./locations/the-cave.md?rel=contrasts-with", "in-context", at("locations/the-cave.md")],
@@ -67,43 +67,43 @@ describe("outlinks", () => {
   });
 
   test("reads the active version, or a held version asked for; a version of a document not held is refused", () => {
-    expect(refusal(() => s.outlinks(at("index.md"), 1)).status).toBe(404);
-    const { slug } = s.openPath(at("index.md"));
-    const v2 = s.newVersion({ doc: slug, by: "agent" });
+    expect(refusal(() => s.linkReports.outlinks(at("index.md"), 1)).status).toBe(404);
+    const { slug } = s.documents.openPath(at("index.md"));
+    const v2 = s.documents.newVersion({ doc: slug, by: "agent" });
     writeFileSync(v2.version.path, "# Index\n\n[orientation](./00-orientation.md)\n");
-    expect(s.outlinks(slug).links).toHaveLength(6);
-    const two = s.outlinks(slug, v2.version.n);
+    expect(s.linkReports.outlinks(slug).links).toHaveLength(6);
+    const two = s.linkReports.outlinks(slug, v2.version.n);
     expect(two.version).toBe(v2.version.n);
     expect(two.links.map((l) => l.path)).toEqual([at("00-orientation.md")]);
-    expect(refusal(() => s.outlinks(slug, 99)).status).toBe(404);
+    expect(refusal(() => s.linkReports.outlinks(slug, 99)).status).toBe(404);
   });
 });
 
 describe("documentText", () => {
   test("the file for a document not held, the active version for one held, a held version when asked", () => {
-    expect(s.documentText(at("locations/the-cave.md"))).toEqual({
+    expect(s.linkReports.documentText(at("locations/the-cave.md"))).toEqual({
       path: at("locations/the-cave.md"),
       shown: "locations/the-cave.md",
       version: null,
       text: "---\ntype: location\n---\n# The Cave\n",
     });
-    const { slug } = s.openPath(at("locations/the-cave.md"));
-    s.edit(slug, 1, "# The Cave, edited\n");
-    expect(s.documentText(slug).text).toBe("# The Cave, edited\n");
-    const v2 = s.newVersion({ doc: slug, by: "agent" });
+    const { slug } = s.documents.openPath(at("locations/the-cave.md"));
+    s.documents.edit(slug, 1, "# The Cave, edited\n");
+    expect(s.linkReports.documentText(slug).text).toBe("# The Cave, edited\n");
+    const v2 = s.documents.newVersion({ doc: slug, by: "agent" });
     writeFileSync(v2.version.path, "# The Cave, proposed\n");
-    expect(s.documentText(slug).text).toBe("# The Cave, edited\n");
-    expect(s.documentText(slug, v2.version.n)).toMatchObject({
+    expect(s.linkReports.documentText(slug).text).toBe("# The Cave, edited\n");
+    expect(s.linkReports.documentText(slug, v2.version.n)).toMatchObject({
       version: 2,
       text: "# The Cave, proposed\n",
     });
-    expect(refusal(() => s.documentText(at("nope.md"))).status).toBe(404);
+    expect(refusal(() => s.linkReports.documentText(at("nope.md"))).status).toBe(404);
   });
 });
 
 describe("summaries", () => {
   test("each document's title and kind as the profiles say, a non-canon kind marked; other paths dropped", () => {
-    const got = s.summaries([
+    const got = s.linkReports.summaries([
       at("00-orientation.md"),
       at("locations/the-cave.md"),
       at("index.md"),
@@ -146,11 +146,14 @@ describe("summaries", () => {
 
 describe("searchEach", () => {
   test("one report per query, as search gives it, reading each document once for all of them", () => {
-    const { slug } = s.openPath(at("locations/the-cave.md"));
-    s.edit(slug, 1, "# The Cave\n\nA lantern, unsaved.\n");
+    const { slug } = s.documents.openPath(at("locations/the-cave.md"));
+    s.documents.edit(slug, 1, "# The Cave\n\nA lantern, unsaved.\n");
     const reads = spyOn(fs, "readFileSync");
     try {
-      const [cave, start] = s.searchEach({ queries: ["lantern", "start here"], limit: 50 });
+      const [cave, start] = s.searchPart.searchEach({
+        queries: ["lantern", "start here"],
+        limit: 50,
+      });
       const files = reads.mock.calls.filter(([p]) => typeof p === "string" && p.endsWith(".md"));
       // The three markdown documents (the Cave from its held version), each read
       // once for both queries.
@@ -159,10 +162,10 @@ describe("searchEach", () => {
       expect(cave?.results.map((r) => [r.kind, r.path, r.line])).toEqual([
         ["text", at("locations/the-cave.md"), 3],
       ]);
-      expect(start).toEqual(s.search({ query: "start here", limit: 50 }));
+      expect(start).toEqual(s.searchPart.search({ query: "start here", limit: 50 }));
     } finally {
       reads.mockRestore();
     }
-    expect(refusal(() => s.searchEach({ queries: ["ok", " "] })).status).toBe(400);
+    expect(refusal(() => s.searchPart.searchEach({ queries: ["ok", " "] })).status).toBe(400);
   });
 });

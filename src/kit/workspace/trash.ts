@@ -3,7 +3,7 @@
  * the sidebar. Never `unlink`: a mistake is undone from the Trash, outside the
  * app.
  *
- * Which path may go is the session's rule (`WorkspaceSession.trashPreview`);
+ * Which path may go is the session's rule (`WorkspaceSession.trash.trashPreview`);
  * this module is only the argv and running it. It is an argv and never a shell
  * string: the path is data, whatever it holds, and it is always absolute, so it
  * cannot be read as an option.

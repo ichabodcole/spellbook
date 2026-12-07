@@ -9,7 +9,7 @@
  * status beside its old stale mark and tags (found by the map's verifier with
  * `meta-set status=deprecated`). Here both are read from disk now.
  *
- * The graph is the kit's (`session.linkGraph`, `within` the set's root: the
+ * The graph is the kit's (`session.linkReports.linkGraph`, `within` the set's root: the
  * same answer `link.graph` gives); the frontmatter is `docMeta`'s, cut to the
  * graph's documents. Read-only.
  */
@@ -24,7 +24,7 @@ export const mapVerbs: Record<string, VerbHandler> = {
     const within = args.within;
     if (typeof within !== "string" || within === "")
       throw new SessionError("map needs within: the set's root, absolute", 400);
-    const graph = ctx.session.linkGraph({ within });
+    const graph = ctx.session.linkReports.linkGraph({ within });
     const all = docMeta(ctx.session).docMeta;
     const meta: Record<string, DocSummary> = {};
     for (const n of graph.nodes) {

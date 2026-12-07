@@ -107,7 +107,7 @@ describe("a whole-manifest migrate", () => {
     expect(readFileSync(path, "utf8")).toBe(before);
 
     const s = WorkspaceSession.restore(sessions, migrating(), "old-1");
-    expect(s.messages().map((m) => [m.from, m.text])).toEqual([["human", "hello"]]);
+    expect(s.chats.messages().map((m) => [m.from, m.text])).toEqual([["human", "hello"]]);
     // Nothing else to settle: the conversion alone is why the manifest is written.
     expect(s.restoreReport.outside).toEqual([]);
     expect(s.restoreReport.manifestMigrated).toEqual({
@@ -127,7 +127,7 @@ describe("a whole-manifest migrate", () => {
     const s = WorkspaceSession.restore(sessions, migrating(), "old-v");
     expect(readFileSync(v1, "utf8")).toBe("# Solo, as v1\n");
     expect(readdirSync(join(sessions, "old-v", "docs", "solo"))).toEqual(["v1.md"]);
-    expect(s.readVersion("solo", 1).text).toBe("# Solo, as v1\n");
+    expect(s.documents.readVersion("solo", 1).text).toBe("# Solo, as v1\n");
   });
 
   test("a manifest it cannot convert is refused with its reason, and nothing is written", () => {
@@ -236,7 +236,7 @@ describe("a whole-manifest migrate", () => {
     WorkspaceSession.restore(sessions, migrating(), "old-2");
     const again = WorkspaceSession.restore(sessions, migrating(), "old-2");
     expect(again.restoreReport.manifestMigrated).toBeUndefined();
-    expect(again.messages().map((m) => m.text)).toEqual(["hello"]);
+    expect(again.chats.messages().map((m) => m.text)).toEqual(["hello"]);
     expect(readFileSync(join(sessions, "old-2", PRE_MIGRATE_FILE), "utf8")).toBe(original);
   });
 
@@ -250,7 +250,7 @@ describe("a whole-manifest migrate", () => {
     });
     writeFileSync(path, putBack);
     const s = WorkspaceSession.restore(sessions, migrating(), "old-3");
-    expect(s.messages().map((m) => m.text)).toEqual(["said since"]);
+    expect(s.chats.messages().map((m) => m.text)).toEqual(["said since"]);
     expect(readFileSync(join(sessions, "old-3", PRE_MIGRATE_FILE), "utf8")).toBe(putBack);
   });
 });

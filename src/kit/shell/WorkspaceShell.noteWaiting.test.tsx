@@ -152,7 +152,7 @@ async function mountShell() {
 
 /** Mount with `solo.md` open, on the Notes tab, and return its slug. */
 async function openSolo() {
-  daemon.session.addContext(join(docs, "solo.md"));
+  daemon.session.contextPart.addContext(join(docs, "solo.md"));
   const m = await mountShell();
   await waitFor(() => (q('[data-pane="context"]')?.textContent ?? "").includes("solo.md"), "entry");
   await click(

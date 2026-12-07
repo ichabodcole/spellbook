@@ -25,7 +25,7 @@ function withDoc(name: string, text: string): { s: WorkspaceSession; path: strin
   const path = join(docs, name);
   writeFileSync(path, text);
   const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, root);
-  s.addContext(docs);
+  s.contextPart.addContext(docs);
   return { s, path };
 }
 

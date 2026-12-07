@@ -221,7 +221,7 @@ describe("a JSON document in the pane", () => {
     expect(readFileSync(profile, "utf8")).toBe(VALID);
     expect(viewOf().state.doc.toString()).toBe(BROKEN);
     await waitFor(
-      () => daemon.session.readVersion("location", 1).text === BROKEN,
+      () => daemon.session.documents.readVersion("location", 1).text === BROKEN,
       "the text in the version",
     );
     // The way to the problem.
@@ -313,7 +313,10 @@ describe("a JSON document in the pane", () => {
     });
     const made = (await res.json()) as { path: string };
     writeFileSync(made.path, BROKEN);
-    await waitFor(() => daemon.session.readVersion("location", 2).text === BROKEN, "v2 written");
+    await waitFor(
+      () => daemon.session.documents.readVersion("location", 2).text === BROKEN,
+      "v2 written",
+    );
     await settle(() => {
       client?.send({ op: "activate", doc: "location", version: 2 });
     });
@@ -330,7 +333,7 @@ describe("a JSON document in the pane", () => {
     writeFileSync(quote, "{'a': 1}\n");
     // The world was in the context before these were written: read it again,
     // as adding it after them once did.
-    for (const e of daemon.session.context) daemon.session.rescan(e.id);
+    for (const e of daemon.session.context) daemon.session.contextPart.rescan(e.id);
     await open(comma);
     const at = (name: string, what: string) =>
       waitFor(

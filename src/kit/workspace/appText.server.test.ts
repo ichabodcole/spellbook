@@ -47,9 +47,9 @@ test("ctx.edit writes the active version as the editor does, keeping an outside 
   const { d, slug } = await start({});
   const tail = collectEvents(d.url);
   d.context.edit(slug, 1, "# Solo\n\nmine\n");
-  const active = d.session.activePath(slug) as string;
+  const active = d.session.documents.activePath(slug) as string;
   expect(readFileSync(active, "utf8")).toBe("# Solo\n\nmine\n");
-  expect(d.session.doc(slug).dirty).toBe(true);
+  expect(d.session.views.doc(slug).dirty).toBe(true);
   // Someone else writes the active version; the next edit keeps it as a version first.
   writeFileSync(active, "# Solo\n\ntheirs\n");
   d.context.edit(slug, 1, "# Solo\n\nmine again\n");
@@ -94,7 +94,7 @@ test("beforeClose runs as the daemon stops, while the session still takes a writ
     hooks: { beforeClose: (ctx) => ctx.edit(slug, 1, "# Solo\n\nlast words\n") },
   });
   slug = s0;
-  const active = d.session.activePath(slug) as string;
+  const active = d.session.documents.activePath(slug) as string;
   await d.stop();
   daemon = null;
   expect(readFileSync(active, "utf8")).toBe("# Solo\n\nlast words\n");

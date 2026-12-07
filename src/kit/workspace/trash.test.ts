@@ -70,10 +70,10 @@ describe("what would go", () => {
 
   test("a folder: its files and folders counted, and the documents the session holds", () => {
     const s = inContext(join(root, "sessions"), docs);
-    s.openPath(join(docs, "set", "a.md"));
-    s.edit("a", 1, "unsaved\n");
-    s.openPath(join(docs, "set", "part", "b.md"));
-    const p = s.trashPreview(join(docs, "set"));
+    s.documents.openPath(join(docs, "set", "a.md"));
+    s.documents.edit("a", 1, "unsaved\n");
+    s.documents.openPath(join(docs, "set", "part", "b.md"));
+    const p = s.trash.trashPreview(join(docs, "set"));
     expect(p).toMatchObject({ path: join(docs, "set"), dir: true, files: 3, folders: 1 });
     expect(p.docs).toEqual([
       { slug: "a", name: "a.md", unsaved: true, versions: 1, open: false },
@@ -84,7 +84,7 @@ describe("what would go", () => {
 
   test("a document is one file", () => {
     const s = inContext(join(root, "sessions"), docs);
-    expect(s.trashPreview(join(docs, "solo.md"))).toMatchObject({
+    expect(s.trash.trashPreview(join(docs, "solo.md"))).toMatchObject({
       dir: false,
       files: 1,
       folders: 0,
@@ -94,23 +94,23 @@ describe("what would go", () => {
 
   test("a whole set and a path outside the context are refused", () => {
     const s = inContext(join(root, "sessions"), docs);
-    expect(refusal(() => s.trashPreview(docs)).message).toContain("whole set");
-    expect(refusal(() => s.trashPreview(join(root, "elsewhere.md"))).status).toBe(404);
-    expect(refusal(() => s.trashPreview("relative/a.md")).status).toBe(400);
+    expect(refusal(() => s.trash.trashPreview(docs)).message).toContain("whole set");
+    expect(refusal(() => s.trash.trashPreview(join(root, "elsewhere.md"))).status).toBe(404);
+    expect(refusal(() => s.trash.trashPreview("relative/a.md")).status).toBe(400);
   });
 
   test("after it went: the documents are missing, the open one closes, versions stay", () => {
     const s = inContext(join(root, "sessions"), docs);
-    s.openPath(join(docs, "set", "part", "b.md"));
-    const versionFile = s.doc("b").versions[0]?.path ?? "";
+    s.documents.openPath(join(docs, "set", "part", "b.md"));
+    const versionFile = s.views.doc("b").versions[0]?.path ?? "";
     rmSync(join(docs, "set", "part"), { recursive: true });
-    const r = s.trashed(join(docs, "set", "part"));
+    const r = s.trash.trashed(join(docs, "set", "part"));
     expect(r).toEqual({ docs: ["b"], closed: "b" });
     expect(s.openDocSlug).toBeNull();
-    expect(s.doc("b").missing).toBe("folder");
+    expect(s.views.doc("b").missing).toBe("folder");
     expect(existsSync(versionFile)).toBe(true);
     // The set no longer shows the folder.
-    expect(JSON.stringify(s.view().context)).not.toContain("part");
+    expect(JSON.stringify(s.views.view().context)).not.toContain("part");
   });
 });
 
@@ -244,7 +244,7 @@ describe("the daemon's trash op", () => {
 
   test("a failed move says why, and changes nothing in the session", async () => {
     const { s } = await start();
-    daemon?.session.openPath(join(docs, "set", "a.md"));
+    daemon?.session.documents.openPath(join(docs, "set", "a.md"));
     await daemon?.stop();
     daemon = fixtureDaemon({
       tmp: join(root, "tmp"),
@@ -262,6 +262,6 @@ describe("the daemon's trash op", () => {
     surface.send({ op: "trash", path: join(docs, "set", "a.md"), rid: 6 } as never);
     const err = await surface.waitFor((m) => m.op === "error" && m.requestId === 6);
     expect(err.op === "error" && err.message).toContain("the disk said no");
-    expect(daemon.session.doc("a").missing).toBeUndefined();
+    expect(daemon.session.views.doc("a").missing).toBeUndefined();
   });
 });

@@ -176,7 +176,7 @@ async function chat() {
 
 /** Mount with `solo.md` open, on the Notes tab, and return its slug. */
 async function openSolo(ask?: WorkspaceShellProps["askAboutNotes"]) {
-  daemon.session.addContext(join(docs, "solo.md"));
+  daemon.session.contextPart.addContext(join(docs, "solo.md"));
   w = null;
   const m = await mount(<Host {...(ask !== undefined ? { ask } : {})} />);
   await waitFor(() => w !== null && !!q('[data-pane="chat"]'), "the shell");

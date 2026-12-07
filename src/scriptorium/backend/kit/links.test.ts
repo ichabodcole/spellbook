@@ -99,12 +99,12 @@ describe("on a kit session", () => {
       ].join("\n"),
     );
     s = inContext(join(root, "sessions"), set);
-    s.setLinkSlot(scriptoriumLinkSlot());
+    s.readIndex.setLinkSlot(scriptoriumLinkSlot());
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   test("backlinks keep the frontmatter references apart from the body links", () => {
-    const b = s.backlinks(join(set, "concepts", "exit-codes.md"));
+    const b = s.linkReports.backlinks(join(set, "concepts", "exit-codes.md"));
     // The wiki link lands by bare name; the markdown link by path.
     expect(b.backlinks.map((l) => l.raw).sort()).toEqual([
       "../concepts/exit-codes.md",
@@ -124,7 +124,7 @@ describe("on a kit session", () => {
   });
 
   test("the graph draws them, marked as frontmatter, and a key resolves by type and name", () => {
-    const g = s.linkGraph({ edge: [FRONTMATTER_EDGE] });
+    const g = s.linkReports.linkGraph({ edge: [FRONTMATTER_EDGE] });
     expect(g.edges).toEqual([
       {
         from: join(set, "decisions", "stay.md"),
@@ -134,7 +134,7 @@ describe("on a kit session", () => {
         edge: FRONTMATTER_EDGE,
       },
     ]);
-    expect(s.linkGraph().edgeKinds).toEqual([
+    expect(s.linkReports.linkGraph().edgeKinds).toEqual([
       { kind: "link", count: 2 },
       { kind: FRONTMATTER_EDGE, count: 1 },
     ]);
@@ -153,16 +153,16 @@ describe("on a kit session", () => {
     const log = join(set, "concepts", "log.txt");
     // A session opened after they were written, so its scan lists them.
     s = inContext(join(root, "sessions-2"), set);
-    s.setLinkSlot(scriptoriumLinkSlot());
+    s.readIndex.setLinkSlot(scriptoriumLinkSlot());
     for (const [doc, key, wiki] of [
       [thing, "concept/thing", "thing"],
       [log, "note/log", "log"],
     ] as const) {
-      const b = s.backlinks(doc);
+      const b = s.linkReports.backlinks(doc);
       expect(b.backlinks.map((l) => [l.source, l.raw])).toEqual([[from, wiki]]);
       expect(b.edges?.map((e) => [e.source, e.raw])).toEqual([[from, key]]);
     }
-    const g = s.linkGraph({ focus: from });
+    const g = s.linkReports.linkGraph({ focus: from });
     const out = (edge?: string) =>
       g.edges
         .filter((e) => e.from === from && e.edge === edge)
@@ -171,18 +171,20 @@ describe("on a kit session", () => {
     expect(out(FRONTMATTER_EDGE)).toEqual([log, thing]);
     expect(out(undefined)).toEqual([log, thing]);
     // And nothing about them dangles.
-    expect(s.linkCheck().edges?.links.map((e) => e.raw)).toEqual(["../concepts/missing.md"]);
+    expect(s.linkCheckPart.linkCheck().edges?.links.map((e) => e.raw)).toEqual([
+      "../concepts/missing.md",
+    ]);
   });
 
   test("the link check reports a reference nothing answers, and finds one from the repo root", () => {
-    const c = s.linkCheck();
+    const c = s.linkCheckPart.linkCheck();
     expect(c.edges?.links.map((e) => [e.raw, e.key])).toEqual([
       ["../concepts/missing.md", "related"],
     ]);
     expect(c.dangling.count).toBe(0);
     // `supersedes: src/lint.md` is outside the set, under the repo root: found, not dangling.
-    const stay = s.openPath(join(set, "decisions", "stay.md")).slug;
-    expect(s.resolveLink("src/lint.md", stay)).toEqual({
+    const stay = s.documents.openPath(join(set, "decisions", "stay.md")).slug;
+    expect(s.linkResolve.resolveLink("src/lint.md", stay)).toEqual({
       state: "outside",
       path: join(root, "repo", "src", "lint.md"),
     });

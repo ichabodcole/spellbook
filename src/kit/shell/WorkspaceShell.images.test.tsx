@@ -92,7 +92,7 @@ test("an image opens in the kit's viewer; the app's centre and toolbar stand asi
   expect(row("fox.png")?.querySelector('[data-format="image"]')).not.toBeNull();
 
   await click(row("fox.md"));
-  await waitFor(() => daemon.session.view().openDoc === "fox", "the document");
+  await waitFor(() => daemon.session.views.view().openDoc === "fox", "the document");
   await click(row("fox.png"));
   await waitFor(() => !!q('[data-slot="image-viewer"]'), "the viewer");
   expect(q('[data-testid="app-centre"]')).toBeNull();
@@ -119,7 +119,7 @@ test("an image opens in the kit's viewer; the app's centre and toolbar stand asi
   await waitFor(() => !!q('[data-slot="image-viewer"]'), "the viewer again");
   await click(row("fox.md"));
   await waitFor(() => !q('[data-slot="image-viewer"]'), "the document again");
-  expect(daemon.session.view().openDoc).toBe("fox");
+  expect(daemon.session.views.view().openDoc).toBe("fox");
 });
 
 test("the viewer says where an image is used, and opens a document that uses it", async () => {
@@ -143,7 +143,7 @@ test("the viewer says where an image is used, and opens a document that uses it"
     "listed",
   );
   await click(q('[data-slot="image-backlink"]'));
-  await waitFor(() => daemon.session.view().openDoc === "den", "the document that uses it");
+  await waitFor(() => daemon.session.views.view().openDoc === "den", "the document that uses it");
   // An image nothing uses says nothing.
   await click(row("owl.png"));
   await waitFor(

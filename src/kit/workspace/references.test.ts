@@ -55,7 +55,7 @@ const at = (rel: string) => join(set, rel);
 const main = () => join(board, PIN_BUNDLE.main);
 const session = () => {
   const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, root);
-  s.addContext(set);
+  s.contextPart.addContext(set);
   return s;
 };
 /** Every fix a rename found, as swaps per document, as the daemon's accept sends them. */
@@ -67,7 +67,7 @@ const edits = (links: { path: string; fixes: { from: string; to: string }[] }[] 
 
 describe("the link check", () => {
   test("reports a board's broken references beside the documents' broken links", () => {
-    const check = session().linkCheck();
+    const check = session().linkCheckPart.linkCheck();
     expect(check.dangling.links.map((l) => l.raw)).toEqual(["places/gone.md"]);
     expect(check.references.count).toBe(1);
     expect(check.references.links[0]).toMatchObject({
@@ -90,7 +90,7 @@ describe("the link check", () => {
 
   test("a reference that lands is not reported, and the bundle's own `./` path lands in it", () => {
     writeFileSync(at("places/ruin.md"), "# The Ruin\n");
-    const check = session().linkCheck();
+    const check = session().linkCheckPart.linkCheck();
     expect(check.references.count).toBe(0);
   });
 
@@ -98,7 +98,7 @@ describe("the link check", () => {
     unregisterBundleType(PIN_BUNDLE.extension);
     try {
       registerBundleType({ ...PIN_BUNDLE, references: undefined });
-      expect(session().linkCheck().references.count).toBe(0);
+      expect(session().linkCheckPart.linkCheck().references.count).toBe(0);
     } finally {
       registerBundleType(PIN_BUNDLE);
     }
@@ -107,7 +107,7 @@ describe("the link check", () => {
 
 describe("backlinks", () => {
   test("a document lists the boards it is on, apart from the documents linking to it", () => {
-    const b = session().backlinks(at("places/glade.md"));
+    const b = session().linkReports.backlinks(at("places/glade.md"));
     expect(b.backlinks.map((l) => l.source)).toEqual([at("index.md")]);
     expect(b.count).toBe(1);
     expect(b.bundles).toEqual([
@@ -141,7 +141,7 @@ describe("backlinks", () => {
       writeFileSync(at(`places/${nfc}`), "# Café\n");
       writePinBoard(join(set, "boards"), "Menu", [{ id: "c", file: `places/${nfd}` }]);
       const s = session();
-      const target = s.backlinks(at(`places/${nfc}`));
+      const target = s.linkReports.backlinks(at(`places/${nfc}`));
       expect(target.path.normalize("NFC")).toBe(at(`places/${nfc}`));
       expect(target.bundles.map((b) => [b.name, b.refs[0]?.raw])).toEqual([
         ["Menu", `places/${nfd}`],
@@ -150,12 +150,12 @@ describe("backlinks", () => {
   );
 
   test("a document no board points at has none", () => {
-    expect(session().backlinks(at("index.md")).bundles).toEqual([]);
+    expect(session().linkReports.backlinks(at("index.md")).bundles).toEqual([]);
   });
 
   test("a board a second board points at lists it, by the folder the card names", () => {
     writePinBoard(join(set, "boards"), "Index", [{ id: "q", file: "boards/The well.pinbundle" }]);
-    const b = session().backlinks(main());
+    const b = session().linkReports.backlinks(main());
     expect(b.bundles.map((x) => x.name)).toEqual(["Index"]);
   });
 });
@@ -163,8 +163,8 @@ describe("backlinks", () => {
 describe("the graph", () => {
   test("boards are nodes of their own kind only when asked, with an edge marked reference", () => {
     const s = session();
-    expect(s.linkGraph().nodes.some((n) => n.path === main())).toBe(false);
-    const g = s.linkGraph({ bundles: true });
+    expect(s.linkReports.linkGraph().nodes.some((n) => n.path === main())).toBe(false);
+    const g = s.linkReports.linkGraph({ bundles: true });
     const node = g.nodes.find((n) => n.path === main());
     expect(node).toMatchObject({
       title: "The well",
@@ -180,14 +180,14 @@ describe("the graph", () => {
     // A reference is no untyped link in the legend.
     expect(g.untyped).toBe(1);
     expect(g.total).toEqual({ nodes: 3, edges: 2, links: 2, bundles: 1, references: 1 });
-    expect(s.linkGraph().total.bundles === undefined).toBe(true);
+    expect(s.linkReports.linkGraph().total.bundles === undefined).toBe(true);
   });
 });
 
 describe("a rename updates a board's references", () => {
   test("a closed board: its references are found, written as its type writes them, subpath kept", () => {
     const s = session();
-    const r = s.rename(at("places/glade.md"), "the-glade.md", { links: true });
+    const r = s.structure.rename(at("places/glade.md"), "the-glade.md", { links: true });
     const fixes = (r.links ?? []).find((d) => d.path === main());
     expect(fixes).toEqual({
       path: main(),
@@ -203,7 +203,7 @@ describe("a rename updates a board's references", () => {
         },
       ],
     });
-    const done = s.rewriteLinks(edits(r.links));
+    const done = s.relinkOnMove.rewriteLinks(edits(r.links));
     expect(done.docs.find((d) => d.path === main())).toEqual({
       path: main(),
       count: 1,
@@ -216,32 +216,34 @@ describe("a rename updates a board's references", () => {
         PINS[2] as Record<string, unknown>,
       ]),
     );
-    expect(s.backlinks(at("places/the-glade.md")).bundles.map((b) => b.name)).toEqual(["The well"]);
+    expect(s.linkReports.backlinks(at("places/the-glade.md")).bundles.map((b) => b.name)).toEqual([
+      "The well",
+    ]);
   });
 
   test("a moved board's own `./` references and its root references still land: nothing is offered", () => {
     mkdirSync(at("archive"));
     const s = session();
-    const r = s.move(board, at("archive"), { links: true });
+    const r = s.structure.move(board, at("archive"), { links: true });
     expect((r.links ?? []).filter((d) => d.noun)).toEqual([]);
   });
 
   test("a held board: its file and its active version, unsaved edits kept", () => {
     const s = session();
-    const { slug: doc } = s.openPath(board);
-    const d = s.doc(doc);
+    const { slug: doc } = s.documents.openPath(board);
+    const d = s.views.doc(doc);
     // An unsaved edit: the second pin's note changed in the active version only.
     const edited = pinsText([PINS[0], { ...PINS[1], note: "Ruin, unsaved" }, PINS[2]] as Record<
       string,
       unknown
     >[]);
-    s.edit(doc, d.active, edited);
-    const r = s.rename(at("places/glade.md"), "the-glade.md", { links: true });
-    const done = s.rewriteLinks(edits(r.links));
+    s.documents.edit(doc, d.active, edited);
+    const r = s.structure.rename(at("places/glade.md"), "the-glade.md", { links: true });
+    const done = s.relinkOnMove.rewriteLinks(edits(r.links));
     expect(done.count).toBe(2);
     expect(readFileSync(main(), "utf8")).toContain('"file":"places/the-glade.md"');
     expect(readFileSync(main(), "utf8")).not.toContain("Ruin, unsaved");
-    const active = readFileSync(s.activePath(doc) as string, "utf8");
+    const active = readFileSync(s.documents.activePath(doc) as string, "utf8");
     expect(active).toContain('"file":"places/the-glade.md"');
     expect(active).toContain("Ruin, unsaved");
     expect(done.texts.map((t) => t.doc)).toEqual([doc]);
@@ -249,11 +251,11 @@ describe("a rename updates a board's references", () => {
 
   test("a held board an app holds: the app changes the active version, the kit writes the file", () => {
     const s = session();
-    const { slug: doc } = s.openPath(board);
-    const before = readFileSync(s.activePath(doc) as string, "utf8");
-    const r = s.rename(at("places/glade.md"), "the-glade.md", { links: true });
+    const { slug: doc } = s.documents.openPath(board);
+    const before = readFileSync(s.documents.activePath(doc) as string, "utf8");
+    const r = s.structure.rename(at("places/glade.md"), "the-glade.md", { links: true });
     const asked: unknown[] = [];
-    const done = s.rewriteLinks(edits(r.links), {
+    const done = s.relinkOnMove.rewriteLinks(edits(r.links), {
       held: (slug, swaps) => {
         asked.push({ slug, swaps });
         return slug === doc ? 1 : undefined;
@@ -264,7 +266,7 @@ describe("a rename updates a board's references", () => {
       swaps: [["places/glade.md", "places/the-glade.md"]],
     });
     // The kit left the active version to the app, and wrote the file.
-    expect(readFileSync(s.activePath(doc) as string, "utf8")).toBe(before);
+    expect(readFileSync(s.documents.activePath(doc) as string, "utf8")).toBe(before);
     expect(done.texts.some((t) => t.doc === doc)).toBe(false);
     expect(readFileSync(main(), "utf8")).toContain('"file":"places/the-glade.md"');
     expect(done.docs.find((x) => x.path === main())?.count).toBe(1);
@@ -272,9 +274,9 @@ describe("a rename updates a board's references", () => {
 
   test("an app that refuses leaves the board as it was, named as left", () => {
     const s = session();
-    const { slug: doc } = s.openPath(board);
-    const r = s.rename(at("places/glade.md"), "the-glade.md", { links: true });
-    const done = s.rewriteLinks(edits(r.links), {
+    const { slug: doc } = s.documents.openPath(board);
+    const r = s.structure.rename(at("places/glade.md"), "the-glade.md", { links: true });
+    const done = s.relinkOnMove.rewriteLinks(edits(r.links), {
       held: (slug) => {
         if (slug === doc) throw new SessionError("the user is editing this card", 409);
         return undefined;

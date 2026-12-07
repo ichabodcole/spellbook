@@ -79,7 +79,7 @@ async function start(links?: LinkSlot) {
     ...(links ? { links } : {}),
   });
   await daemon.start();
-  daemon.session.addContext(set);
+  daemon.session.contextPart.addContext(set);
 }
 
 function Host() {

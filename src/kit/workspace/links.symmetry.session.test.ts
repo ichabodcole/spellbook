@@ -23,13 +23,15 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const hints = () =>
-  s.linkCheck().symmetry.hints.map((h) => `${h.shown}:${h.line} ${h.rel} → ${h.targetShown}`);
+  s.linkCheckPart
+    .linkCheck()
+    .symmetry.hints.map((h) => `${h.shown}:${h.line} ${h.rel} → ${h.targetShown}`);
 
 describe("symmetric relations written one way", () => {
   test("each is a hint naming both ends, and the Ruin and the Cave, linked both ways, are not", () => {
     smallDreamwood(world);
     s = inContext(join(root, "sessions"), world);
-    const r = s.linkCheck();
+    const r = s.linkCheckPart.linkCheck();
     expect(r.symmetry.count).toBe(2);
     expect(hints()).toEqual([
       "locations/the-cave.md:6 contrasts-with → locations/the-glade.md",
@@ -47,7 +49,7 @@ describe("symmetric relations written one way", () => {
     });
     // A hint, never a problem: out of `count`, and the doctor says nothing of it.
     expect(r.count).toBe(1); // the op: link alone
-    expect(s.checkup().some((f) => /symmetr|link back/i.test(f.message))).toBe(false);
+    expect(s.views.checkup().some((f) => /symmetr|link back/i.test(f.message))).toBe(false);
   });
 
   test("a sister linked both ways, and a link to itself, give none; a one-way relation never does", () => {
@@ -67,12 +69,16 @@ describe("symmetric relations written one way", () => {
   test("the link back must carry the same relation, and an unsaved edit counts", () => {
     smallDreamwood(world);
     s = inContext(join(root, "sessions"), world);
-    const { slug } = s.openPath(join(world, "locations", "the-glade.md"));
+    const { slug } = s.documents.openPath(join(world, "locations", "the-glade.md"));
     // A link back, but not a contrast: still a hint.
-    s.edit(slug, 1, "---\ntype: location\n---\n# The Glade\n\n[the Ruin](./the-ruin.md)\n");
-    expect(s.linkCheck().symmetry.count).toBe(2);
+    s.documents.edit(
+      slug,
+      1,
+      "---\ntype: location\n---\n# The Glade\n\n[the Ruin](./the-ruin.md)\n",
+    );
+    expect(s.linkCheckPart.linkCheck().symmetry.count).toBe(2);
     // The contrast written back to the Ruin: only the Cave's is left.
-    s.edit(
+    s.documents.edit(
       slug,
       1,
       "---\ntype: location\n---\n# The Glade\n\n[the Ruin](./the-ruin.md?rel=contrasts-with)\n",
@@ -87,7 +93,7 @@ describe("symmetric relations written one way", () => {
       relations: { "contrasts-with": { label: "contrasts with", inverse: "contrasted by" } },
     });
     s = inContext(join(root, "sessions"), world);
-    expect(s.linkCheck().symmetry.count).toBe(0);
+    expect(s.linkCheckPart.linkCheck().symmetry.count).toBe(0);
   });
 
   test("symmetric only in a vocabulary nested on the writing side: no hint, since the target's world does not read it both ways", () => {
@@ -103,7 +109,7 @@ describe("symmetric relations written one way", () => {
       "# The Crossing\n\n[the cave](./the-cave.md?rel=echoes) [cosmology](../03-cosmology.md?rel=echoes)\n",
     );
     s = inContext(join(root, "sessions"), world);
-    const echoes = s.linkCheck().symmetry.hints.filter((h) => h.rel === "echoes");
+    const echoes = s.linkCheckPart.linkCheck().symmetry.hints.filter((h) => h.rel === "echoes");
     // Into the Cave (same nested vocabulary): a hint. Into the cosmology, at the
     // root where `echoes` is undeclared: none.
     expect(echoes.map((h) => h.targetShown)).toEqual(["locations/the-cave.md"]);
@@ -112,13 +118,13 @@ describe("symmetric relations written one way", () => {
   test("a world with no _relations.json has no hints", () => {
     smallDreamwood(world, false);
     s = inContext(join(root, "sessions"), world);
-    expect(s.linkCheck().symmetry).toEqual({ count: 0, hints: [] });
+    expect(s.linkCheckPart.linkCheck().symmetry).toEqual({ count: 0, hints: [] });
   });
 
   test("a broken vocabulary declares nothing symmetric", () => {
     smallDreamwood(world);
     writeVocabulary(world, `${JSON.stringify(VOCABULARY)},`);
     s = inContext(join(root, "sessions"), world);
-    expect(s.linkCheck().symmetry.count).toBe(0);
+    expect(s.linkCheckPart.linkCheck().symmetry.count).toBe(0);
   });
 });

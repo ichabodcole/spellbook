@@ -150,7 +150,7 @@ async function openByRow(name: string) {
 
 /** Mount with `solo.md` open on the Notes tab, and two notes on it. */
 async function openSolo() {
-  daemon.session.addContext(join(docs, "solo.md"));
+  daemon.session.contextPart.addContext(join(docs, "solo.md"));
   w = null;
   const m = await mount(<Host />);
   await waitFor(() => w !== null && !!q('[data-pane="chat"]'), "the shell");

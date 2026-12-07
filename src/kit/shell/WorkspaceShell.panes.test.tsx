@@ -100,7 +100,7 @@ async function state() {
 
 /** Mount the shell with `solo.md` open, and return its slug. */
 async function openSolo(extra?: Parameters<typeof Host>[0]["extra"]) {
-  daemon.session.addContext(join(docs, "solo.md"));
+  daemon.session.contextPart.addContext(join(docs, "solo.md"));
   const m = await mount(<Host extra={extra} />);
   await waitFor(() => (q('[data-pane="context"]')?.textContent ?? "").includes("solo.md"), "entry");
   await click(
@@ -240,7 +240,7 @@ describe("the conversation", () => {
   test("pointed-at documents are the chip's other kind: the open one is the subject and the rest ride as refs, one kind at a time", async () => {
     const { m, slug } = await openSolo();
     // Both documents are in the context: the daemon keeps only those.
-    daemon.session.addContext(join(docs, "sibling.md"));
+    daemon.session.contextPart.addContext(join(docs, "sibling.md"));
     await settle(() => ws?.reportSelection(SELECTION(slug)));
     await waitFor(() => !!q('[data-slot="selection-chip"]'), "the text chip");
     // Pointing at documents drops the text selection: one chip at a time.
@@ -602,7 +602,7 @@ describe("new versions", () => {
     const shown: Array<[string, number]> = [];
     const { m, slug } = await openSolo({ onShowDiff: (d, v) => shown.push([d.slug, v]) });
     await settle(() => {
-      daemon.session.newVersion({ doc: slug, by: "agent", label: "tighter" });
+      daemon.session.documents.newVersion({ doc: slug, by: "agent", label: "tighter" });
       daemon.context.broadcast();
     });
     await waitFor(
@@ -620,7 +620,7 @@ describe("new versions", () => {
     expect(ws?.openDoc?.active).toBe(1);
     // Activate is the kit's: it goes to the daemon, which makes the version active.
     await settle(() => {
-      daemon.session.newVersion({ doc: slug, by: "agent" });
+      daemon.session.documents.newVersion({ doc: slug, by: "agent" });
       daemon.context.broadcast();
     });
     await waitFor(

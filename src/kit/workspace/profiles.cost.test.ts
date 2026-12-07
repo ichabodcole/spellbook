@@ -71,7 +71,7 @@ test("a 2,500-document profile check reads each document once, each profile file
     );
   }
   const s = inContext(join(root, "sessions"), join(docs, "east"));
-  s.addContext(join(docs, "west"));
+  s.contextPart.addContext(join(docs, "west"));
   const reader = (s as unknown as { profilesPart: { profileReader: profiles.ProfileReader } })
     .profilesPart.profileReader;
   const walks = spyOn(tree, "docPaths");
@@ -79,7 +79,7 @@ test("a 2,500-document profile check reads each document once, each profile file
   const lookups = spyOn(profiles.ProfileReader.prototype, "file");
   try {
     const before = walks.mock.calls.length;
-    const r = s.profileCheck();
+    const r = s.profilesPart.profileCheck();
     expect(walks.mock.calls.length - before).toBeGreaterThan(0);
     expect(walks.mock.calls.length - before).toBeLessThanOrEqual(4);
     expect(reads.mock.calls.length).toBe(N);
@@ -95,10 +95,10 @@ test("a 2,500-document profile check reads each document once, each profile file
     expect(r.broken.count).toBe(0);
 
     // `profiles` and the graph, again: nothing is read or parsed again.
-    const p = s.profiles();
+    const p = s.profilesPart.profiles();
     expect(p.kinds).toHaveLength(FILES);
     expect(p.kinds.reduce((n, k) => n + k.documents, 0)).toBe(N);
-    s.linkGraph();
+    s.linkReports.linkGraph();
     expect(reads.mock.calls.length).toBe(N);
     expect(reader.parsed).toBe(FILES + SHARED);
     expect(lookups.mock.calls.length).toBe((FILES + SHARED) * 3);
@@ -109,7 +109,7 @@ test("a 2,500-document profile check reads each document once, each profile file
       JSON.stringify({ kind: "t2", required: ["owner"] }),
     );
     fs.writeFileSync(at(7), "---\ntype: t1\ntitle: Seven\nstatus: stable\n---\n# Doc 7\n");
-    const again = s.profileCheck();
+    const again = s.profilesPart.profileCheck();
     expect(reader.parsed).toBe(FILES + SHARED + 1);
     expect(reads.mock.calls.length).toBe(N + 1);
     expect(again.warnings.count).toBeGreaterThan(r.warnings.count);
@@ -117,7 +117,7 @@ test("a 2,500-document profile check reads each document once, each profile file
     // One shared file changed: it alone is parsed again, and every kind that
     // uses it (the west's five that still refer to it) is checked against it.
     shared("west", { required: ["status", "region"] });
-    const third = s.profileCheck();
+    const third = s.profilesPart.profileCheck();
     expect(reader.parsed).toBe(FILES + SHARED + 2);
     expect(reads.mock.calls.length).toBe(N + 1);
     const regions = third.warnings.list.filter((w) => w.field === "region");

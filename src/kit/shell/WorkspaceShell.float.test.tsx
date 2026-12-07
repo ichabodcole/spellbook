@@ -143,7 +143,7 @@ describe("the floating composer", () => {
   });
 
   test("carries the chip of the held selection", async () => {
-    daemon.session.addContext(join(docs, "solo.md"));
+    daemon.session.contextPart.addContext(join(docs, "solo.md"));
     const m = await mountShell();
     await waitFor(
       () => (q('[data-pane="context"]')?.textContent ?? "").includes("solo.md"),
@@ -531,8 +531,8 @@ describe("the draft through the float's closed state", () => {
 
 describe("what the float sends and shows", () => {
   test("pointed-at documents ride along from the float exactly as from the column", async () => {
-    daemon.session.addContext(join(docs, "solo.md"));
-    daemon.session.addContext(join(docs, "sibling.md"));
+    daemon.session.contextPart.addContext(join(docs, "solo.md"));
+    daemon.session.contextPart.addContext(join(docs, "sibling.md"));
     const m = await mountShell();
     const pointed = {
       from: "test.view",

@@ -273,7 +273,7 @@ describe("the closed composer's rail shows what waits on the agent", () => {
 
   test("a note owed an answer marks it too, in counted words", async () => {
     letGo = await agentTail();
-    daemon.session.addContext(join(docs, "solo.md"));
+    daemon.session.contextPart.addContext(join(docs, "solo.md"));
     const m = await mountShell();
     await waitFor(
       () => (q('[data-pane="context"]')?.textContent ?? "").includes("solo.md"),

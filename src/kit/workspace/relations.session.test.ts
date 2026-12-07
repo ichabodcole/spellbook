@@ -31,13 +31,13 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const open = (rel: string) => s.openPath(join(world, rel)).slug;
+const open = (rel: string) => s.documents.openPath(join(world, rel)).slug;
 
 describe("the link picker's relations", () => {
   test("each declared relation with its words, used ones with counts, and undeclared ones offered too", () => {
     dreamwood();
     s = inContext(join(root, "sessions"), world);
-    const t = s.linkTargets(open("locations/the-ruin.md"));
+    const t = s.linkResolve.linkTargets(open("locations/the-ruin.md"));
     expect(t.kind).toBe("location");
     expect(t.vocabulary).toBe(true);
     expect(t.relations.map((r) => [r.rel, r.count, r.declared])).toEqual([
@@ -65,7 +65,7 @@ describe("the link picker's relations", () => {
   test("each relation's use into each kind, and from the open document's kind", () => {
     dreamwood();
     s = inContext(join(root, "sessions"), world);
-    const t = s.linkTargets(open("locations/the-ruin.md"));
+    const t = s.linkResolve.linkTargets(open("locations/the-ruin.md"));
     const by = (x: typeof t) =>
       x.byKind
         .map((u) => `${u.kind} ${u.rel} ${u.links}/${u.fromKind}`)
@@ -81,7 +81,7 @@ describe("the link picker's relations", () => {
         "ritual grounded-in 1/0",
       ].join("; "),
     );
-    const r = s.linkTargets(open("the-eight-marks.md"));
+    const r = s.linkResolve.linkTargets(open("the-eight-marks.md"));
     expect(r.kind).toBe("ritual");
     expect(r.byKind).toContainEqual({
       kind: "reference",
@@ -100,11 +100,11 @@ describe("the link picker's relations", () => {
       "# Notes\n\n[the Ruin](./locations/the-ruin.md?rel=echoes)\n",
     );
     s = inContext(join(root, "sessions"), world);
-    const t = s.linkTargets(open("notes.md"));
+    const t = s.linkResolve.linkTargets(open("notes.md"));
     expect(t.kind).toBeNull();
     expect(t.byKind.every((u) => u.fromKind === 0)).toBe(true);
     expect(t.targets.find((x) => x.name === "notes.md")).toBeUndefined();
-    const ruin = s.linkTargets(open("locations/the-ruin.md"));
+    const ruin = s.linkResolve.linkTargets(open("locations/the-ruin.md"));
     expect(ruin.targets.find((x) => x.name === "notes.md")?.kind).toBeUndefined();
   });
 
@@ -114,7 +114,7 @@ describe("the link picker's relations", () => {
       relations: { "sister-of": { label: "sister place", color: "4", symmetric: true } },
     });
     s = inContext(join(root, "sessions"), world);
-    const at = s.relationsAt(join(world, "locations", "boards"));
+    const at = s.relationsPart.relationsAt(join(world, "locations", "boards"));
     expect(at.vocabulary).toBe(true);
     expect(at.file).toBe(join(world, "locations", "_meta", "profiles", "_relations.json"));
     expect(at.relations.find((r) => r.rel === "sister-of")).toMatchObject({
@@ -133,10 +133,10 @@ describe("the link picker's relations", () => {
       ].sort(),
     );
     // The link picker's own ranking reads the same pairs, folded for its kind.
-    const t = s.linkTargets(open("locations/the-ruin.md"));
+    const t = s.linkResolve.linkTargets(open("locations/the-ruin.md"));
     expect(t.byKind).toEqual(kindUseFrom(at.pairs, "location"));
     // At the world's root, the world's own file.
-    expect(s.relationsAt(join(world, "a-board")).file).toBe(
+    expect(s.relationsPart.relationsAt(join(world, "a-board")).file).toBe(
       join(world, "_meta", "profiles", "_relations.json"),
     );
   });
@@ -144,7 +144,7 @@ describe("the link picker's relations", () => {
   test("relationsAt in a world with no _relations.json: no vocabulary and no file", () => {
     dreamwood(false);
     s = inContext(join(root, "sessions"), world);
-    const at = s.relationsAt(join(world, "a-board"));
+    const at = s.relationsPart.relationsAt(join(world, "a-board"));
     expect(at.vocabulary).toBe(false);
     expect(at.file).toBeNull();
     expect(at.relations.every((r) => !r.declared)).toBe(true);
@@ -154,7 +154,7 @@ describe("the link picker's relations", () => {
     dreamwood();
     vocabulary(world, "{ not json");
     s = inContext(join(root, "sessions"), world);
-    const at = s.relationsAt(join(world, "a-board"));
+    const at = s.relationsPart.relationsAt(join(world, "a-board"));
     expect(at.file).toBe(join(world, "_meta", "profiles", "_relations.json"));
     expect(at.broken).toContain("does not parse as JSON");
   });
@@ -163,12 +163,12 @@ describe("the link picker's relations", () => {
     dreamwood();
     s = inContext(join(root, "sessions"), world);
     const slug = open("locations/the-glade.md");
-    s.edit(
+    s.documents.edit(
       slug,
       1,
       "---\ntype: location\n---\n# The Glade\n\n[the Ruin](./the-ruin.md?rel=echoes)\n",
     );
-    const t = s.linkTargets(slug);
+    const t = s.linkResolve.linkTargets(slug);
     expect(t.relations.find((r) => r.rel === "echoes")).toEqual({
       rel: "echoes",
       count: 1,
@@ -180,7 +180,7 @@ describe("the link picker's relations", () => {
   test("a world with no _relations.json: the relations in use by count, no meanings, nothing flagged", () => {
     dreamwood(false);
     s = inContext(join(root, "sessions"), world);
-    const t = s.linkTargets(open("locations/the-ruin.md"));
+    const t = s.linkResolve.linkTargets(open("locations/the-ruin.md"));
     expect(t.vocabulary).toBe(false);
     expect(t.relations).toEqual([
       { rel: "contrasts-with", count: 4, declared: false },
@@ -189,7 +189,7 @@ describe("the link picker's relations", () => {
       { rel: "grounded-in", count: 1, declared: false },
       { rel: "sourced_from", count: 1, declared: false },
     ]);
-    expect(s.relations()).toEqual({
+    expect(s.relationsPart.relations()).toEqual({
       files: [],
       broken: 0,
       warnings: 0,
@@ -203,10 +203,10 @@ describe("the link picker's relations", () => {
         { rel: "sourced_from", count: 1 },
       ],
     });
-    expect(s.backlinks(join(world, "locations", "the-cave.md")).relations).toEqual([
+    expect(s.linkReports.backlinks(join(world, "locations", "the-cave.md")).relations).toEqual([
       { rel: "contrasts-with", count: 1 },
     ]);
-    expect(s.checkup().filter((f) => f.kind.startsWith("relations."))).toEqual([]);
+    expect(s.views.checkup().filter((f) => f.kind.startsWith("relations."))).toEqual([]);
   });
 });
 
@@ -217,14 +217,14 @@ describe("the relations verb", () => {
       relations: { ...VOCABULARY.relations, extends: { label: "extends", symetric: true } },
     });
     s = inContext(join(root, "sessions"), world);
-    const r = s.relations();
+    const r = s.relationsPart.relations();
     expect(r.broken).toBe(0);
     expect(r.warnings).toBe(1);
     expect(r.files[0]?.warnings).toEqual([
       'relations.extends has "symetric", which is not read (a relation takes label, means, symmetric, inverse, color); it is ignored',
     ]);
     expect(r.declared.find((d) => d.rel === "extends")?.symmetric).toBe(false);
-    const found = s.checkup().filter((f) => f.kind.startsWith("relations."));
+    const found = s.views.checkup().filter((f) => f.kind.startsWith("relations."));
     expect(found.map((f) => [f.kind, f.subject, f.count])).toEqual([
       ["relations.warnings", "relations", 1],
     ]);
@@ -242,9 +242,9 @@ describe("the relations verb", () => {
       },
     });
     s = inContext(join(root, "sessions"), world);
-    expect(s.relations().warnings).toBe(1);
+    expect(s.relationsPart.relations().warnings).toBe(1);
     // The doctor op, and the findings a save wakes the agent with, alike.
-    for (const all of [s.checkup(), s.reportedFindings()]) {
+    for (const all of [s.views.checkup(), s.views.reportedFindings()]) {
       const found = all.filter((f) => f.kind.startsWith("relations."));
       expect(found.map((f) => [f.kind, f.subject, f.count])).toEqual([
         ["relations.folded", "relations", 1],
@@ -259,7 +259,7 @@ describe("the relations verb", () => {
   test("files, each declared relation with its uses, the undeclared and the used", () => {
     dreamwood();
     s = inContext(join(root, "sessions"), world);
-    const r = s.relations();
+    const r = s.relationsPart.relations();
     expect(r.files).toEqual([
       {
         path: join(world, "_meta", "profiles", "_relations.json"),
@@ -286,7 +286,7 @@ describe("the relations verb", () => {
       relations: { "contrasts-with": { label: "stands against", symmetric: true } },
     });
     s = inContext(join(root, "sessions"), world);
-    const r = s.relations();
+    const r = s.relationsPart.relations();
     expect(r.files.map((f) => f.shown)).toEqual([
       "_meta/profiles/_relations.json",
       "locations/_meta/profiles/_relations.json",
@@ -297,11 +297,11 @@ describe("the relations verb", () => {
       ["locations/_meta/profiles/_relations.json", "stands against", 4],
     ]);
     // Relations defined only above still apply beneath it.
-    const t = s.linkTargets(open("locations/the-ruin.md"));
+    const t = s.linkResolve.linkTargets(open("locations/the-ruin.md"));
     expect(t.relations.find((x) => x.rel === "contrasts-with")?.label).toBe("stands against");
     expect(t.relations.find((x) => x.rel === "applies")?.declared).toBe(true);
     // Above it, the world's own.
-    const m = s.linkTargets(open("the-eight-marks.md"));
+    const m = s.linkResolve.linkTargets(open("the-eight-marks.md"));
     expect(m.relations.find((x) => x.rel === "contrasts-with")?.label).toBe("contrasts with");
   });
 
@@ -309,7 +309,7 @@ describe("the relations verb", () => {
     dreamwood();
     vocabulary(world, '{\n  "relations": {\n    "applies": { "label": "applies" },\n  }\n}');
     s = inContext(join(root, "sessions"), world);
-    const r = s.relations();
+    const r = s.relationsPart.relations();
     expect(r.broken).toBe(1);
     expect(r.files[0]?.broken).toBe(
       'does not parse as JSON: line 3, column 38: a comma before "}" is not allowed in JSON',
@@ -318,9 +318,9 @@ describe("the relations verb", () => {
     // A broken file is still a vocabulary in force: nothing is declared, so
     // every relation is used but not declared.
     expect(r.undeclared.map((u) => u.rel)).toContain("applies");
-    const t = s.linkTargets(open("locations/the-ruin.md"));
+    const t = s.linkResolve.linkTargets(open("locations/the-ruin.md"));
     expect(t.relations.every((x) => !x.declared && x.means === undefined)).toBe(true);
-    const found = s.checkup().filter((f) => f.kind === "relations.broken");
+    const found = s.views.checkup().filter((f) => f.kind === "relations.broken");
     expect(found).toEqual([
       {
         kind: "relations.broken",
@@ -342,13 +342,13 @@ describe("the relations verb", () => {
     const reader = (s as unknown as { relationsPart: { relationsReader: { parsed: number } } })
       .relationsPart.relationsReader;
     const slug = open("locations/the-ruin.md");
-    s.linkTargets(slug);
-    s.linkTargets(slug);
-    s.relations();
-    s.backlinks(join(world, "locations", "the-cave.md"));
+    s.linkResolve.linkTargets(slug);
+    s.linkResolve.linkTargets(slug);
+    s.relationsPart.relations();
+    s.linkReports.backlinks(join(world, "locations", "the-cave.md"));
     expect(reader.parsed).toBe(1);
     vocabulary(world, { relations: { applies: {} } });
-    expect(s.relations().declared.map((d) => d.rel)).toEqual(["applies"]);
+    expect(s.relationsPart.relations().declared.map((d) => d.rel)).toEqual(["applies"]);
     expect(reader.parsed).toBe(2);
   });
 });
@@ -360,18 +360,20 @@ describe("backlinks read from this end", () => {
       relations: { ...VOCABULARY.relations, applies: { label: "applies" } },
     });
     s = inContext(join(root, "sessions"), world);
-    expect(s.backlinks(join(world, "the-eight-marks.md")).relations).toEqual([
+    expect(s.linkReports.backlinks(join(world, "the-eight-marks.md")).relations).toEqual([
       { rel: "grounded-in", count: 1, as: "grounds" },
     ]);
-    expect(s.backlinks(join(world, "locations", "the-glade.md")).relations).toEqual([
+    expect(s.linkReports.backlinks(join(world, "locations", "the-glade.md")).relations).toEqual([
       { rel: "contrasts-with", count: 2, as: "contrasts with" },
     ]);
     // `applies` declared without an inverse: no words for this end.
-    expect(s.backlinks(join(world, "03-cosmology.md")).relations).toEqual([
+    expect(s.linkReports.backlinks(join(world, "03-cosmology.md")).relations).toEqual([
       { rel: "applies", count: 3 },
     ]);
     // Undeclared: as written.
-    expect(s.backlinks(join(world, "touchstones", "00-touchstones.md")).relations).toEqual([
+    expect(
+      s.linkReports.backlinks(join(world, "touchstones", "00-touchstones.md")).relations,
+    ).toEqual([
       { rel: "sourced-from", count: 2, as: "source for" },
       { rel: "sourced_from", count: 1 },
     ]);

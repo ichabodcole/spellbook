@@ -47,10 +47,10 @@ test("a 2,500-document world's relations come from the link cache: one read per 
   });
   writeVocabulary(join(docs, "west"), { relations: { "grounded-in": { inverse: "grounds" } } });
   const s = inContext(join(root, "sessions"), join(docs, "east"));
-  s.addContext(join(docs, "west"));
+  s.contextPart.addContext(join(docs, "west"));
   const reader = (s as unknown as { relationsPart: { relationsReader: RelationsReader } })
     .relationsPart.relationsReader;
-  const { slug } = s.openPath(at(0));
+  const { slug } = s.documents.openPath(at(0));
   const walks = spyOn(tree, "docPaths");
   const reads = spyOn(links, "extractLinks");
   const texts = spyOn(fs, "readFileSync");
@@ -58,7 +58,7 @@ test("a 2,500-document world's relations come from the link cache: one read per 
     texts.mock.calls.filter(([p]) => typeof p === "string" && p.endsWith(".md")).length;
   try {
     const before = walks.mock.calls.length;
-    const t = s.linkTargets(slug);
+    const t = s.linkResolve.linkTargets(slug);
     expect(walks.mock.calls.length - before).toBeGreaterThan(0);
     expect(walks.mock.calls.length - before).toBeLessThanOrEqual(4);
     // Each document read once, and extracted once.
@@ -86,7 +86,7 @@ test("a 2,500-document world's relations come from the link cache: one read per 
 
     // A second open: nothing read, nothing parsed.
     const reading = docReads();
-    s.linkTargets(slug);
+    s.linkResolve.linkTargets(slug);
     expect(reads.mock.calls.length).toBe(N);
     expect(docReads()).toBe(reading);
     expect(reader.parsed).toBe(1);
@@ -96,7 +96,7 @@ test("a 2,500-document world's relations come from the link cache: one read per 
     writeVocabulary(join(docs, "east"), {
       relations: { echoes: { label: "echoes", symmetric: true } },
     });
-    const again = s.linkTargets(slug);
+    const again = s.linkResolve.linkTargets(slug);
     expect(reads.mock.calls.length).toBe(N + 1);
     expect(reader.parsed).toBe(2);
     expect(again.relations.find((r) => r.rel === "echoes")).toMatchObject({

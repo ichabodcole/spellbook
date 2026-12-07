@@ -2,7 +2,7 @@
  * Showing a path in the platform's file manager, the human's "Reveal in Finder"
  * and the agent's `reveal` verb.
  *
- * Which path may be revealed is the session's rule (`WorkspaceSession.revealTarget`);
+ * Which path may be revealed is the session's rule (`WorkspaceSession.places.revealTarget`);
  * this module is only the argv. It is an argv and never a shell string: the path
  * is data, whatever it holds.
  */

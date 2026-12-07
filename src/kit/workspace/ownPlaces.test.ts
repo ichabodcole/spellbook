@@ -48,7 +48,7 @@ const session = (app: AppDeclaration = testApp) => {
     undefined,
     app.homeWorkspace === false ? undefined : join(root, "ws"),
   );
-  s.setAppHome(appHome);
+  s.workspacePart.setAppHome(appHome);
   return s;
 };
 
@@ -67,15 +67,15 @@ function restoredWith(
   edit(m);
   writeFileSync(manifestOf(s), JSON.stringify(m));
   const back = WorkspaceSession.restore(sessions, app, s.id);
-  back.setAppHome(appHome);
+  back.workspacePart.setAppHome(appHome);
   return back;
 }
 
 /** A session holding one document of the set, open. */
 function withDoc(): WorkspaceSession {
   const s = session();
-  s.addContext(join(docs, "set"));
-  s.openPath(join(docs, "set", "a.md"));
+  s.contextPart.addContext(join(docs, "set"));
+  s.documents.openPath(join(docs, "set", "a.md"));
   return s;
 }
 
@@ -119,13 +119,13 @@ describe("a manifest cannot name a path outside its session", () => {
         m.docs[0].ext = ext;
         m.docs[0].slug = "a";
       });
-      expect(back.doc("a").ext).toBe(ext);
+      expect(back.views.doc("a").ext).toBe(ext);
     }
   });
 
   test("scenD2: an ext that climbs to a file elsewhere is refused, and the file is never written", () => {
     const s = withDoc();
-    const slug = s.doc("a").slug;
+    const slug = s.views.doc("a").slug;
     const ext = climbingExt(s, slug, victim);
     expect(() =>
       restoredWith(s, (m) => {
@@ -142,27 +142,27 @@ describe("a manifest cannot name a path outside its session", () => {
     if (!live) throw new Error("no doc");
     live.ext = climbingExt(s, live.slug, victim);
     // A read through it is refused where the path is built: it never reads the file.
-    expect(refusal(() => s.readVersion(live.slug, 1)).message).toContain(
+    expect(refusal(() => s.documents.readVersion(live.slug, 1)).message).toContain(
       "does not name a version file inside this session",
     );
-    const e = refusal(() => s.newVersion({ by: "agent", body: "WRITTEN THROUGH EXT\n" }));
+    const e = refusal(() => s.documents.newVersion({ by: "agent", body: "WRITTEN THROUGH EXT\n" }));
     expect(e.status).toBe(409);
     expect(readFileSync(victim, "utf8")).toBe("VICTIM\n");
     live.ext = ".md";
     live.slug = "../../escape";
-    expect(refusal(() => s.newVersion({ doc: live.slug, by: "agent", body: "x" })).status).toBe(
-      409,
-    );
+    expect(
+      refusal(() => s.documents.newVersion({ doc: live.slug, by: "agent", body: "x" })).status,
+    ).toBe(409);
     expect(existsSync(join(sessions, "escape"))).toBe(false);
   });
 
   test("a document's version folder made a link to elsewhere is refused at the write", () => {
     const s = withDoc();
-    const slug = s.doc("a").slug;
+    const slug = s.views.doc("a").slug;
     const folder = join(s.dir, "docs", slug);
     rmSync(folder, { recursive: true });
     symlinkSync(outside, folder);
-    const e = refusal(() => s.newVersion({ by: "agent", body: "LEAKED\n" }));
+    const e = refusal(() => s.documents.newVersion({ by: "agent", body: "LEAKED\n" }));
     expect(e.message).toContain("is not inside this session's docs folder");
     expect(readdirSync(outside)).toEqual(["victim.md"]);
   });
@@ -177,7 +177,7 @@ describe("a manifest cannot name a path outside its session", () => {
     const e = refusal(() => s.persist());
     expect(e.status).toBe(409);
     expect(e.message).toContain("not where this session was opened");
-    expect(refusal(() => s.newVersion({ by: "agent", body: "x" })).status).toBe(409);
+    expect(refusal(() => s.documents.newVersion({ by: "agent", body: "x" })).status).toBe(409);
     expect(readFileSync(join(elsewhere, "manifest.json"), "utf8")).toBe("REAL\n");
     expect(readdirSync(elsewhere)).toEqual(["manifest.json"]);
   });
@@ -245,13 +245,13 @@ describe("the one set guard, on every route that makes a set", () => {
       dirname(homeDir()),
     ];
     for (const p of refused) {
-      const e = refusal(() => s.addContext(p));
+      const e = refusal(() => s.contextPart.addContext(p));
       expect(e.status).toBe(409);
       expect(e.message).toContain("it is not added to the context");
     }
     expect(s.context).toHaveLength(0);
     // The home folder itself is added, as the shipped Scriptorium allows.
-    expect(s.addContext(homeDir()).added).toBe(true);
+    expect(s.contextPart.addContext(homeDir()).added).toBe(true);
   });
 
   test("a folder holding the sessions only through a dot-folder is added: the scan never shows them", () => {
@@ -260,16 +260,16 @@ describe("the one set guard, on every route that makes a set", () => {
     mkdirSync(join(dotted, "notes"), { recursive: true });
     writeFileSync(join(dotted, "notes", "n.md"), "# N\n");
     const s = WorkspaceSession.create(hidden, testApp, undefined, join(root, "ws"));
-    expect(s.addContext(dotted).added).toBe(true);
+    expect(s.contextPart.addContext(dotted).added).toBe(true);
   });
 
   test("the undo of a hide checks where the folder leads now: one swapped for a link to the sessions is gone", () => {
     const s = session();
-    const { entry } = s.addContext(join(docs, "set"));
-    const removed = s.removeContext(entry.id);
+    const { entry } = s.contextPart.addContext(join(docs, "set"));
+    const removed = s.contextPart.removeContext(entry.id);
     renameSync(join(docs, "set"), join(docs, "set.real"));
     symlinkSync(sessions, join(docs, "set"));
-    expect(() => s.restoreContext(removed.entry, removed.index)).toThrow(GoneError);
+    expect(() => s.contextPart.restoreContext(removed.entry, removed.index)).toThrow(GoneError);
     expect(s.context).toHaveLength(0);
   });
 
@@ -277,10 +277,12 @@ describe("the one set guard, on every route that makes a set", () => {
     const s = restoredWith(session(), (m) => {
       m.context.push({ id: "c-old001", label: "root", root, membership: "mirrored", nodes: [] });
     });
-    const e = refusal(() => s.addFolder(join(sessions, s.id, "evil")));
+    const e = refusal(() => s.sets.addFolder(join(sessions, s.id, "evil")));
     expect(e.message).toContain("among the sessions' own folders");
     expect(existsSync(join(sessions, s.id, "evil"))).toBe(false);
-    expect(refusal(() => s.addFolder(join(appHome, "evil"))).message).toContain("app's own folder");
+    expect(refusal(() => s.sets.addFolder(join(appHome, "evil"))).message).toContain(
+      "app's own folder",
+    );
   });
 
   test("make-set refuses a document listed among the sessions (rpa-s2), by add and by an old manifest", () => {
@@ -288,7 +290,7 @@ describe("the one set guard, on every route that makes a set", () => {
     const stray = join(sessions, made.id, "imported", "stray.md");
     mkdirSync(dirname(stray), { recursive: true });
     writeFileSync(stray, "# stray\n");
-    expect(refusal(() => made.addContext(stray)).status).toBe(409);
+    expect(refusal(() => made.contextPart.addContext(stray)).status).toBe(409);
     const s = restoredWith(
       made,
       (m) => {
@@ -306,7 +308,7 @@ describe("the one set guard, on every route that makes a set", () => {
     // so make-set finds nothing to make a set of; it is refused all the same.
     expect(s.context.find((x) => x.id === "c-old002")).toBeUndefined();
     expect(s.restoreReport.ownPlaceSets?.map((o) => o.outcome)).toEqual(["dropped"]);
-    const e = refusal(() => s.makeSet(stray));
+    const e = refusal(() => s.sets.makeSet(stray));
     expect([404, 409]).toContain(e.status);
     expect(existsSync(join(dirname(stray), "stray"))).toBe(false);
     expect(readFileSync(stray, "utf8")).toBe("# stray\n");
@@ -321,15 +323,15 @@ describe("the structure backstop: nothing is written among the sessions, whateve
     const own = join(sessions, s.id);
     const before = readdirSync(own).sort();
     const refusals: [string, () => unknown][] = [
-      ["new doc in docs/", () => s.createDoc(join(own, "docs"), "evil.md")],
-      ["new folder in the session", () => s.createFolder(own, "x")],
-      ["move a session's docs/ out", () => s.move(join(own, "docs"), docs)],
-      ["move a document in", () => s.move(join(docs, "solo.md"), own)],
-      ["rename docs/", () => s.rename(join(own, "docs"), "gone")],
-      ["trash docs/", () => s.trashPreview(join(own, "docs"))],
-      ["trash the app home", () => s.trashPreview(appHome)],
-      ["move the app home", () => s.move(appHome, docs)],
-      ["import into the session", () => s.importText("evil.md", "# evil\n", own)],
+      ["new doc in docs/", () => s.structure.createDoc(join(own, "docs"), "evil.md")],
+      ["new folder in the session", () => s.structure.createFolder(own, "x")],
+      ["move a session's docs/ out", () => s.structure.move(join(own, "docs"), docs)],
+      ["move a document in", () => s.structure.move(join(docs, "solo.md"), own)],
+      ["rename docs/", () => s.structure.rename(join(own, "docs"), "gone")],
+      ["trash docs/", () => s.trash.trashPreview(join(own, "docs"))],
+      ["trash the app home", () => s.trash.trashPreview(appHome)],
+      ["move the app home", () => s.structure.move(appHome, docs)],
+      ["import into the session", () => s.structure.importText("evil.md", "# evil\n", own)],
     ];
     // The set is narrowed at restore (kit-legacy-sets-show-sessions), so a
     // act there may now be refused as no location (400) or as not shown (404)
@@ -345,15 +347,15 @@ describe("the structure backstop: nothing is written among the sessions, whateve
 
   test("a home-workspace app's own imported/ folder is still where a drop lands", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.setAppHome(appHome);
-    const r = s.importText("dropped.md", "# Dropped\n");
+    s.workspacePart.setAppHome(appHome);
+    const r = s.structure.importText("dropped.md", "# Dropped\n");
     expect(r.path).toBe(join(s.dir, "imported", "dropped.md"));
     expect(s.context.some((e) => e.root === join(s.dir, "imported"))).toBe(true);
   });
 
   test("a SessionError, never a raw error, names the refusal", () => {
     const s = session();
-    expect(refusal(() => s.addContext(sessions))).toBeInstanceOf(SessionError);
+    expect(refusal(() => s.contextPart.addContext(sessions))).toBeInstanceOf(SessionError);
   });
 });
 
@@ -375,7 +377,7 @@ describe("no set shows the app's own places, from an older manifest or through a
     mkdirSync(join(appHome, "logs"), { recursive: true });
     writeFileSync(join(appHome, "prefs.md"), "# prefs\n");
     const made = session(noHomeApp);
-    made.addContext(join(docs, "set"));
+    made.contextPart.addContext(join(docs, "set"));
     const s = restoredHome(made, (m) => {
       m.context.push(
         { id: "c-old101", label: "other", root: other.dir, membership: "mirrored", nodes: [] },
@@ -429,7 +431,7 @@ describe("no set shows the app's own places, from an older manifest or through a
     mkdirSync(join(home, "notes"), { recursive: true });
     writeFileSync(join(home, "notes", "n.md"), "# N\n");
     const s = WorkspaceSession.create(hidden, noHomeApp);
-    s.setAppHome(dotApp);
+    s.workspacePart.setAppHome(dotApp);
     const other = WorkspaceSession.create(hidden, noHomeApp);
     // Links into the sessions, into one session, to a manifest and to the app
     // home, all left out; and one to a folder elsewhere, shown as a link's
@@ -439,14 +441,14 @@ describe("no set shows the app's own places, from an older manifest or through a
     symlinkSync(join(other.dir, "manifest.json"), join(home, "notes", "their.json"));
     symlinkSync(dotApp, join(home, "app-home"));
     symlinkSync(join(docs, "set"), join(home, "elsewhere"));
-    const { entry } = s.addContext(home);
+    const { entry } = s.contextPart.addContext(home);
     const expected = ["elsewhere", "notes", "notes/n.md"];
     expect(rels(entry.nodes as Node[]).sort()).toEqual(expected);
     // A rescan keeps them out, and so a read through the link finds nothing.
-    s.rescan(entry.id);
+    s.contextPart.rescan(entry.id);
     expect(rels((s.context[0]?.nodes ?? []) as Node[]).sort()).toEqual(expected);
     expect(
-      refusal(() => s.openPath(join(home, "notes", "their.json"))).status,
+      refusal(() => s.documents.openPath(join(home, "notes", "their.json"))).status,
     ).toBeGreaterThanOrEqual(400);
   });
 });

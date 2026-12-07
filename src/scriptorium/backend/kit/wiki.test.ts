@@ -29,7 +29,7 @@ function fill(n: number): void {
 
 const session = () => {
   const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, root);
-  s.addContext(world);
+  s.contextPart.addContext(world);
   return s;
 };
 
@@ -53,8 +53,8 @@ describe("docMeta: the shipped cap", () => {
     fill(META_SCAN_CAP - 1);
     const s = session();
     // The set's sub-folder, and one of its documents, added again after it.
-    s.addContext(join(world, "sub"));
-    s.addContext(join(world, "sub", "b.md"));
+    s.contextPart.addContext(join(world, "sub"));
+    s.contextPart.addContext(join(world, "sub", "b.md"));
     const m = docMeta(s);
     expect(Object.keys(m.docMeta)).toHaveLength(META_SCAN_CAP);
     expect("docMetaTruncated" in m).toBe(false);
@@ -92,8 +92,8 @@ describe("the summary caches key on the file's whole stamp, not its mtime", () =
     const abs = join(world, "m.md");
     writeFileSync(abs, "---\na: b\n---\nhi\n");
     const s = session();
-    const { slug } = s.openPath(abs);
-    const active = s.activePath(slug);
+    const { slug } = s.documents.openPath(abs);
+    const active = s.documents.activePath(slug);
     if (!active) throw new Error("no active version");
     pin(active);
     expect(noFrontmatter(s).noFrontmatter).toEqual([]);

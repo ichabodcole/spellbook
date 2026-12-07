@@ -78,7 +78,7 @@ beforeEach(async () => {
   // The session's workspace is the folder that holds the set.
   daemon = fixtureDaemon({ tmp: join(root, "tmp"), workspace: join(root, "docs") });
   await daemon.start();
-  daemon.session.addContext(set);
+  daemon.session.contextPart.addContext(set);
 });
 afterEach(async () => {
   await cleanup();
@@ -285,7 +285,7 @@ describe("Add link on a selection", () => {
   test("in a CRLF file the right-click's link wraps the words selected (kit-crlf-note-offsets)", async () => {
     // The right-click says the daemon's count (each CRLF two), and the editor holds one.
     writeFileSync(join(set, "crlf.md"), "# C\r\n\r\nline\r\n\r\nsee the bakery here\r\n");
-    for (const e of daemon.session.context) daemon.session.rescan(e.id);
+    for (const e of daemon.session.context) daemon.session.contextPart.rescan(e.id);
     const m = await start("crlf.md");
     await select("the bakery");
     pointerOnSelection();
@@ -344,7 +344,7 @@ describe("Add link on a selection", () => {
     await key(docField(), "ArrowUp");
     await key(docField(), "Enter");
     expect(text()).toBe(`${A}[b](./part/b.md)`);
-    expect(daemon.session.resolveLink("./part/b.md", openSlug())).toEqual({
+    expect(daemon.session.linkResolve.resolveLink("./part/b.md", openSlug())).toEqual({
       state: "in-context",
       path: join(set, "part", "b.md"),
     });
@@ -469,8 +469,8 @@ async function renderedMenu() {
 /** The daemon's text of the open document's active version. */
 function daemonText(): string {
   const slug = openSlug();
-  const d = daemon.session.doc(slug);
-  return daemon.session.readVersion(slug, d.active).text;
+  const d = daemon.session.views.doc(slug);
+  return daemon.session.documents.readVersion(slug, d.active).text;
 }
 async function startRendered(rel = "a.md") {
   startMode = "rendered";

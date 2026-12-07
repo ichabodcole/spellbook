@@ -43,7 +43,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 /** A no-home session over the set, created as `open` would with a cwd. */
 function noHome(): WorkspaceSession {
   const s = WorkspaceSession.create(sessions, noHomeApp, undefined, opened);
-  s.addContext(set);
+  s.contextPart.addContext(set);
   return s;
 }
 
@@ -92,7 +92,7 @@ describe("the declaration", () => {
 describe("a create that names no place is refused, with the way to name one", () => {
   test("a dropped document with no folder (`import` with no dir)", () => {
     const s = noHome();
-    const e = refusal(() => s.importText("dropped.md", "# Dropped\n"));
+    const e = refusal(() => s.structure.importText("dropped.md", "# Dropped\n"));
     expect(e.status).toBe(400);
     expect(e.message).toContain("no location was named");
     expect(e.hint).toBe(HINT);
@@ -101,7 +101,9 @@ describe("a create that names no place is refused, with the way to name one", ()
 
   test("a dropped image with no folder", () => {
     const s = noHome();
-    const e = refusal(() => s.importImage("pic.png", pngBytes(4, 4), { onTaken: "ask" }));
+    const e = refusal(() =>
+      s.imageImport.importImage("pic.png", pngBytes(4, 4), { onTaken: "ask" }),
+    );
     expect(e.status).toBe(400);
     expect(e.hint).toBe(HINT);
     nothingUnasked(s);
@@ -111,9 +113,9 @@ describe("a create that names no place is refused, with the way to name one", ()
     const s = noHome();
     for (const dir of [opened, join(s.dir, "imported"), root]) {
       for (const act of [
-        () => s.createDoc(dir, "new.md"),
-        () => s.createFolder(dir, "New"),
-        () => s.importText("dropped.md", "x", dir),
+        () => s.structure.createDoc(dir, "new.md"),
+        () => s.structure.createFolder(dir, "New"),
+        () => s.structure.importText("dropped.md", "x", dir),
       ]) {
         const e = refusal(act);
         expect(e.status).toBe(400);
@@ -127,7 +129,7 @@ describe("a create that names no place is refused, with the way to name one", ()
 
   test("a move into a folder that is not the session's", () => {
     const s = noHome();
-    const e = refusal(() => s.move(join(set, "a.md"), opened));
+    const e = refusal(() => s.structure.move(join(set, "a.md"), opened));
     expect(e.status).toBe(400);
     expect(e.hint).toBe(HINT);
     expect(existsSync(join(set, "a.md"))).toBe(true);
@@ -136,7 +138,7 @@ describe("a create that names no place is refused, with the way to name one", ()
 
   test("setting a workspace is refused: there is none to set", () => {
     const s = noHome();
-    const e = refusal(() => s.setWorkspace(opened));
+    const e = refusal(() => s.workspacePart.setWorkspace(opened));
     expect(e.status).toBe(400);
     expect(e.message).toContain("no workspace folder to set");
     expect(e.hint).toBe(HINT);
@@ -145,30 +147,32 @@ describe("a create that names no place is refused, with the way to name one", ()
 
   test("an app that gives no words of its own gets the kit's", () => {
     const s = WorkspaceSession.create(sessions, { ...testApp, homeWorkspace: false });
-    expect(refusal(() => s.importText("x.md", "x")).hint).toBe(DEFAULT_LOCATION_HINT);
+    expect(refusal(() => s.structure.importText("x.md", "x")).hint).toBe(DEFAULT_LOCATION_HINT);
   });
 });
 
 describe("a create that names its place goes there", () => {
   test("a document, a folder and a drop inside a set", () => {
     const s = noHome();
-    expect(s.createDoc(join(set, "part"), "new.md").path).toBe(join(set, "part", "new.md"));
-    const f = s.createFolder(set, "Drafts");
+    expect(s.structure.createDoc(join(set, "part"), "new.md").path).toBe(
+      join(set, "part", "new.md"),
+    );
+    const f = s.structure.createFolder(set, "Drafts");
     expect(f.path).toBe(join(set, "Drafts"));
     // A folder inside the set, not a set of its own.
     expect(s.context.some((e) => e.root === f.path)).toBe(false);
-    expect(s.importText("dropped.md", "# D\n", set).path).toBe(join(set, "dropped.md"));
-    expect(s.importImage("pic.png", pngBytes(4, 4), { dir: set, onTaken: "ask" }).path).toBe(
-      join(set, "pic.png"),
-    );
+    expect(s.structure.importText("dropped.md", "# D\n", set).path).toBe(join(set, "dropped.md"));
+    expect(
+      s.imageImport.importImage("pic.png", pngBytes(4, 4), { dir: set, onTaken: "ask" }).path,
+    ).toBe(join(set, "pic.png"));
     nothingUnasked(s);
   });
 
   test("a new folder anywhere whose parent exists, named in full, becomes a set", () => {
     const s = noHome();
-    const r = s.addFolder(join(root, "elsewhere"));
+    const r = s.sets.addFolder(join(root, "elsewhere"));
     expect(r.set).toBe(true);
-    expect(s.createDoc(join(root, "elsewhere"), "first.md").path).toBe(
+    expect(s.structure.createDoc(join(root, "elsewhere"), "first.md").path).toBe(
       join(root, "elsewhere", "first.md"),
     );
     nothingUnasked(s);
@@ -179,11 +183,11 @@ describe("a create that names its place goes there", () => {
     const inner = join(outer, "inner");
     mkdirSync(inner, { recursive: true });
     const s = WorkspaceSession.create(sessions, noHomeApp, undefined, inner);
-    expect(s.addContext(outer).added).toBe(true);
-    expect(s.workspaceOverlap()).toBeNull();
+    expect(s.contextPart.addContext(outer).added).toBe(true);
+    expect(s.workspacePart.workspaceOverlap()).toBeNull();
     // A home app refuses the same: unchanged.
     const h = WorkspaceSession.create(sessions, testApp, undefined, inner);
-    expect(refusal(() => h.addContext(outer)).status).toBe(409);
+    expect(refusal(() => h.contextPart.addContext(outer)).status).toBe(409);
   });
 });
 
@@ -192,9 +196,9 @@ describe("a create that names its place goes there", () => {
 // finding never fires there: its act would be one the app does not have.
 describe("doctor names no `workspace` act on an app with none", () => {
   const noOverlap = (s: WorkspaceSession) => {
-    expect(s.workspaceOverlap()).toBeNull();
-    expect(s.overlapToSay()).toBeNull();
-    const all = s.checkup();
+    expect(s.workspacePart.workspaceOverlap()).toBeNull();
+    expect(s.workspacePart.overlapToSay()).toBeNull();
+    const all = s.views.checkup();
     expect(all.some((f) => f.kind === "workspace.overlap")).toBe(false);
     expect(all.some((f) => f.fix.includes("`workspace"))).toBe(false);
   };
@@ -206,11 +210,11 @@ describe("doctor names no `workspace` act on an app with none", () => {
     noOverlap(WorkspaceSession.restore(sessions, noHomeApp, s.id));
     // The same manifest on a home app overlaps, and names the verb it has: unchanged.
     const h = WorkspaceSession.create(sessions, testApp);
-    h.addContext(set);
+    h.contextPart.addContext(set);
     const hf = join(h.dir, "manifest.json");
     writeFileSync(hf, JSON.stringify({ ...manifest(h), workspace: join(set, "part") }));
     const back = WorkspaceSession.restore(sessions, testApp, h.id);
-    expect(back.checkup().find((f) => f.kind === "workspace.overlap")?.fix).toContain(
+    expect(back.views.checkup().find((f) => f.kind === "workspace.overlap")?.fix).toContain(
       "`workspace <dir>`",
     );
   });
@@ -219,10 +223,10 @@ describe("doctor names no `workspace` act on an app with none", () => {
 describe("a home app is unchanged", () => {
   test("a drop and a create with no folder land in the workspace", () => {
     const h = WorkspaceSession.create(sessions, testApp, undefined, opened);
-    expect(h.importText("dropped.md", "x").path).toBe(join(opened, "dropped.md"));
-    expect(h.createDoc(opened, "new.md").path).toBe(join(opened, "new.md"));
+    expect(h.structure.importText("dropped.md", "x").path).toBe(join(opened, "dropped.md"));
+    expect(h.structure.createDoc(opened, "new.md").path).toBe(join(opened, "new.md"));
     const nothing = WorkspaceSession.create(sessions, testApp);
-    expect(nothing.importText("dropped.md", "x").path).toBe(
+    expect(nothing.structure.importText("dropped.md", "x").path).toBe(
       join(nothing.dir, "imported", "dropped.md"),
     );
   });
@@ -341,7 +345,7 @@ describe("a restore keeps the files of a workspace the app no longer has", () =>
     expect(again.restoreReport.workspaceAdded).toBeUndefined();
     expect(roots(again).filter((r) => r === opened)).toHaveLength(1);
     // And a create there goes where it is pointed.
-    expect(again.createDoc(opened, "new.md").path).toBe(join(opened, "new.md"));
+    expect(again.structure.createDoc(opened, "new.md").path).toBe(join(opened, "new.md"));
   });
 
   test("not an empty folder, a gone one, one a set shows, or the session's own imported/", () => {

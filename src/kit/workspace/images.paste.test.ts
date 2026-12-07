@@ -364,11 +364,11 @@ describe("refusals write nothing", () => {
     mkdirSync(join(world, "linkedsub"));
     writeFileSync(join(world, "linkedsub", "r.md"), "# R\n");
     const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, ws);
-    s.addContext(world);
+    s.contextPart.addContext(world);
     rmSync(join(world, "linkedsub"), { recursive: true });
     symlinkSync(out, join(world, "linkedsub"));
     const e = refusal(() =>
-      s.importImageBeside(
+      s.imageImport.importImageBeside(
         join(world, "linkedsub", "r.md"),
         "pasted-x.png",
         pngBytes(4, 4),

@@ -25,7 +25,7 @@ const write = (rel: string, text: string) => writeFileSync(at(rel), text);
 const read = (rel: string) => readFileSync(at(rel), "utf8");
 const session = () => {
   const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, root);
-  s.addContext(set);
+  s.contextPart.addContext(set);
   return s;
 };
 /** Apply every fix a move found, as the daemon's accept does. */
@@ -33,7 +33,7 @@ const accept = (
   s: WorkspaceSession,
   links: { path: string; fixes: { from: string; to: string }[] }[] | undefined,
 ) =>
-  s.rewriteLinks(
+  s.relinkOnMove.rewriteLinks(
     (links ?? []).map((d) => ({
       path: d.path,
       swaps: d.fixes.map((f): [string, string] => [f.from, f.to]),
@@ -92,7 +92,7 @@ describe("what a rename or move breaks", () => {
     );
     write("index.md", "[Glade](places/glade.md) and [Keeper](people/keeper.md)\n");
     const s = session();
-    const r = s.rename(at("places/glade.md"), "the-glade.md", { links: true });
+    const r = s.structure.rename(at("places/glade.md"), "the-glade.md", { links: true });
     expect(r.path).toBe(at("places/the-glade.md"));
     const byDoc = Object.fromEntries((r.links ?? []).map((d) => [d.path, d.fixes]));
     expect(byDoc[at("people/keeper.md")]).toEqual([
@@ -114,14 +114,14 @@ describe("what a rename or move breaks", () => {
     expect(read("index.md")).toBe(
       "[Glade](./places/the-glade.md) and [Keeper](people/keeper.md)\n",
     );
-    expect(s.linkCheck().dangling.count).toBe(0);
+    expect(s.linkCheckPart.linkCheck().dangling.count).toBe(0);
   });
 
   test("a moved document's own links out are fixed, from where it is now", () => {
     write("places/glade.md", "# The Glade\n");
     write("keeper.md", "[the Glade](./places/glade.md) and [me](./keeper.md)\n");
     const s = session();
-    const r = s.move(at("keeper.md"), at("people"), { links: true });
+    const r = s.structure.move(at("keeper.md"), at("people"), { links: true });
     expect(r.links).toEqual([
       {
         path: at("people/keeper.md"),
@@ -145,7 +145,7 @@ describe("what a rename or move breaks", () => {
     writeFileSync(at("places/map.png"), "png");
     mkdirSync(at("lore"));
     const s = session();
-    const r = s.move(at("places"), at("lore"), { links: true });
+    const r = s.structure.move(at("places"), at("lore"), { links: true });
     expect(r.links?.map((d) => d.path)).toEqual([at("index.md")]);
     expect(r.links?.[0]?.fixes.map((f) => [f.to, f.embed ?? false])).toEqual([
       ["./lore/places/glade.md", false],
@@ -163,7 +163,7 @@ describe("what a rename or move breaks", () => {
     write("places/fox.png.md", "---\ntype: image\n---\nA fox.\n");
     write("index.md", "![a fox](./places/fox.png)\n");
     const s = session();
-    const r = s.move(at("places/fox.png"), at("people"), { links: true });
+    const r = s.structure.move(at("places/fox.png"), at("people"), { links: true });
     expect(r.sidecar).toBe(at("people/fox.png.md"));
     expect(r.links?.[0]?.fixes[0]).toMatchObject({
       from: "./places/fox.png",
@@ -176,7 +176,7 @@ describe("what a rename or move breaks", () => {
     write("a.md", "[b](./b.md)\n");
     write("b.md", "# B\n");
     const s = session();
-    expect(s.rename(at("b.md"), "c.md").links).toBeUndefined();
+    expect(s.structure.rename(at("b.md"), "c.md").links).toBeUndefined();
   });
 });
 
@@ -185,22 +185,24 @@ describe("rewriting a document the session holds", () => {
     write("glade.md", "# Glade\n");
     write("keeper.md", "# Keeper\n\n[the Glade](./glade.md)\n");
     const s = session();
-    const { slug } = s.openPath(at("keeper.md"));
+    const { slug } = s.documents.openPath(at("keeper.md"));
     const typed = "# Keeper, rewritten\n\n[the Glade](./glade.md)\n\nAn unsaved line.\n";
-    s.edit(slug, 1, typed);
-    expect(s.doc(slug).dirty).toBe(true);
-    const r = s.rename(at("glade.md"), "the-glade.md", { links: true });
+    s.documents.edit(slug, 1, typed);
+    expect(s.views.doc(slug).dirty).toBe(true);
+    const r = s.structure.rename(at("glade.md"), "the-glade.md", { links: true });
     const done = accept(s, r.links);
     expect(done.texts).toEqual([
       { doc: slug, version: 1, text: typed.replace("./glade.md", "./the-glade.md"), was: typed },
     ]);
     // The active version: the user's text, with only the link changed.
-    expect(s.readVersion(slug, 1).text).toBe(typed.replace("./glade.md", "./the-glade.md"));
+    expect(s.documents.readVersion(slug, 1).text).toBe(
+      typed.replace("./glade.md", "./the-glade.md"),
+    );
     // The file: the original's text, never the unsaved one, with the link changed.
     expect(read("keeper.md")).toBe("# Keeper\n\n[the Glade](./the-glade.md)\n");
-    expect(s.doc(slug).dirty).toBe(true);
+    expect(s.views.doc(slug).dirty).toBe(true);
     // Save writes the user's text, and the new link with it.
-    s.save(slug);
+    s.saving.save(slug);
     expect(read("keeper.md")).toBe(typed.replace("./glade.md", "./the-glade.md"));
   });
 
@@ -208,9 +210,9 @@ describe("rewriting a document the session holds", () => {
     write("glade.md", "# Glade\n");
     write("keeper.md", "[the Glade](./glade.md)\n");
     const s = session();
-    const { slug } = s.openPath(at("keeper.md"));
-    accept(s, s.rename(at("glade.md"), "the-glade.md", { links: true }).links);
-    expect(s.doc(slug).dirty).toBe(false);
+    const { slug } = s.documents.openPath(at("keeper.md"));
+    accept(s, s.structure.rename(at("glade.md"), "the-glade.md", { links: true }).links);
+    expect(s.views.doc(slug).dirty).toBe(false);
     expect(read("keeper.md")).toBe("[the Glade](./the-glade.md)\n");
   });
 
@@ -218,11 +220,14 @@ describe("rewriting a document the session holds", () => {
     write("glade.md", "# Glade\n");
     write("keeper.md", "[the Glade](./glade.md)\n");
     const s = session();
-    const { slug } = s.openPath(at("keeper.md"));
-    s.edit(slug, 1, "[the Glade](./glade.md)\nmine\n");
+    const { slug } = s.documents.openPath(at("keeper.md"));
+    s.documents.edit(slug, 1, "[the Glade](./glade.md)\nmine\n");
     write("keeper.md", "[the Glade](./glade.md)\ntheirs\n");
-    s.onFileEvent(at("keeper.md"));
-    const done = accept(s, s.rename(at("glade.md"), "the-glade.md", { links: true }).links);
+    s.reconcile.onFileEvent(at("keeper.md"));
+    const done = accept(
+      s,
+      s.structure.rename(at("glade.md"), "the-glade.md", { links: true }).links,
+    );
     expect(done.count).toBe(0);
     expect(done.skipped).toEqual([
       { path: at("keeper.md"), reason: expect.stringContaining("outside") },
@@ -234,11 +239,14 @@ describe("rewriting a document the session holds", () => {
     write("glade.md", "# Glade\n");
     write("keeper.md", "[the Glade](./glade.md)\n");
     const s = session();
-    const { slug } = s.openPath(at("keeper.md"));
-    s.edit(slug, 1, "[the Glade](./glade.md)\nmine\n");
+    const { slug } = s.documents.openPath(at("keeper.md"));
+    s.documents.edit(slug, 1, "[the Glade](./glade.md)\nmine\n");
     // Written outside, and no watcher event delivered.
     write("keeper.md", "[the Glade](./glade.md)\ntheirs\n");
-    const done = accept(s, s.rename(at("glade.md"), "the-glade.md", { links: true }).links);
+    const done = accept(
+      s,
+      s.structure.rename(at("glade.md"), "the-glade.md", { links: true }).links,
+    );
     expect(done.count).toBe(0);
     expect(done.skipped).toEqual([
       { path: at("keeper.md"), reason: expect.stringContaining("outside") },
@@ -246,30 +254,33 @@ describe("rewriting a document the session holds", () => {
     expect(done.events).toEqual([
       { kind: "original.conflict", doc: slug, original: at("keeper.md") },
     ]);
-    expect(s.doc(slug).outsideChanged).toBe(true);
+    expect(s.views.doc(slug).outsideChanged).toBe(true);
     // Theirs is still on disk, and the session still asks before Save overwrites it.
     expect(read("keeper.md")).toBe("[the Glade](./glade.md)\ntheirs\n");
-    expect(s.onFileEvent(at("keeper.md"))).toBeNull();
+    expect(s.reconcile.onFileEvent(at("keeper.md"))).toBeNull();
   });
 
   test("an unreported outside write to a clean document reloads it first, then the links are rewritten in it", () => {
     write("glade.md", "# Glade\n");
     write("keeper.md", "[the Glade](./glade.md)\n");
     const s = session();
-    const { slug } = s.openPath(at("keeper.md"));
+    const { slug } = s.documents.openPath(at("keeper.md"));
     write("keeper.md", "[the Glade](./glade.md)\ntheirs\n");
-    const done = accept(s, s.rename(at("glade.md"), "the-glade.md", { links: true }).links);
+    const done = accept(
+      s,
+      s.structure.rename(at("glade.md"), "the-glade.md", { links: true }).links,
+    );
     expect(done.events.map((e) => e.kind)).toEqual(["original.reloaded"]);
     expect(read("keeper.md")).toBe("[the Glade](./the-glade.md)\ntheirs\n");
-    expect(s.readVersion(slug, 1).text).toBe("[the Glade](./the-glade.md)\ntheirs\n");
-    expect(s.doc(slug).dirty).toBe(false);
+    expect(s.documents.readVersion(slug, 1).text).toBe("[the Glade](./the-glade.md)\ntheirs\n");
+    expect(s.views.doc(slug).dirty).toBe(false);
   });
 
   test("a wiki link the rename breaks is named, never rewritten", () => {
     write("glade.md", "# Glade\n");
     write("notes.md", "See [[glade]] and [the Glade](./glade.md).\n");
     const s = session();
-    const r = s.rename(at("glade.md"), "the-glade.md", { links: true });
+    const r = s.structure.rename(at("glade.md"), "the-glade.md", { links: true });
     expect(r.wiki).toEqual([{ path: at("notes.md"), line: 1, raw: "glade" }]);
     expect(r.links?.[0]?.fixes.map((f) => f.from)).toEqual(["./glade.md"]);
     accept(s, r.links);

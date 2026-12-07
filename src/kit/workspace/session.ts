@@ -34,57 +34,17 @@
 import { closeSync, existsSync, fstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { isImageName, sniffImage } from "../lib/docFormat.ts";
-import type { JsonProblem } from "../lib/json.ts";
-import type { ImageSource } from "../lib/sidecar.ts";
 import type { Disk } from "./disk";
-import type { Finding, Overlap } from "./doctor";
 import type { ClosedBy } from "./events";
 import { openNoFollow, readHeadFd, stampOf } from "./images";
-import type { LinkSlot } from "./linkEdges";
-import type { LinkOrigin, Resolution } from "./links";
 import {
   keepPreMigrate,
   migrateRefusal,
   PRE_MIGRATE_FILE,
   runManifestMigrate,
 } from "./manifestMigrate";
-import type { EdgeBreak, MovePlan } from "./movePlan";
 import { hasHomeWorkspace, holdsOwnPlaces, inOwnPlaces, notAddedWhole, notASet } from "./noHome";
-import type {
-  Author,
-  Backlinks,
-  ContextEntry,
-  DiffPayload,
-  DiffSide,
-  Doc,
-  DocCardSummary,
-  DocLinkFixes,
-  DocSummary,
-  DocText,
-  DocumentProfile,
-  DocView,
-  GraphOptions,
-  ImageView,
-  LinkCheck,
-  LinkCheckOptions,
-  LinkGraph,
-  LinkTargets,
-  Message,
-  Note,
-  Outlinks,
-  PlacedNote,
-  ProfileCheck,
-  ProfilesReport,
-  RelationsAt,
-  RelationsReport,
-  SearchReport,
-  Session,
-  Task,
-  TaskStatus,
-  TrashPreview,
-  Version,
-  WikiBreak,
-} from "./protocol";
+import type { ContextEntry, ImageView, Session } from "./protocol";
 import { Chats } from "./session/chats.ts";
 import { Compare } from "./session/compare.ts";
 import { Context } from "./session/context.ts";
@@ -117,13 +77,7 @@ import { State } from "./session/state.ts";
 import { Structure } from "./session/structure.ts";
 import { Tasks } from "./session/tasks.ts";
 import { Trash } from "./session/trash.ts";
-import {
-  type AppDeclaration,
-  checkApp,
-  type FileEvent,
-  type NewTask,
-  type RestoreReport,
-} from "./session/types.ts";
+import { type AppDeclaration, checkApp, type RestoreReport } from "./session/types.ts";
 import { Viewer } from "./session/viewer.ts";
 import { Views } from "./session/views.ts";
 import { Workspace } from "./session/workspace.ts";
@@ -419,16 +373,6 @@ export class WorkspaceSession {
     );
   }
 
-  /** The app's part of the link layer, set once as the daemon boots ({@link ReadIndex.setLinkSlot}). */
-  setLinkSlot(slot: LinkSlot | undefined): void {
-    this.readIndex.setLinkSlot(slot);
-  }
-
-  /** What the app asks of the link check, set once as the daemon boots ({@link ReadIndex.setLinkCheck}). */
-  setLinkCheck(opts: LinkCheckOptions | undefined): void {
-    this.readIndex.setLinkCheck(opts);
-  }
-
   static create(
     sessionsRoot: string,
     app: AppDeclaration,
@@ -560,7 +504,7 @@ export class WorkspaceSession {
     }
     const s = new WorkspaceSession(sessionsRoot, app, m);
     s.restoreReport = report;
-    s.setAppHome(opts.appHome);
+    s.workspacePart.setAppHome(opts.appHome);
     s.own.mkdir(join(s.dir, "docs"), { recursive: true });
     s.core.pinDir();
     // ⛔ A SET FROM AN OLDER MANIFEST NEVER SHOWS THE APP'S OWN PLACES. One
@@ -697,42 +641,12 @@ export class WorkspaceSession {
     return folder;
   }
 
-  /** Point the workspace at an existing folder ({@link Workspace.setWorkspace}). */
-  setWorkspace(rawPath: string): { path: string; from: string } {
-    return this.workspacePart.setWorkspace(rawPath);
-  }
-
-  /** The set the workspace folder is, or is inside, or null ({@link Workspace.workspaceOverlap}). */
-  workspaceOverlap(): Overlap | null {
-    return this.workspacePart.workspaceOverlap();
-  }
-
-  /** The overlap to say at startup, or null ({@link Workspace.overlapToSay}). */
-  overlapToSay(): (Overlap & { workspace: string }) | null {
-    return this.workspacePart.overlapToSay();
-  }
-
   get openDocSlug(): string | null {
     return this.core.m.openDoc;
   }
 
   get context(): readonly ContextEntry[] {
     return this.core.m.context;
-  }
-
-  /** The app's slot data, without its `version` (a copy) ({@link Workspace.appSlot}). */
-  get appSlot(): Record<string, unknown> {
-    return this.workspacePart.appSlot;
-  }
-
-  /** Change the app's slot and persist ({@link Workspace.updateApp}). */
-  updateApp(change: (slot: Record<string, unknown>) => void): void {
-    this.workspacePart.updateApp(change);
-  }
-
-  /** Every directory the watcher must see, each watched at its realpath ({@link Context.watchRoots}). */
-  watchRoots(): { path: string; watch: string; recursive: boolean; entryId?: string }[] {
-    return this.contextPart.watchRoots();
   }
 
   // ── persistence ────────────────────────────────────────────────────────
@@ -766,28 +680,11 @@ export class WorkspaceSession {
     this.core.persist();
   }
 
-  display(abs: string): string {
-    return this.places.display(abs);
-  }
-
-  shownFolderOrDie(dir: string): string {
-    return this.places.shownFolderOrDie(dir);
-  }
-
-  revealTarget(rawPath: string): string {
-    return this.places.revealTarget(rawPath);
-  }
-
   isOwnWrite(path: string, text: string): boolean {
     return this.writes.isOwnWrite(path, text);
   }
 
   static readonly OWN_BUNDLE_ECHO_MS = Writes.OWN_BUNDLE_ECHO_MS;
-
-  /** Name the app's own folder (`appHome`) ({@link Workspace.setAppHome}). */
-  setAppHome(appHome: string | undefined): void {
-    this.workspacePart.setAppHome(appHome);
-  }
 
   /**
    * An app verb's write of a file the context shows (an app's own edit of a
@@ -840,200 +737,6 @@ export class WorkspaceSession {
     }
   }
 
-  // ── context ────────────────────────────────────────────────────────────
-
-  addContext(rawPath: string): { entry: ContextEntry; added: boolean } {
-    return this.contextPart.addContext(rawPath);
-  }
-
-  /** Take an entry out of the context (the files stay on disk) ({@link Context.removeContext}). */
-  removeContext(id: string): { entry: ContextEntry; index: number } {
-    return this.contextPart.removeContext(id);
-  }
-
-  /** Put back an entry `removeContext` took out, by the same id ({@link Context.restoreContext}). */
-  restoreContext(entry: ContextEntry, index = this.core.m.context.length): ContextEntry {
-    return this.contextPart.restoreContext(entry, index);
-  }
-
-  /** Re-mirror a folder entry; whether its nodes changed ({@link Context.rescan}). */
-  rescan(entryId: string): boolean {
-    return this.contextPart.rescan(entryId);
-  }
-
-  /** Scan sets again through the app's filter; whether any tree changed ({@link Context.refilter}). */
-  refilter(entryId?: string): boolean {
-    return this.contextPart.refilter(entryId);
-  }
-
-  /** Where the context shows a path, or a 404 ({@link Context.shownAt}). */
-  shownAt(rawPath: string): { abs: string; entryId: string; rel: string; whole: boolean } {
-    return this.contextPart.shownAt(rawPath);
-  }
-
-  // ── documents and versions ─────────────────────────────────────────────
-
-  /** A doc by slug, by original path, or by a unique original basename ({@link Documents.findDoc}). */
-  findDoc(key: string): Doc | undefined {
-    return this.documents.findDoc(key);
-  }
-
-  /** Open a document by its original's path (only one the context shows) ({@link Documents.openPath}). */
-  openPath(rawPath: string, opts: { focus?: boolean } = {}): { slug: string; created: boolean } {
-    return this.documents.openPath(rawPath, opts);
-  }
-
-  openSlug(slug: string): void {
-    this.documents.openSlug(slug);
-  }
-
-  readVersion(slug: string, n: number): { text: string; path: string } {
-    return this.documents.readVersion(slug, n);
-  }
-
-  activePath(slug?: string): string | null {
-    return this.documents.activePath(slug);
-  }
-
-  /** The human's buffer to the active version's file, checked before the write ({@link Documents.edit}). */
-  edit(
-    slug: string,
-    n: number,
-    text: string,
-  ): { dirtyChanged: boolean; preserved: (Version & { path: string }) | null } {
-    return this.documents.edit(slug, n, text);
-  }
-
-  /** Copy a version to a new file, or write `body` there ({@link Documents.newVersion}). */
-  newVersion(opts: { doc?: string; from?: number; label?: string; body?: string; by: Author }): {
-    slug: string;
-    version: Version & { path: string };
-  } {
-    return this.documents.newVersion(opts);
-  }
-
-  /** Remove a version and its file; never the active one ({@link Documents.deleteVersion}). */
-  deleteVersion(opts: { doc?: string; version: number }): {
-    slug: string;
-    version: number;
-    label?: string;
-    remaining: number;
-  } {
-    return this.documents.deleteVersion(opts);
-  }
-
-  activate(opts: { doc?: string; version: number; json?: "refuse" }): {
-    slug: string;
-    previous: number;
-  } {
-    return this.documents.activate(opts);
-  }
-
-  // ── comparing and merging ──────────────────────────────────────────────
-
-  /** Compare the active version (left) against another side (right) ({@link Compare.compare}). */
-  compare(opts: { doc?: string; against: DiffSide; pick?: boolean }): DiffPayload {
-    return this.comparePart.compare(opts);
-  }
-
-  /** Take named hunks from `against` into the active version, through `edit` ({@link Compare.merge}). */
-  merge(opts: { doc?: string; against: DiffSide; hunks: number[]; json?: "refuse" }): {
-    slug: string;
-    version: number;
-    text: string;
-    applied: number;
-    preserved: (Version & { path: string }) | null;
-  } {
-    return this.comparePart.merge(opts);
-  }
-
-  // ── notes ──────────────────────────────────────────────────────────────
-
-  /** Note a range of the active version's text, or a quote found in it ({@link Notes.addNote}). */
-  addNote(opts: {
-    doc?: string;
-    body: string;
-    by: Author;
-    range?: { from: number; to: number };
-    /**
-     * With `range`: the text the human selected, as their view showed it. When
-     * given, a range that does not hold it is refused (`showsSelection`).
-     */
-    seen?: string;
-    quote?: string;
-  }): { slug: string; note: Note; how: "selection" | "quote" } {
-    return this.notes.addNote(opts);
-  }
-
-  /** The lines a note covers in the active version now, or null ({@link Notes.noteLines}). */
-  noteLines(doc: string, note: Note): { from: number; to: number } | null {
-    return this.notes.noteLines(doc, note);
-  }
-
-  /** Notes on a document, placed ({@link Notes.notesOf}). */
-  notesOf(opts: { doc?: string; all?: boolean }): { slug: string; notes: PlacedNote[] } {
-    return this.notes.notesOf(opts);
-  }
-
-  /** Every document's notes as stored, with no file reads ({@link Notes.noteFacts}). */
-  noteFacts(): { slug: string; notes: readonly Note[] }[] {
-    return this.notes.noteFacts();
-  }
-
-  /** Change what a note says; the agent never rewrites the human's words ({@link Notes.editNote}). */
-  editNote(opts: { doc?: string; id: string; body: string; by: Author }): {
-    slug: string;
-    note: Note;
-    changed: boolean;
-  } {
-    return this.notes.editNote(opts);
-  }
-
-  /** The agent's answer to a note, as a message about it ({@link Notes.replyToNote}). */
-  replyToNote(opts: { doc?: string; id: string; text: string }): {
-    slug: string;
-    note: Note;
-    message: Message;
-  } {
-    return this.notes.replyToNote(opts);
-  }
-
-  resolveNote(opts: { doc?: string; id: string; resolved: boolean; by: Author }): {
-    slug: string;
-    note: Note;
-  } {
-    return this.notes.resolveNote(opts);
-  }
-
-  removeNote(opts: { doc?: string; id: string }): { slug: string; note: Note } {
-    return this.notes.removeNote(opts);
-  }
-
-  // ── save and revert ────────────────────────────────────────────────────
-
-  /** Where a version of a JSON document stops parsing, or null ({@link Documents.jsonProblemOf}). */
-  jsonProblemOf(slug: string, version: number): JsonProblem | null {
-    return this.documents.jsonProblemOf(slug, version);
-  }
-
-  /** Save: the active version's text over the original, the only write to it ({@link Saving.save}). */
-  save(
-    slug: string,
-    opts: { recreate?: "file" | "folder" } = {},
-  ): { original: string; version: number; recreated?: "file" | "folder"; unchanged?: true } {
-    return this.saving.save(slug, opts);
-  }
-
-  /** Put a document away; its record and versions stay ({@link Saving.closeDoc}). */
-  closeDoc(slug: string): { slug: string } {
-    return this.saving.closeDoc(slug);
-  }
-
-  /** Forget a document whose file is gone ({@link Reconcile.forgetDoc}). */
-  forgetDoc(ref?: string): { slug: string; name: string; original: string; versions: number } {
-    return this.reconcile.forgetDoc(ref);
-  }
-
   // ── images: shown in the tree, opened in the viewer, served, brought in ─
   //
   // An image is a node of its own kind (`image`), shown inside a mirrored set
@@ -1070,11 +773,6 @@ export class WorkspaceSession {
   closeImage(): void {
     this.viewer.closeImage();
     this.persist();
-  }
-
-  /** The stamp of every image the context shows now ({@link Media.imageStamps}). */
-  imageStamps(): Set<string> {
-    return this.media.imageStamps();
   }
 
   /** The open image's path, or null. */
@@ -1116,420 +814,5 @@ export class WorkspaceSession {
     } finally {
       closeSync(fd);
     }
-  }
-
-  // ── an image's description: its sidecar ─────────────────────────────────
-  //
-  // `fox.png.md` beside `fox.png`, an ordinary document of `type: image`
-  // (`lib/sidecar.ts`). Search, links, versions and profiles meet it as the
-  // document it is; what follows is only how it is tied to its image.
-
-  /** Start a description for an image: write its sidecar, and show it ({@link ImageImport.describeImage}). */
-  describeImage(
-    rawImage: string,
-    source: ImageSource = "user",
-  ): { path: string; image: string; hash: string } {
-    return this.imageImport.describeImage(rawImage, source);
-  }
-
-  /** A dropped image, written into `dir` (or the workspace), never over a file ({@link ImageImport.importImage}). */
-  importImage(
-    name: string,
-    bytes: Uint8Array,
-    opts: { dir?: string; onTaken: "ask" | "keep-both" },
-  ): { path: string } {
-    return this.imageImport.importImage(name, bytes, opts);
-  }
-
-  /** An image the tree shows, copied into a bundle's `assets/` with its description ({@link ImageImport.copyImageIntoBundle}). */
-  copyImageIntoBundle(
-    rawImage: string,
-    rawBundle: string,
-  ): { path: string; card: string; sidecar?: string } {
-    return this.imageImport.copyImageIntoBundle(rawImage, rawBundle);
-  }
-
-  /** An image pasted or dropped into a markdown document, into `images/` beside it ({@link ImageImport.importImageBeside}). */
-  importImageBeside(
-    rawDoc: string,
-    name: string,
-    bytes: Uint8Array,
-    how: "paste" | "drop",
-  ): { path: string; doc: string; href: string } {
-    return this.imageImport.importImageBeside(rawDoc, name, bytes, how);
-  }
-
-  // ── the Trash: the human's delete ──────────────────────────────────────
-  //
-  // Not a structure op: the agent has no way to it, and it has no undo here
-  // (the Trash is the way back). The daemon asks `trashPreview` (which is also
-  // the check), moves the path to the Trash, then tells the session with
-  // `trashed`.
-
-  /** The most entries a preview counts before it says "at least". */
-  static readonly TRASH_COUNT_CAP = Trash.TRASH_COUNT_CAP;
-
-  /** What moving `rawPath` to the Trash would take, or the refusal ({@link Trash.trashPreview}). */
-  trashPreview(rawPath: string): TrashPreview {
-    return this.trash.trashPreview(rawPath);
-  }
-
-  /** After `path` went to the Trash: the session brought in line ({@link Trash.trashed}). */
-  trashed(path: string): { docs: string[]; closed: string | null } {
-    return this.trash.trashed(path);
-  }
-
-  /** The documents at or under `abs`, checked against the disk ({@link Reconcile.originalsUnder}). */
-  originalsUnder(abs: string): FileEvent[] {
-    return this.reconcile.originalsUnder(abs);
-  }
-
-  /** Revert: the original's text back over the active version ({@link Reconcile.revert}). */
-  revert(slug: string): { version: number; text: string } {
-    return this.reconcile.revert(slug);
-  }
-
-  // ── the watcher's question: whose write was that? ──────────────────────
-
-  /** Classify one filesystem event, with what follows from it ({@link Reconcile.onFileEvents}). */
-  onFileEvents(abs: string): FileEvent[] {
-    return this.reconcile.onFileEvents(abs);
-  }
-
-  /** Classify one filesystem event, or null ({@link Reconcile.onFileEvent}). */
-  onFileEvent(abs: string): FileEvent | null {
-    return this.reconcile.onFileEvent(abs);
-  }
-
-  // ── structure: real changes on disk, one path for both parties ─────────
-  //
-  // Every method below does the change on disk and then brings the context
-  // model back in line with it. The surface reaches them through menus and drag
-  // and drop, the agent through CLI verbs; the daemon announces each one under
-  // the name of whoever did it. Two rules hold throughout:
-  //
-  // - Nothing is deleted by a structure change. (Undoing a creation removes
-  //   what the session itself made, behind a confirmation: see `history.ts`.
-  //   The human's Delete moves a path to the Trash, and is not a structure
-  //   change: see `trashPreview`.)
-  // - Nothing is overwritten. A destination that exists is refused (an explicit
-  //   name) or given a free name (a default one, a drop); files are created with
-  //   the exclusive flag, so a race cannot clobber either.
-
-  /** A new document in `rawDir` ({@link Structure.createDoc}). */
-  createDoc(
-    rawDir: string,
-    name?: string,
-    opts: { text?: string; free?: boolean } = {},
-  ): { path: string } {
-    return this.structure.createDoc(rawDir, name, opts);
-  }
-
-  createFolder(rawDir: string, name?: string): { path: string } {
-    return this.structure.createFolder(rawDir, name);
-  }
-
-  /** A new, empty bundle in `rawDir` ({@link Structure.createBundle}). */
-  createBundle(rawDir: string, extension?: string, name?: string): { path: string; hash: string } {
-    return this.structure.createBundle(rawDir, extension, name);
-  }
-
-  /** A copy of a document or a bundle, beside it ({@link Structure.duplicate}). */
-  duplicate(rawPath: string): { path: string; from: string; hash: string; dir: boolean } {
-    return this.structure.duplicate(rawPath);
-  }
-
-  move(
-    rawPath: string,
-    rawInto: string,
-    opts: {
-      /**
-       * Undo or redo of a recorded move: `rawInto` is the folder the item was
-       * in, which may be no set or workspace now (a set's whole folder moved
-       * into the workspace came from elsewhere on disk). Any existing folder is
-       * taken, so a move is always reversible. Never from a party's request.
-       */
-      back?: boolean;
-      /** Find the links the move breaks (`links` in the result); nothing is rewritten. */
-      links?: boolean;
-    } = {},
-  ): {
-    path: string;
-    from: string;
-    /** An image's description moved with it: where it is now. */
-    sidecar?: string;
-    /** With `opts.links`: the links the move broke, by document, each with its new target. */
-    links?: DocLinkFixes[];
-    /** With `opts.links`: the wiki links it broke, which are never rewritten. */
-    wiki?: WikiBreak[];
-    /** With `opts.links`, for an app with edges: the app edges it broke, which are never rewritten. */
-    edges?: EdgeBreak[];
-  } {
-    return this.structure.move(rawPath, rawInto, opts);
-  }
-
-  /** What `move` would do, without doing it ({@link MovePlanner.movePlan}). */
-  movePlan(rawPath: string, rawInto: string): MovePlan {
-    return this.movePlanPart.movePlan(rawPath, rawInto);
-  }
-
-  rename(
-    rawPath: string,
-    name: string,
-    opts: {
-      /** Find the links the rename breaks (`links` in the result); nothing is rewritten. */
-      links?: boolean;
-      /**
-       * A bundle's title to write in place of the name given (an undo putting
-       * the old one back); null removes it, so the row shows the folder's name.
-       */
-      title?: string | null;
-    } = {},
-  ): {
-    path: string;
-    from: string;
-    /** A bundle's title, before and after (absent: it had none, or has none now). */
-    title?: { from?: string; to?: string };
-    /** An empty document renamed to JSON was given `{}`: the held version's new text. */
-    seeded?: { doc: string; version: number; text: string };
-    /** An image's description was renamed with it: its new path. */
-    sidecar?: string;
-    /** With `opts.links`: the links the rename broke, by document, each with its new target. */
-    links?: DocLinkFixes[];
-    /** With `opts.links`: the wiki links it broke, which are never rewritten. */
-    wiki?: WikiBreak[];
-  } {
-    return this.structure.rename(rawPath, name, opts);
-  }
-
-  // ── links that follow a rename or move (kit-rename-updates-references) ──
-  //
-  // How links are pinned before a move and offered rewritten after it lives
-  // in session/relinkOnMove.ts.
-
-  /** ⛔ Rewrite link targets in documents, keeping the save rule ({@link RelinkOnMove.rewriteLinks}). */
-  rewriteLinks(
-    edits: readonly { path: string; swaps: readonly (readonly [string, string])[] }[],
-    opts: {
-      held?: (doc: string, swaps: readonly (readonly [string, string])[]) => number | undefined;
-    } = {},
-  ): {
-    docs: { path: string; count: number; noun?: string }[];
-    count: number;
-    /** Active versions rewritten, for an open editor to follow. */
-    texts: { doc: string; version: number; text: string; was: string }[];
-    skipped: { path: string; reason: string }[];
-    /** Outside changes found on the way, as the watcher would have reported them. */
-    events: FileEvent[];
-  } {
-    return this.relinkOnMove.rewriteLinks(edits, opts);
-  }
-
-  /** Remove something this session created (undo of a creation) ({@link RelinkOnMove.removeCreated}). */
-  removeCreated(rawPath: string, dir: boolean): { path: string; removed: boolean } {
-    return this.relinkOnMove.removeCreated(rawPath, dir);
-  }
-
-  // ── set promotion, and a folder where the caller names ───────────────────
-
-  /** A document listed on its own becomes a set, the same entry by id ({@link Sets.makeSet}). */
-  makeSet(
-    rawPath: string,
-    opts: { links?: boolean } = {},
-  ): {
-    path: string;
-    from: string;
-    folder: string;
-    entry: string;
-    links?: DocLinkFixes[];
-    wiki?: WikiBreak[];
-  } {
-    return this.sets.makeSet(rawPath, opts);
-  }
-
-  /** The way back from `makeSet` ({@link Sets.unmakeSet}). */
-  unmakeSet(rawPath: string): { path: string; from: string; folder: string; entry: string } {
-    return this.sets.unmakeSet(rawPath);
-  }
-
-  /** A new, empty folder at a full path the caller names ({@link Sets.addFolder}). */
-  addFolder(rawPath: string): { path: string; entry: string; set: boolean } {
-    return this.sets.addFolder(rawPath);
-  }
-
-  /** The most text one import carries: a document, not a data dump. */
-  static readonly IMPORT_MAX_BYTES = Structure.IMPORT_MAX_BYTES;
-
-  /** A dropped file's text, written under a free name ({@link Structure.importText}). */
-  importText(name: string, text: string, into?: string): { path: string } {
-    return this.structure.importText(name, text, into);
-  }
-
-  // ── chat ───────────────────────────────────────────────────────────────
-
-  addMessage(input: Parameters<Chats["addMessage"]>[0]): Message {
-    return this.chats.addMessage(input);
-  }
-
-  /** The conversation, without building a snapshot around it ({@link Chats.messages}). */
-  messages(): readonly Message[] {
-    return this.chats.messages();
-  }
-
-  // ── tasks ──────────────────────────────────────────────────────────────
-
-  /** A new task: one list, three creators ({@link Tasks.createTask}). */
-  createTask(input: NewTask): Task {
-    return this.taskList.createTask(input);
-  }
-
-  task(id: string): Task {
-    return this.taskList.task(id);
-  }
-
-  /** Move a task along its transitions (idempotent) ({@link Tasks.transitionTask}). */
-  transitionTask(
-    id: string,
-    to: TaskStatus,
-    patch: { detail?: string; outcome?: string } = {},
-  ): { task: Task; from: TaskStatus; changed: boolean } {
-    return this.taskList.transitionTask(id, to, patch);
-  }
-
-  /** Set a task's detail without persisting ({@link Tasks.setTaskDetail}). */
-  setTaskDetail(id: string, detail: string): Task {
-    return this.taskList.setTaskDetail(id, detail);
-  }
-
-  /** Forget a finished task ({@link Tasks.removeTask}). */
-  removeTask(id: string): Task {
-    return this.taskList.removeTask(id);
-  }
-
-  /** Forget every finished task ({@link Tasks.clearFinishedTasks}). */
-  clearFinishedTasks(): number {
-    return this.taskList.clearFinishedTasks();
-  }
-
-  /** The tasks, newest first ({@link Tasks.tasks}). */
-  tasks(): Task[] {
-    return this.taskList.tasks();
-  }
-
-  // ── views ──────────────────────────────────────────────────────────────
-
-  /** One document's view, by slug (or, with `takesPath`, by absolute path) ({@link Views.doc}). */
-  doc(slug: string, opts: { takesPath?: boolean } = {}): DocView {
-    return this.views.doc(slug, opts);
-  }
-
-  /** Search the context: fuzzy on names, exact in text ({@link Search.search}). */
-  search(opts: { query: string; limit?: number }): SearchReport {
-    return this.searchPart.search(opts);
-  }
-
-  /** `search` for several queries in one pass ({@link Search.searchEach}). */
-  searchEach(opts: { queries: readonly string[]; limit?: number }): SearchReport[] {
-    return this.searchPart.searchEach(opts);
-  }
-
-  /** What a link written in document `slug` can point at ({@link LinkResolve.linkTargets}). */
-  linkTargets(slug: string): LinkTargets {
-    return this.linkResolve.linkTargets(slug);
-  }
-
-  /** The relations in force at `path` ({@link Relations.relationsAt}). */
-  relationsAt(path: string): RelationsAt {
-    return this.relationsPart.relationsAt(path);
-  }
-
-  /** The world's relation vocabulary and how its links use it ({@link Relations.relations}). */
-  relations(): RelationsReport {
-    return this.relationsPart.relations();
-  }
-
-  /** Where a link written in document `from` goes ({@link LinkResolve.resolveLink}). */
-  resolveLink(target: string, from: string | null, origin: LinkOrigin = "document"): Resolution {
-    return this.linkResolve.resolveLink(target, from, origin);
-  }
-
-  /** The world's profiles ({@link Profiles.profiles}). */
-  profiles(): ProfilesReport {
-    return this.profilesPart.profiles();
-  }
-
-  /** How one document matched a profile ({@link Profiles.documentProfile}). */
-  documentProfile(key?: string): DocumentProfile {
-    return this.profilesPart.documentProfile(key);
-  }
-
-  /** Every profile warning in the session, and every broken profile file ({@link Profiles.profileCheck}). */
-  profileCheck(): ProfileCheck {
-    return this.profilesPart.profileCheck();
-  }
-
-  /** The link check: every link nothing answers, and colliding names ({@link LinkChecker.linkCheck}). */
-  linkCheck(opts: { edge?: readonly string[] } = {}): LinkCheck {
-    return this.linkCheckPart.linkCheck(opts);
-  }
-
-  /** The link graph, filtered and cut by degree ({@link LinkReports.linkGraph}). */
-  linkGraph(opts: GraphOptions = {}): LinkGraph {
-    return this.linkReports.linkGraph(opts);
-  }
-
-  /** What links to a document ({@link LinkReports.backlinks}). */
-  backlinks(key?: string, opts: { edge?: readonly string[] } = {}): Backlinks {
-    return this.linkReports.backlinks(key, opts);
-  }
-
-  /** Each of `paths` that is a markdown document, as a report names it ({@link LinkReports.summaries}). */
-  summaries(paths: readonly string[]): DocSummary[] {
-    return this.linkReports.summaries(paths);
-  }
-
-  /** `summaries`, with what a card on a board shows besides ({@link LinkReports.cardSummaries}). */
-  cardSummaries(paths: readonly string[]): DocCardSummary[] {
-    return this.linkReports.cardSummaries(paths);
-  }
-
-  /** The links among `paths` ({@link LinkReports.linksAmong}). */
-  linksAmong(paths: readonly string[]): { from: string; to: string; anchor?: string }[] {
-    return this.linkReports.linksAmong(paths);
-  }
-
-  /** One document's text as the session holds it ({@link LinkReports.documentText}). */
-  documentText(key?: string, version?: number): DocText {
-    return this.linkReports.documentText(key, version);
-  }
-
-  /** The links a document writes, each with where it landed ({@link LinkReports.outlinks}). */
-  outlinks(key?: string, version?: number): Outlinks {
-    return this.linkReports.outlinks(key, version);
-  }
-
-  /** The findings a save can change and the agent reports on ({@link Views.reportedFindings}). */
-  reportedFindings(): Finding[] {
-    return this.views.reportedFindings();
-  }
-
-  /** Everything worth looking at in this session; it only looks ({@link Views.checkup}). */
-  checkup(): Finding[] {
-    return this.views.checkup();
-  }
-
-  /** The session's half of the snapshot ({@link Views.view}). */
-  view(): {
-    sessionId: string;
-    dir: string;
-    workspace: string;
-    context: ContextEntry[];
-    docs: DocView[];
-    openDoc: string | null;
-    openImage: ImageView | null;
-    chat: Message[];
-    tasks: Task[];
-  } {
-    return this.views.view();
   }
 }

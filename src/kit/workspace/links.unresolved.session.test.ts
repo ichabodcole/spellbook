@@ -46,7 +46,7 @@ beforeEach(() => {
   writeFileSync(join(world, "known.md"), "# Known\n");
   s = inContext(join(root, "sessions"), world);
   // The app answers one name of its own; the kit knows none.
-  s.setLinkSlot({
+  s.readIndex.setLinkSlot({
     edges: related,
     resolve: ({ target }) => (target === "known-name" ? [join(world, "known.md")] : undefined),
   });
@@ -87,7 +87,7 @@ describe("pathShaped", () => {
 
 describe("the link check", () => {
   test("broken edges are the path-shaped ones; the rest are unresolved, listed, not counted", () => {
-    const c = s.linkCheck();
+    const c = s.linkCheckPart.linkCheck();
     expect(c.edges?.links.map((e) => e.raw)).toEqual([
       "./ghost.md",
       "notes/thing.md",
@@ -115,14 +115,14 @@ describe("the link check", () => {
   });
 
   test("an app that adds no edges has no unresolved section", () => {
-    s.setLinkSlot({});
-    const c = s.linkCheck();
+    s.readIndex.setLinkSlot({});
+    const c = s.linkCheckPart.linkCheck();
     expect("edges" in c).toBe(false);
     expect("unresolved" in c).toBe(false);
   });
 
   test("the edge filter applies to it as to the broken edges", () => {
-    expect(s.linkCheck({ edge: ["link"] }).unresolved?.count).toBe(0);
-    expect(s.linkCheck({ edge: ["frontmatter"] }).unresolved?.count).toBe(3);
+    expect(s.linkCheckPart.linkCheck({ edge: ["link"] }).unresolved?.count).toBe(0);
+    expect(s.linkCheckPart.linkCheck({ edge: ["frontmatter"] }).unresolved?.count).toBe(3);
   });
 });

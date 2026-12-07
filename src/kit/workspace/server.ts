@@ -206,9 +206,9 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
         })
       : WorkspaceSession.create(opts.sessionsRoot, app, sessionId, opts.workspace);
     if (!opts.restore) lockOrRefuse();
-    if (opts.links) session.setLinkSlot(opts.links);
-    if (opts.linkCheck) session.setLinkCheck(opts.linkCheck);
-    if (opts.appHome !== undefined) session.setAppHome(opts.appHome);
+    if (opts.links) session.readIndex.setLinkSlot(opts.links);
+    if (opts.linkCheck) session.readIndex.setLinkCheck(opts.linkCheck);
+    if (opts.appHome !== undefined) session.workspacePart.setAppHome(opts.appHome);
 
     // The prefs file, beside the sessions; the prefs (`daemon/prefs.ts`) read and
     // write it, and `image.import.settings` names it.
@@ -259,7 +259,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     const engine = new TaskEngine(session, opts.runners ?? {}, {
       emit,
       say: (m) => {
-        session.addMessage(m);
+        session.chats.addMessage(m);
         broadcastState();
       },
       changed: () => broadcastState(),
@@ -292,14 +292,14 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
 
     /**
      * A document as a chat line names it for the human: where the sidebar
-     * shows it (`set/rel`, `session.display`), never the agent's slug. Two
+     * shows it (`set/rel`, `session.places.display`), never the agent's slug. Two
      * documents with one file name (`docs/beta.md`, `other/beta.md`) are told
      * apart this way; the slug (`beta-2`) is the agent's handle, kept for the
      * event's own fields.
      */
     const docName = (slug: string): string => {
-      const d = session.findDoc(slug);
-      return d ? session.display(d.original) : slug;
+      const d = session.documents.findDoc(slug);
+      return d ? session.places.display(d.original) : slug;
     };
 
     /** A create with no folder (`dir`), from either route: a 400 with the app's hint (`missingDir`). */
@@ -355,8 +355,8 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       const slug = doc ?? session.openDocSlug;
       if (!slug) return null;
       try {
-        const v = session.doc(slug);
-        return { doc: v.slug, version: v.active, path: session.activePath(v.slug) };
+        const v = session.views.doc(slug);
+        return { doc: v.slug, version: v.active, path: session.documents.activePath(v.slug) };
       } catch {
         return null;
       }
@@ -660,7 +660,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
         by: "daemon",
         was: t.was,
         restored: true,
-        ...(t.now === "failed" ? { message: session.task(t.id).detail } : {}),
+        ...(t.now === "failed" ? { message: session.taskList.task(t.id).detail } : {}),
       });
       line(
         t.now === "failed"
@@ -688,8 +688,8 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     // A session from before the overlap block still opens, and says what to
     // change: once, not at every restore (`doctor` keeps listing it).
     {
-      const overlap = session.overlapToSay();
-      const raw = session.workspaceOverlap();
+      const overlap = session.workspacePart.overlapToSay();
+      const raw = session.workspacePart.workspaceOverlap();
       if (overlap && raw)
         announce(overlapMessage(overlap), {
           fact: "workspace.overlap",
@@ -712,7 +712,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     // including the things those lines never covered (a context entry pointing at
     // nothing), and points at the verb.
     {
-      const list = session.checkup();
+      const list = session.views.checkup();
       const text = summary(list);
       // The chat line leaves the link check's findings to the status bar mark.
       if (text) announce(text, { fact: "doctor", findings: list.length });
@@ -731,14 +731,14 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
     const attentionTimer = setInterval(() => {
       keepPointer();
       const now = Date.now();
-      const w = waitingOn(session.messages(), now, {
+      const w = waitingOn(session.chats.messages(), now, {
         acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs,
       });
       // A note flipping to "may be stuck" is a change the surface must see too.
       // Not a nudge: the mark is the human's, and the event that delivered the
       // note already carried it to the agent.
-      const notes = notesWaiting(session.noteFacts(), session.messages(), now, {
+      const notes = notesWaiting(session.notes.noteFacts(), session.chats.messages(), now, {
         acknowledgedUntil: messages.acknowledgedUntil(),
         stallMs: opts.stallMs,
       });
@@ -755,7 +755,7 @@ export function createWorkspaceDaemon(opts: WorkspaceDaemonOptions): WorkspaceDa
       // what they are looking at. It carries the message text because an agent
       // that has been away needs to know what is pending, not just that
       // something is, and it names the two ways out.
-      const pendingMsg = session.messages().find((m) => m.id === w.messageId);
+      const pendingMsg = session.chats.messages().find((m) => m.id === w.messageId);
       emit("waiting", {
         message_id: w.messageId,
         seconds: Math.round((Date.now() - Date.parse(w.since)) / 1000),

@@ -142,7 +142,7 @@ const click = async (el: Element | null) => {
 const take = () => click(q('[data-slot="text-offer"] button'));
 const viewOf = () => EditorView.findFromDOM(q(".cm-editor") as HTMLElement) as EditorView;
 const active = () => {
-  const d = daemon.session.doc("story");
+  const d = daemon.session.views.doc("story");
   return readFileSync(d.versions.find((v) => v.n === d.active)?.path ?? "", "utf8");
 };
 
@@ -267,11 +267,11 @@ describe("textOffer: an app's offer of text for the top of the document", () => 
     await settle(() => {
       client?.send({ op: "version.new", doc: "story", activate: true });
     });
-    await waitFor(() => daemon.session.doc("story").active === 2, "v2 active");
+    await waitFor(() => daemon.session.views.doc("story").active === 2, "v2 active");
     await waitFor(() => client?.state?.docs[0]?.active === 2, "the client sees v2");
     await settle(() => answer(HEAD));
     await settle(() => new Promise((r) => setTimeout(r, 400)));
-    const d = daemon.session.doc("story");
+    const d = daemon.session.views.doc("story");
     for (const v of d.versions) expect(readFileSync(v.path, "utf8")).toBe("Body.\n");
   });
 

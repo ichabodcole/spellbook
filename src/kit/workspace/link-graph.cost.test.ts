@@ -44,12 +44,12 @@ test("a 2,500-document graph walks the context a fixed number of times, reads ea
     fs.writeFileSync(at(i), `---\ntype: t${i % 6}\n---\n# Doc ${i}\n\n${out.join(" ")}\n`);
   }
   const s = inContext(join(root, "sessions"), join(docs, "east"));
-  s.addContext(join(docs, "west"));
+  s.contextPart.addContext(join(docs, "west"));
   const walks = spyOn(tree, "docPaths");
   const reads = spyOn(links, "extractLinks");
   try {
     const before = walks.mock.calls.length;
-    const g = s.linkGraph();
+    const g = s.linkReports.linkGraph();
     expect(walks.mock.calls.length - before).toBeGreaterThan(0);
     expect(walks.mock.calls.length - before).toBeLessThanOrEqual(4);
     expect(reads.mock.calls.length).toBe(N);
@@ -64,13 +64,13 @@ test("a 2,500-document graph walks the context a fixed number of times, reads ea
     expect(g.kinds).toHaveLength(6);
 
     // A filtered view and a neighbourhood read nothing again.
-    const focused = s.linkGraph({ focus: at(0), rel: ["mirrors"], untyped: false });
+    const focused = s.linkReports.linkGraph({ focus: at(0), rel: ["mirrors"], untyped: false });
     expect(focused.nodes.length).toBeLessThan(LINKS * 2);
     expect(reads.mock.calls.length).toBe(N);
 
     // After one document changed, only that one is read again.
     fs.writeFileSync(at(7), "# Doc 7, now with no links at all\n");
-    s.linkGraph({ kind: ["t1"] });
+    s.linkReports.linkGraph({ kind: ["t1"] });
     expect(reads.mock.calls.length).toBe(N + 1);
   } finally {
     walks.mockRestore();

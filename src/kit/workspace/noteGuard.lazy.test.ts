@@ -135,14 +135,14 @@ test("a note with `seen` before the guard is loaded is an error, never an unchec
     const docs = t.seedDocs(root);
     await Bun.write(docs + "/a.md", "# A\\n\\nalpha beta\\n");
     const s = t.inContext(root + "/sessions", docs);
-    const slug = s.openPath(docs + "/a.md").slug;
+    const slug = s.documents.openPath(docs + "/a.md").slug;
     let message = "";
     try {
-      s.addNote({ doc: slug, by: "human", range: { from: 0, to: 12 }, seen: "alpha", body: "x" });
+      s.notes.addNote({ doc: slug, by: "human", range: { from: 0, to: 12 }, seen: "alpha", body: "x" });
     } catch (e) {
       message = String(e instanceof Error ? e.message : e);
     }
-    console.log(JSON.stringify({ message, notes: s.notesOf({ doc: slug, all: true }).notes.length }));
+    console.log(JSON.stringify({ message, notes: s.notes.notesOf({ doc: slug, all: true }).notes.length }));
   `);
   expect(String(r.message)).toContain("await loadNoteGuard() first");
   expect(r.notes).toBe(0);

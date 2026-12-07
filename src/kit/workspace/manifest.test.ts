@@ -51,13 +51,13 @@ describe("the manifest's shape", () => {
 
   test("updateApp changes the slot, persists it, and keeps the version", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.updateApp((slot) => {
+    s.workspacePart.updateApp((slot) => {
       (slot.renders as unknown[]).push({ id: "r1" });
     });
-    expect(s.appSlot).toEqual({ renders: [{ id: "r1" }] });
+    expect(s.workspacePart.appSlot).toEqual({ renders: [{ id: "r1" }] });
     expect(readManifest(s).app).toEqual({ renders: [{ id: "r1" }], version: 2 });
     expect(() =>
-      s.updateApp((slot) => {
+      s.workspacePart.updateApp((slot) => {
         slot.version = 9;
       }),
     ).toThrow(/reserved/);
@@ -65,29 +65,34 @@ describe("the manifest's shape", () => {
 
   test("appSlot is a copy: mutating it changes nothing until updateApp", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    (s.appSlot.renders as unknown[]).push("x");
-    expect(s.appSlot).toEqual({ renders: [] });
+    (s.workspacePart.appSlot.renders as unknown[]).push("x");
+    expect(s.workspacePart.appSlot).toEqual({ renders: [] });
   });
 
   test("reads and progress-time detail do not write the manifest; status changes do", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.addContext(docs);
-    const { slug } = s.openPath(join(docs, "solo.md"));
-    const task = s.createTask({ title: "Render", by: "daemon", kind: "render", status: "running" });
+    s.contextPart.addContext(docs);
+    const { slug } = s.documents.openPath(join(docs, "solo.md"));
+    const task = s.taskList.createTask({
+      title: "Render",
+      by: "daemon",
+      kind: "render",
+      status: "running",
+    });
     let writes = 0;
     const persist = s.persist.bind(s);
     s.persist = () => {
       writes += 1;
       persist();
     };
-    s.view();
-    s.tasks();
-    s.notesOf({ doc: slug });
-    s.checkup();
-    s.messages();
-    s.setTaskDetail(task.id, "50%: stitching");
+    s.views.view();
+    s.taskList.tasks();
+    s.notes.notesOf({ doc: slug });
+    s.views.checkup();
+    s.chats.messages();
+    s.taskList.setTaskDetail(task.id, "50%: stitching");
     expect(writes).toBe(0);
-    s.transitionTask(task.id, "done", { outcome: "rendered" });
+    s.taskList.transitionTask(task.id, "done", { outcome: "rendered" });
     expect(writes).toBe(1);
     // The detail set during the run was written with the status change.
     expect(readManifest(s).tasks).toMatchObject([
@@ -104,7 +109,7 @@ describe("manifest migration and refusal", () => {
     m.app = { version: 1, count: 3 };
     writeManifest(s, m);
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.appSlot).toEqual({ count: 3, renders: [], migrated: true });
+    expect(r.workspacePart.appSlot).toEqual({ count: 3, renders: [], migrated: true });
     expect(r.restoreReport.slotMigratedFrom).toBe(1);
     expect(readManifest(r).app).toEqual({ count: 3, renders: [], migrated: true, version: 2 });
   });
@@ -117,17 +122,17 @@ describe("manifest migration and refusal", () => {
     delete m.appName;
     writeManifest(s, m);
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.appSlot).toEqual({ renders: [] });
+    expect(r.workspacePart.appSlot).toEqual({ renders: [] });
     expect(r.restoreReport.slotMigratedFrom).toBe(0);
   });
 
   test("a slot at the declared version is left exactly as written", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.updateApp((slot) => {
+    s.workspacePart.updateApp((slot) => {
       slot.renders = [{ id: "r1" }];
     });
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.appSlot).toEqual({ renders: [{ id: "r1" }] });
+    expect(r.workspacePart.appSlot).toEqual({ renders: [{ id: "r1" }] });
     expect(r.restoreReport.slotMigratedFrom).toBeUndefined();
   });
 
@@ -171,8 +176,8 @@ describe("manifest migration and refusal", () => {
 
   test("a malformed manifest is refused before anything is changed, and left byte for byte", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.addContext(docs);
-    s.openPath(join(docs, "solo.md"));
+    s.contextPart.addContext(docs);
+    s.documents.openPath(join(docs, "solo.md"));
     // Changed outside while closed: a restore that got as far as the documents
     // would mark it and write the manifest before failing.
     writeFileSync(join(docs, "solo.md"), "# Solo, changed outside\n");
@@ -242,21 +247,30 @@ describe("manifest migration and refusal", () => {
 describe("restore and tasks", () => {
   test("a daemon task that was running is failed with a restore note; an agent task is left alone", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    const daemon = s.createTask({
+    const daemon = s.taskList.createTask({
       title: "Render one",
       by: "daemon",
       kind: "render",
       status: "running",
     });
-    const queued = s.createTask({ title: "Render two", by: "daemon", kind: "render" });
-    const agent = s.createTask({ title: "Tighten the ending", by: "agent", status: "running" });
-    const human = s.createTask({ title: "Render all", by: "human" });
-    const done = s.createTask({ title: "Older", by: "daemon", kind: "render", status: "running" });
-    s.transitionTask(done.id, "done", { outcome: "ok" });
+    const queued = s.taskList.createTask({ title: "Render two", by: "daemon", kind: "render" });
+    const agent = s.taskList.createTask({
+      title: "Tighten the ending",
+      by: "agent",
+      status: "running",
+    });
+    const human = s.taskList.createTask({ title: "Render all", by: "human" });
+    const done = s.taskList.createTask({
+      title: "Older",
+      by: "daemon",
+      kind: "render",
+      status: "running",
+    });
+    s.taskList.transitionTask(done.id, "done", { outcome: "ok" });
 
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
 
-    const byId = Object.fromEntries(r.tasks().map((t) => [t.id, t]));
+    const byId = Object.fromEntries(r.taskList.tasks().map((t) => [t.id, t]));
     expect(byId[daemon.id]?.status).toBe("failed");
     expect(byId[daemon.id]?.detail).toContain("restored");
     // A queued daemon task will never start on its own, and re-running it unasked could spend money.
@@ -276,12 +290,12 @@ describe("restore and tasks", () => {
     // And it is written, so a second restore has nothing more to settle.
     const again = WorkspaceSession.restore(sessions, testApp, s.id);
     expect(again.restoreReport.tasks).toEqual([]);
-    expect(again.task(daemon.id).status).toBe("failed");
+    expect(again.taskList.task(daemon.id).status).toBe("failed");
   });
 
   test("a restore with nothing to settle writes nothing", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.createTask({ title: "Mine", by: "agent", status: "running" });
+    s.taskList.createTask({ title: "Mine", by: "agent", status: "running" });
     const before = readFileSync(join(s.dir, "manifest.json"), "utf8");
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
     expect(r.restoreReport).toEqual({ outside: [], tasks: [] });
@@ -290,43 +304,43 @@ describe("restore and tasks", () => {
 
   test("restore marks an active version whose original changed while closed, and leaves the text", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.addContext(docs);
-    const { slug } = s.openPath(join(docs, "solo.md"));
-    s.edit(slug, 1, "# Solo, edited\n");
+    s.contextPart.addContext(docs);
+    const { slug } = s.documents.openPath(join(docs, "solo.md"));
+    s.documents.edit(slug, 1, "# Solo, edited\n");
     writeFileSync(join(docs, "solo.md"), "# Solo, changed outside\n");
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.doc(slug).outsideChanged).toBe(true);
+    expect(r.views.doc(slug).outsideChanged).toBe(true);
     expect(r.restoreReport.outside).toEqual([
       { doc: slug, original: join(docs, "solo.md"), missing: false },
     ]);
-    expect(r.readVersion(slug, 1).text).toBe("# Solo, edited\n");
+    expect(r.documents.readVersion(slug, 1).text).toBe("# Solo, edited\n");
   });
 
   test("an original that is gone is reported as missing", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.addContext(docs);
-    const { slug } = s.openPath(join(docs, "solo.md"));
+    s.contextPart.addContext(docs);
+    const { slug } = s.documents.openPath(join(docs, "solo.md"));
     rmSync(join(docs, "solo.md"));
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
     expect(r.restoreReport.outside[0]).toMatchObject({ doc: slug, missing: true });
-    expect(r.checkup().map((f) => f.kind)).toContain("original.missing");
+    expect(r.views.checkup().map((f) => f.kind)).toContain("original.missing");
   });
 
   test("chat, notes and the app slot come back as recorded", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.addContext(docs);
-    const { slug } = s.openPath(join(docs, "solo.md"));
-    s.addMessage({ from: "human", text: "hello", about: { doc: slug, version: 1 } });
-    s.addNote({ doc: slug, by: "agent", quote: "Solo", body: "a title" });
-    s.updateApp((slot) => {
+    s.contextPart.addContext(docs);
+    const { slug } = s.documents.openPath(join(docs, "solo.md"));
+    s.chats.addMessage({ from: "human", text: "hello", about: { doc: slug, version: 1 } });
+    s.notes.addNote({ doc: slug, by: "agent", quote: "Solo", body: "a title" });
+    s.workspacePart.updateApp((slot) => {
       slot.renders = [{ id: "r1" }];
     });
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.messages().map((m) => [m.from, m.type, m.text, m.about?.doc])).toEqual([
+    expect(r.chats.messages().map((m) => [m.from, m.type, m.text, m.about?.doc])).toEqual([
       ["human", "message", "hello", slug],
     ]);
-    expect(r.doc(slug).notes.map((n) => n.body)).toEqual(["a title"]);
-    expect(r.appSlot).toEqual({ renders: [{ id: "r1" }] });
+    expect(r.views.doc(slug).notes.map((n) => n.body)).toEqual(["a title"]);
+    expect(r.workspacePart.appSlot).toEqual({ renders: [{ id: "r1" }] });
   });
 });
 
@@ -342,10 +356,10 @@ describe("session ids", () => {
 
   test("a new session never overwrites a saved one", () => {
     const s = WorkspaceSession.create(sessions, testApp, "keep");
-    s.addMessage({ from: "human", text: "precious" });
+    s.chats.addMessage({ from: "human", text: "precious" });
     const e = refusal(() => WorkspaceSession.create(sessions, testApp, "keep"));
     expect(e.status).toBe(409);
-    expect(WorkspaceSession.restore(sessions, testApp, "keep").messages()).toHaveLength(1);
+    expect(WorkspaceSession.restore(sessions, testApp, "keep").chats.messages()).toHaveLength(1);
   });
 
   test("a manifest that says it is another session is refused", () => {
@@ -524,13 +538,13 @@ describe("a manifest that is not this app's own", () => {
 
   test("a kit manifest from before the app's name was stamped still restores, and gains it", () => {
     const s = WorkspaceSession.create(sessions, testApp);
-    s.addMessage({ from: "human", text: "kept" });
+    s.chats.addMessage({ from: "human", text: "kept" });
     const m = readManifest(s);
     delete m.appName;
     writeManifest(s, m);
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.messages().map((x) => x.text)).toEqual(["kept"]);
-    r.addMessage({ from: "human", text: "again" });
+    expect(r.chats.messages().map((x) => x.text)).toEqual(["kept"]);
+    r.chats.addMessage({ from: "human", text: "again" });
     expect(readManifest(r).appName).toBe(testApp.name);
   });
 });

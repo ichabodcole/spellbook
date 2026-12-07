@@ -32,11 +32,11 @@ describe("the session: Save asks the disk, not the watcher", () => {
 
   test("with unsaved edits, an unseen outside change is refused, kept, and asked about", () => {
     const s: WorkspaceSession = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "# Solo\n\nmine\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "# Solo\n\nmine\n");
     writeFileSync(solo(), "# Solo\n\ntheirs\n");
 
-    const e = refusal(() => s.save(slug));
+    const e = refusal(() => s.saving.save(slug));
     expect(e).toBeInstanceOf(UnseenChangeError);
     expect(e.status).toBe(409);
     expect(e.message).toContain("changed on disk");
@@ -48,57 +48,57 @@ describe("the session: Save asks the disk, not the watcher", () => {
     // The outside change survives, the human's text too, and the document is
     // in the state a delivered event leaves it: "Changed on disk".
     expect(readFileSync(solo(), "utf8")).toBe("# Solo\n\ntheirs\n");
-    expect(s.readVersion(slug, 1).text).toBe("# Solo\n\nmine\n");
-    expect(s.doc(slug).outsideChanged).toBe(true);
-    expect(s.doc(slug).dirty).toBe(true);
+    expect(s.documents.readVersion(slug, 1).text).toBe("# Solo\n\nmine\n");
+    expect(s.views.doc(slug).outsideChanged).toBe(true);
+    expect(s.views.doc(slug).dirty).toBe(true);
 
     // "Keep mine": once asked, Save is the human's deliberate overwrite.
-    s.save(slug);
+    s.saving.save(slug);
     expect(readFileSync(solo(), "utf8")).toBe("# Solo\n\nmine\n");
-    expect(s.doc(slug).outsideChanged).toBe(false);
+    expect(s.views.doc(slug).outsideChanged).toBe(false);
   });
 
   test('"Take the file\'s" after the refusal loads the outside text and clears the ask', () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "mine\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "mine\n");
     writeFileSync(solo(), "theirs\n");
-    refusal(() => s.save(slug));
-    s.revert(slug);
-    expect(s.readVersion(slug, 1).text).toBe("theirs\n");
-    expect(s.doc(slug).outsideChanged).toBe(false);
+    refusal(() => s.saving.save(slug));
+    s.reconcile.revert(slug);
+    expect(s.documents.readVersion(slug, 1).text).toBe("theirs\n");
+    expect(s.views.doc(slug).outsideChanged).toBe(false);
     expect(readFileSync(solo(), "utf8")).toBe("theirs\n");
   });
 
   test("with no unsaved edits, the outside text is loaded, as a delivered event would, and nothing is written", () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
+    const { slug } = s.documents.openPath(solo());
     writeFileSync(solo(), "# Solo, changed elsewhere\n");
-    const e = refusal(() => s.save(slug));
+    const e = refusal(() => s.saving.save(slug));
     expect(e).toBeInstanceOf(UnseenChangeError);
     expect((e as UnseenChangeError).event).toMatchObject({ kind: "original.reloaded" });
     // No banner rises for a clean document, so the refusal must not send the human to one.
     expect(e.message).toContain("its text was loaded");
     expect(e.message).not.toContain("banner");
     expect(readFileSync(solo(), "utf8")).toBe("# Solo, changed elsewhere\n");
-    expect(s.readVersion(slug, 1).text).toBe("# Solo, changed elsewhere\n");
-    expect(s.doc(slug).dirty).toBe(false);
-    expect(s.doc(slug).outsideChanged).toBe(false);
+    expect(s.documents.readVersion(slug, 1).text).toBe("# Solo, changed elsewhere\n");
+    expect(s.views.doc(slug).dirty).toBe(false);
+    expect(s.views.doc(slug).outsideChanged).toBe(false);
   });
 
   test('"Keep mine" writes only over the change that was asked about: a second unseen one is asked about again', () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "mine\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "mine\n");
     writeFileSync(solo(), "theirs, the first\n");
-    refusal(() => s.save(slug));
-    expect(s.doc(slug).outsideChanged).toBe(true);
-    const asked = s.doc(slug).outsideHash;
+    refusal(() => s.saving.save(slug));
+    expect(s.views.doc(slug).outsideChanged).toBe(true);
+    const asked = s.views.doc(slug).outsideHash;
     expect(asked).toBeDefined();
 
     // A second outside change, which the watcher misses too.
     writeFileSync(solo(), "theirs, the second\n");
-    const again = refusal(() => s.save(slug));
+    const again = refusal(() => s.saving.save(slug));
     expect(again).toBeInstanceOf(UnseenChangeError);
     expect(again.status).toBe(409);
     expect(again.message).toContain("changed on disk again");
@@ -110,107 +110,107 @@ describe("the session: Save asks the disk, not the watcher", () => {
     // The second change survives, still asked about, now as the newer text,
     // and the comparison shows that newer text.
     expect(readFileSync(solo(), "utf8")).toBe("theirs, the second\n");
-    expect(s.readVersion(slug, 1).text).toBe("mine\n");
-    expect(s.doc(slug).outsideChanged).toBe(true);
-    expect(s.doc(slug).outsideHash).toBeDefined();
-    expect(s.doc(slug).outsideHash).not.toBe(asked);
-    expect(JSON.stringify(s.compare({ doc: slug, against: "original" }))).toContain(
+    expect(s.documents.readVersion(slug, 1).text).toBe("mine\n");
+    expect(s.views.doc(slug).outsideChanged).toBe(true);
+    expect(s.views.doc(slug).outsideHash).toBeDefined();
+    expect(s.views.doc(slug).outsideHash).not.toBe(asked);
+    expect(JSON.stringify(s.comparePart.compare({ doc: slug, against: "original" }))).toContain(
       "theirs, the second",
     );
 
     // Asked about the second, "Keep mine" now writes.
-    s.save(slug);
+    s.saving.save(slug);
     expect(readFileSync(solo(), "utf8")).toBe("mine\n");
-    expect(s.doc(slug).outsideChanged).toBe(false);
-    expect(s.doc(slug).outsideHash).toBeUndefined();
+    expect(s.views.doc(slug).outsideChanged).toBe(false);
+    expect(s.views.doc(slug).outsideHash).toBeUndefined();
   });
 
   test("a second outside change the watcher does deliver is asked about again, as the newer text", () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "mine\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "mine\n");
     writeFileSync(solo(), "theirs, the first\n");
-    expect(s.onFileEvents(solo())).toEqual([
+    expect(s.reconcile.onFileEvents(solo())).toEqual([
       expect.objectContaining({ kind: "original.conflict", doc: slug }),
     ]);
-    const first = s.doc(slug).outsideHash;
+    const first = s.views.doc(slug).outsideHash;
     expect(first).toBeDefined();
     // The same text again is nothing new.
-    expect(s.onFileEvents(solo())).toEqual([]);
+    expect(s.reconcile.onFileEvents(solo())).toEqual([]);
     writeFileSync(solo(), "theirs, the second\n");
-    expect(s.onFileEvents(solo())).toEqual([
+    expect(s.reconcile.onFileEvents(solo())).toEqual([
       expect.objectContaining({ kind: "original.conflict", doc: slug }),
     ]);
-    expect(s.doc(slug).outsideHash).not.toBe(first);
+    expect(s.views.doc(slug).outsideHash).not.toBe(first);
     // Keep mine is now over the text that was asked about, and writes.
-    s.save(slug);
+    s.saving.save(slug);
     expect(readFileSync(solo(), "utf8")).toBe("mine\n");
   });
 
   test("the text asked about survives a restart: a newer one after it is still asked about", () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "mine\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "mine\n");
     writeFileSync(solo(), "theirs, the first\n");
-    refusal(() => s.save(slug));
-    const asked = s.doc(slug).outsideHash;
+    refusal(() => s.saving.save(slug));
+    const asked = s.views.doc(slug).outsideHash;
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.doc(slug).outsideChanged).toBe(true);
-    expect(r.doc(slug).outsideHash).toBe(asked);
+    expect(r.views.doc(slug).outsideChanged).toBe(true);
+    expect(r.views.doc(slug).outsideHash).toBe(asked);
     writeFileSync(solo(), "theirs, the second\n");
-    expect(refusal(() => r.save(slug))).toBeInstanceOf(UnseenChangeError);
+    expect(refusal(() => r.saving.save(slug))).toBeInstanceOf(UnseenChangeError);
     expect(readFileSync(solo(), "utf8")).toBe("theirs, the second\n");
-    r.save(slug);
+    r.saving.save(slug);
     expect(readFileSync(solo(), "utf8")).toBe("mine\n");
   });
 
   test('an old manifest (flag up, no text recorded as shown) is asked once, without saying "again"', () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "mine\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "mine\n");
     writeFileSync(solo(), "theirs\n");
-    refusal(() => s.save(slug));
+    refusal(() => s.saving.save(slug));
     // The manifest as one written before `outsideHash` existed.
     const mpath = join(s.dir, "manifest.json");
     const m = JSON.parse(readFileSync(mpath, "utf8"));
     for (const d of m.docs) delete d.outsideHash;
     writeFileSync(mpath, JSON.stringify(m));
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
-    expect(r.doc(slug).outsideChanged).toBe(true);
-    expect(r.doc(slug).outsideHash).toBeUndefined();
-    const e = refusal(() => r.save(slug));
+    expect(r.views.doc(slug).outsideChanged).toBe(true);
+    expect(r.views.doc(slug).outsideHash).toBeUndefined();
+    const e = refusal(() => r.saving.save(slug));
     expect(e).toBeInstanceOf(UnseenChangeError);
     expect(e.message).toContain("changed on disk");
     expect(e.message).not.toContain("again");
     expect(readFileSync(solo(), "utf8")).toBe("theirs\n");
     // Now asked about that text, Keep mine writes.
-    r.save(slug);
+    r.saving.save(slug);
     expect(readFileSync(solo(), "utf8")).toBe("mine\n");
   });
 
   test("a change made while the session was closed is asked about at restore: Keep mine writes on the first Save", () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "mine\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "mine\n");
     // The session is closed; the file changes; the session restores.
     writeFileSync(solo(), "theirs, while closed\n");
     const r = WorkspaceSession.restore(sessions, testApp, s.id);
     // Raised at restore, about the text on disk then: that is the text shown.
-    expect(r.doc(slug).outsideChanged).toBe(true);
-    expect(r.doc(slug).outsideHash).toBeDefined();
+    expect(r.views.doc(slug).outsideChanged).toBe(true);
+    expect(r.views.doc(slug).outsideHash).toBeDefined();
     // "Keep mine" over the text the human was shown writes at once.
-    r.save(slug);
+    r.saving.save(slug);
     expect(readFileSync(solo(), "utf8")).toBe("mine\n");
-    expect(r.doc(slug).outsideChanged).toBe(false);
+    expect(r.views.doc(slug).outsideChanged).toBe(false);
   });
 
   test("an outside change that is already the human's text is no conflict: Save goes ahead", () => {
     const s = inContext(sessions, docs);
-    const { slug } = s.openPath(solo());
-    s.edit(slug, 1, "same\n");
+    const { slug } = s.documents.openPath(solo());
+    s.documents.edit(slug, 1, "same\n");
     writeFileSync(solo(), "same\n");
-    expect(s.save(slug)).toMatchObject({ unchanged: true });
-    expect(s.doc(slug).dirty).toBe(false);
+    expect(s.saving.save(slug)).toMatchObject({ unchanged: true });
+    expect(s.views.doc(slug).dirty).toBe(false);
   });
 });
 

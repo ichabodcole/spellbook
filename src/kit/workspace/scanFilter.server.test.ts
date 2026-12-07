@@ -61,15 +61,15 @@ async function start() {
     },
     verbs: {
       "kit-fixture.adopt": (ctx, args) => {
-        const { entry } = ctx.session.addContext(String(args.path));
+        const { entry } = ctx.session.contextPart.addContext(String(args.path));
         ctx.broadcast();
         return { entry: entry.id };
       },
       "kit-fixture.skip": (ctx, args) => {
-        ctx.session.updateApp((slot) => {
+        ctx.session.workspacePart.updateApp((slot) => {
           slot.skipped = args.rels;
         });
-        ctx.session.refilter();
+        ctx.session.contextPart.refilter();
         ctx.broadcast();
         return {};
       },

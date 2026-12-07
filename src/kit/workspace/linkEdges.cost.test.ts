@@ -49,10 +49,10 @@ test("a 2,500-document world reads each document's edges once, and asks the app 
     `---\nrelated: [./doc-1.md]\n---\n${"[a](./doc-2.md)".repeat(200_000 / 15)}\n`,
   );
   const s = inContext(join(root, "sessions"), join(docs, "east"));
-  s.addContext(join(docs, "west"));
+  s.contextPart.addContext(join(docs, "west"));
   let edgeReads = 0;
   let asked = 0;
-  s.setLinkSlot({
+  s.readIndex.setLinkSlot({
     edges: ({ frontmatter }) => {
       edgeReads++;
       const list = frontmatter?.related;
@@ -67,7 +67,7 @@ test("a 2,500-document world reads each document's edges once, and asks the app 
   });
   const reads = spyOn(links, "extractLinks");
   try {
-    const g = s.linkGraph();
+    const g = s.linkReports.linkGraph();
     // Every document read once, links and edges from the same read.
     expect(reads.mock.calls.length).toBe(N + 1);
     expect(edgeReads).toBe(N + 1);
@@ -78,9 +78,9 @@ test("a 2,500-document world reads each document's edges once, and asks the app 
     expect(related).toBeGreaterThan(N * 2);
 
     // Asking again reads nothing, and the backlinks and the check read nothing either.
-    s.linkGraph({ edge: ["related"] });
-    s.backlinks(at(0));
-    const check = s.linkCheck();
+    s.linkReports.linkGraph({ edge: ["related"] });
+    s.linkReports.backlinks(at(0));
+    const check = s.linkCheckPart.linkCheck();
     expect(reads.mock.calls.length).toBe(N + 1);
     expect(edgeReads).toBe(N + 1);
     // The check resolves every edge: every body link and path edge on the
@@ -90,7 +90,7 @@ test("a 2,500-document world reads each document's edges once, and asks the app 
 
     // One document changed: it alone is read again, links and edges together.
     fs.writeFileSync(at(7), "---\nrelated: [./doc-8.md]\n---\n# Doc 7\n");
-    s.linkGraph();
+    s.linkReports.linkGraph();
     expect(reads.mock.calls.length).toBe(N + 2);
     expect(edgeReads).toBe(N + 2);
   } finally {

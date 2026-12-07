@@ -36,7 +36,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 async function picker(from: string) {
-  const t = s.linkTargets(s.openPath(join(world, from)).slug);
+  const t = s.linkResolve.linkTargets(s.documents.openPath(join(world, from)).slug);
   return mount(
     <LinkPicker
       at={{ x: 10, y: 10 }}
@@ -116,7 +116,10 @@ describe("Linked from, read from this end", () => {
     smallDreamwood(world);
     s = inContext(join(root, "sessions"), world);
     await mount(
-      <Backlinks data={s.backlinks(join(world, "the-eight-marks.md"))} onOpen={() => {}} />,
+      <Backlinks
+        data={s.linkReports.backlinks(join(world, "the-eight-marks.md"))}
+        onOpen={() => {}}
+      />,
     );
     const chip = document.querySelector('[data-rel="grounded-in"] [data-slot="backlink-relation"]');
     expect(chip?.textContent).toBe("grounds");
@@ -125,7 +128,10 @@ describe("Linked from, read from this end", () => {
     );
     await cleanup();
     await mount(
-      <Backlinks data={s.backlinks(join(world, "locations", "the-glade.md"))} onOpen={() => {}} />,
+      <Backlinks
+        data={s.linkReports.backlinks(join(world, "locations", "the-glade.md"))}
+        onOpen={() => {}}
+      />,
     );
     expect(
       document.querySelector('[data-rel="contrasts-with"] [data-slot="backlink-relation"]')
@@ -137,7 +143,10 @@ describe("Linked from, read from this end", () => {
     smallDreamwood(world, false);
     s = inContext(join(root, "sessions"), world);
     await mount(
-      <Backlinks data={s.backlinks(join(world, "the-eight-marks.md"))} onOpen={() => {}} />,
+      <Backlinks
+        data={s.linkReports.backlinks(join(world, "the-eight-marks.md"))}
+        onOpen={() => {}}
+      />,
     );
     const chip = document.querySelector('[data-rel="grounded-in"] [data-slot="backlink-relation"]');
     expect(chip?.textContent).toBe("grounded-in");

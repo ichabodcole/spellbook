@@ -325,7 +325,7 @@ describe("cardSummaries", () => {
       "---\ntitle: The bay\ndescription: Where the boats come in.\nstatus: draft\n---\n\nSee [a](a.md), [the well](./The%20well.boardbundle) and [the web](https://example.org).\n",
     );
     await start();
-    const got = daemon?.session.cardSummaries([join(set, "b.md"), join(set, "a.md")]);
+    const got = daemon?.session.linkReports.cardSummaries([join(set, "b.md"), join(set, "a.md")]);
     expect(got).toEqual([
       expect.objectContaining({
         path: join(set, "b.md"),
@@ -337,7 +337,9 @@ describe("cardSummaries", () => {
       expect.objectContaining({ path: join(set, "a.md"), title: "A", links: 1 }),
     ]);
     // A plain summary carries neither.
-    expect(daemon?.session.summaries([join(set, "b.md")])[0]).not.toHaveProperty("links");
+    expect(daemon?.session.linkReports.summaries([join(set, "b.md")])[0]).not.toHaveProperty(
+      "links",
+    );
   });
 });
 
@@ -350,7 +352,7 @@ describe("linksAmong", () => {
     writeFileSync(join(set, "c.md"), "# C\n\n## The Quay\n\nBack to [b](b.md).\n");
     writeFileSync(join(set, "d.md"), "# D\n");
     await start();
-    const got = daemon?.session.linksAmong([
+    const got = daemon?.session.linkReports.linksAmong([
       join(set, "a.md"),
       join(set, "b.md"),
       join(set, "c.md"),
@@ -436,7 +438,10 @@ describe("images into a bundle's assets", () => {
       "---\ntype: image\n---\n\nA gull on a bollard.\n",
     );
     await start();
-    const r = daemon?.session.copyImageIntoBundle(join(set, "images", "gull.png"), well);
+    const r = daemon?.session.imageImport.copyImageIntoBundle(
+      join(set, "images", "gull.png"),
+      well,
+    );
     expect(r?.card).toBe("./assets/gull.png");
     expect(readFileSync(join(well, "assets", "gull.png"))).toEqual(
       readFileSync(join(set, "images", "gull.png")),
@@ -448,10 +453,12 @@ describe("images into a bundle's assets", () => {
     // The original and its description stay where they were.
     expect(existsSync(join(set, "images", "gull.png.md"))).toBe(true);
     // A second copy takes a free name; an image outside the tree is never read.
-    expect(daemon?.session.copyImageIntoBundle(join(set, "images", "gull.png"), well).card).toBe(
-      "./assets/gull 2.png",
-    );
-    expect(() => daemon?.session.copyImageIntoBundle(join(root, "nowhere.png"), well)).toThrow();
+    expect(
+      daemon?.session.imageImport.copyImageIntoBundle(join(set, "images", "gull.png"), well).card,
+    ).toBe("./assets/gull 2.png");
+    expect(() =>
+      daemon?.session.imageImport.copyImageIntoBundle(join(root, "nowhere.png"), well),
+    ).toThrow();
   });
 });
 
@@ -466,7 +473,10 @@ describe("a description left behind is never borrowed", () => {
     // `pic 2.png` went, and left its description.
     writeFileSync(join(well, "assets", "pic 2.png.md"), orphan);
     await start();
-    const copied = daemon?.session.copyImageIntoBundle(join(set, "images", "pic.png"), well);
+    const copied = daemon?.session.imageImport.copyImageIntoBundle(
+      join(set, "images", "pic.png"),
+      well,
+    );
     expect(copied?.card).toBe("./assets/pic 3.png");
     const dropped = (await (
       await fetch(

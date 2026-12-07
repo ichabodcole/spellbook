@@ -48,7 +48,7 @@ beforeEach(async () => {
   daemon = fixtureDaemon({ tmp: join(root, "tmp") });
   await daemon.start();
   // Only the set is in the context: `solo.md` beside it is outside.
-  daemon.session.addContext(join(docs, "set"));
+  daemon.session.contextPart.addContext(join(docs, "set"));
 });
 afterEach(async () => {
   await daemon.stop().catch(() => {});

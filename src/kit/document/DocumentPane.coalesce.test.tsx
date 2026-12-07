@@ -147,7 +147,10 @@ async function openStory() {
 test("a newer text of the same version waits out a costly redraw's pause, then is drawn", async () => {
   const ws = await openStory();
   ws.send(JSON.stringify({ op: "edit", doc: "story", version: 1, text: "COST two.\n", rid: 1 }));
-  await waitFor(() => daemon.session.readVersion("story", 1).text === "COST two.\n", "the edit");
+  await waitFor(
+    () => daemon.session.documents.readVersion("story", 1).text === "COST two.\n",
+    "the edit",
+  );
   await pause(100);
   // Held: the redraw before cost a second, so the newer text waits.
   expect(rendered()).toContain("one.");
@@ -158,7 +161,7 @@ test("a newer text of the same version waits out a costly redraw's pause, then i
 test("another version of a costly document is drawn at once", async () => {
   const ws = await openStory();
   await cmd({ op: "version.new", doc: "story", body: "COST version two.\n", activate: false });
-  await waitFor(() => daemon.session.doc("story").versions.length === 2, "v2 made");
+  await waitFor(() => daemon.session.views.doc("story").versions.length === 2, "v2 made");
   await cmd({ op: "activate", doc: "story", version: 2 });
   await waitFor(() => rendered().includes("version two."), "v2 drawn", 250);
   ws.close();

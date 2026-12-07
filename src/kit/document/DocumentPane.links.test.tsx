@@ -69,7 +69,7 @@ beforeEach(async () => {
   daemon = fixtureDaemon({ tmp: join(root, "tmp") });
   await daemon.start();
   // Only the set is in the context: `solo.md` beside it is outside.
-  daemon.session.addContext(join(docs, "set"));
+  daemon.session.contextPart.addContext(join(docs, "set"));
 });
 afterEach(async () => {
   await daemon.stop().catch(() => {});
@@ -182,8 +182,8 @@ describe("following a link in the rendered document", () => {
     writeFileSync(join(docs, "set", "cross.md"), "# Cross\n\n[the myth](../lore/myth.md)\n");
     writeFileSync(join(docs, "lore", "myth.md"), "# Myth\n\n[home](../set/cross.md)\n");
     // `set` was scanned before cross.md was written.
-    daemon.session.rescan(daemon.session.context[0]?.id ?? "");
-    daemon.session.addContext(join(docs, "lore"));
+    daemon.session.contextPart.rescan(daemon.session.context[0]?.id ?? "");
+    daemon.session.contextPart.addContext(join(docs, "lore"));
     const m = await mount(<Host />);
     await waitFor(() => client?.connection === "open", "the connection");
     await settle(() => {

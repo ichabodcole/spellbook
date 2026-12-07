@@ -57,10 +57,10 @@ beforeEach(() => {
   // A document on disk that no set holds.
   writeFileSync(join(root, "loose.md"), "# Loose\n");
   s = inContext(join(root, "sessions"), world);
-  s.addContext(lore);
-  s.setLinkSlot({ edges: related });
+  s.contextPart.addContext(lore);
+  s.readIndex.setLinkSlot({ edges: related });
   // As Scriptorium declares it: the kit reports leaving links only when asked.
-  s.setLinkCheck({ leaving: true, noun: "set" });
+  s.readIndex.setLinkCheck({ leaving: true, noun: "set" });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -68,7 +68,7 @@ const ids = () => ({ world: s.context[0]?.id, lore: s.context[1]?.id });
 
 describe("leaving the set", () => {
   test("lists links and edges that land on a file the session does not hold, each opening at its place", () => {
-    const c = s.linkCheck();
+    const c = s.linkCheckPart.linkCheck();
     const { world: w, lore: l } = ids();
     expect(c.leaving?.count).toBe(3);
     expect(
@@ -89,13 +89,13 @@ describe("leaving the set", () => {
   });
 
   test("a link or an edge to another set's document stays inside the session", () => {
-    const raws = s.linkCheck().leaving?.links.map((x) => x.raw) ?? [];
+    const raws = s.linkCheckPart.linkCheck().leaving?.links.map((x) => x.raw) ?? [];
     expect(raws).not.toContain("../lore/myth.md");
     expect(raws).not.toContain("../world/glade.md");
   });
 
   test("not counted as a problem, and an image, a folder or a link inside the set never leaves", () => {
-    const c = s.linkCheck();
+    const c = s.linkCheckPart.linkCheck();
     // The broken body link and the broken frontmatter reference; leaving adds nothing.
     expect(c.dangling.links.map((x) => x.raw)).toEqual(["./gone.md"]);
     expect(c.edges?.links.map((x) => x.raw)).toEqual(["./ghost.md"]);
@@ -106,16 +106,18 @@ describe("leaving the set", () => {
   });
 
   test("the edge filter keeps leaving links of the kinds it names", () => {
-    expect(s.linkCheck({ edge: ["frontmatter"] }).leaving?.links.map((x) => x.edge)).toEqual([
-      "frontmatter",
-    ]);
-    expect(s.linkCheck({ edge: ["link"] }).leaving?.links.every((x) => x.edge === undefined)).toBe(
-      true,
-    );
+    expect(
+      s.linkCheckPart.linkCheck({ edge: ["frontmatter"] }).leaving?.links.map((x) => x.edge),
+    ).toEqual(["frontmatter"]);
+    expect(
+      s.linkCheckPart
+        .linkCheck({ edge: ["link"] })
+        .leaving?.links.every((x) => x.edge === undefined),
+    ).toBe(true);
   });
 
   test("a broken frontmatter reference opens at its line", () => {
-    const e = s.linkCheck().edges?.links[0];
+    const e = s.linkCheckPart.linkCheck().edges?.links[0];
     expect(e?.line).toBe(3);
     expect(e && GLADE.slice(e.from ?? 0, e.to ?? 0)).toBe("./ghost.md");
   });
@@ -123,7 +125,7 @@ describe("leaving the set", () => {
 
 describe("grouped by set", () => {
   test("each entry names its set, and `sets` lists those named, in the context's order", () => {
-    const c = s.linkCheck();
+    const c = s.linkCheckPart.linkCheck();
     const { world: w, lore: l } = ids();
     // Each with what the sign counts of it: world's broken link and broken
     // reference. Leaving is listed, never counted (Cole, 2026-10-23): lore,
@@ -140,15 +142,15 @@ describe("grouped by set", () => {
 
   test("a set with nothing to report is not listed", () => {
     writeFileSync(join(lore, "myth.md"), "# The Myth\n");
-    expect(s.linkCheck().sets?.map((x) => x.label)).toEqual(["world"]);
+    expect(s.linkCheckPart.linkCheck().sets?.map((x) => x.label)).toEqual(["world"]);
   });
 });
 
 describe("leaving is the app's to ask for", () => {
   test("without the option there is no leaving section and no noun; count is the same", () => {
-    const asked = s.linkCheck();
-    s.setLinkCheck(undefined);
-    const c = s.linkCheck();
+    const asked = s.linkCheckPart.linkCheck();
+    s.readIndex.setLinkCheck(undefined);
+    const c = s.linkCheckPart.linkCheck();
     expect("leaving" in c).toBe(false);
     expect("noun" in c).toBe(false);
     expect(c.count).toBe(asked.count);
@@ -161,8 +163,8 @@ describe("the edges of a set", () => {
     mkdirSync(join(root, "world-old"), { recursive: true });
     writeFileSync(join(root, "world-old", "data.csv"), "a\n");
     writeFileSync(join(world, "old.md"), "# Old\n\n[the old data](../world-old/data.csv)\n");
-    s.rescan(ids().world ?? "");
-    const raws = s.linkCheck().leaving?.links.map((x) => x.raw) ?? [];
+    s.contextPart.rescan(ids().world ?? "");
+    const raws = s.linkCheckPart.linkCheck().leaving?.links.map((x) => x.raw) ?? [];
     expect(raws).toContain("../world-old/data.csv");
   });
 
@@ -179,12 +181,12 @@ describe("the edges of a set", () => {
       join(world, "ruin.md"),
       "# The Ruin\n\n[deep](./inner/deep.md) and [the notes](./inner/notes.csv)\n",
     );
-    s.addContext(inner);
+    s.contextPart.addContext(inner);
     // `world` lists `inner/deep.md` too (it was added first): the first entry to
     // list a file is the one a click resolves from, and the innermost set still wins.
-    s.rescan(ids().world ?? "");
+    s.contextPart.rescan(ids().world ?? "");
     const innerId = s.context[2]?.id;
-    const c = s.linkCheck();
+    const c = s.linkCheckPart.linkCheck();
     const deep = c.leaving?.links.filter((x) => x.source === join(inner, "deep.md"));
     // `../ruin.md` is a session document: it stays. `../data.csv` is not, and
     // it is outside `inner`'s folder: it leaves, into `world`'s folder.
@@ -208,14 +210,14 @@ describe("the edges of a set", () => {
     writeFileSync(join(loose, "sib.md"), "# Sib\n");
     writeFileSync(join(loose, "stray.md"), "# Stray\n");
     writeFileSync(join(loose, "world2", "w.md"), "# W\n");
-    s.addContext(join(loose, "solo.md"));
-    s.addContext(join(loose, "sib.md"));
-    s.addContext(join(loose, "world2"));
+    s.contextPart.addContext(join(loose, "solo.md"));
+    s.contextPart.addContext(join(loose, "sib.md"));
+    s.contextPart.addContext(join(loose, "world2"));
     const solo = s.context.find(
       (e) => e.membership === "listed" && e.nodes.some((n) => "rel" in n && n.rel === "solo.md"),
     );
     expect(solo).toBeDefined();
-    const fromSolo = s
+    const fromSolo = s.linkCheckPart
       .linkCheck()
       .leaving?.links.filter((x) => x.source === join(loose, "solo.md"));
     // Each added on its own is a set of its own, and still a link to another
@@ -225,8 +227,8 @@ describe("the edges of a set", () => {
 
   test("an unused image keeps its set", () => {
     writeFileSync(join(world, "images", "unused.png"), "png");
-    s.rescan(ids().world ?? "");
-    const c = s.linkCheck();
+    s.contextPart.rescan(ids().world ?? "");
+    const c = s.linkCheckPart.linkCheck();
     expect(c.unusedImages.images.map((x) => [x.shown, x.set])).toEqual([
       ["images/unused.png", ids().world],
     ]);
@@ -238,8 +240,8 @@ describe("the edges of a set", () => {
     // The rest of the world cut down, so leaving alone passes the cap.
     writeFileSync(join(world, "glade.md"), "# The Glade\n");
     writeFileSync(join(lore, "myth.md"), "# The Myth\n");
-    s.rescan(ids().world ?? "");
-    const c = s.linkCheck();
+    s.contextPart.rescan(ids().world ?? "");
+    const c = s.linkCheckPart.linkCheck();
     expect(c.leaving?.count).toBe(LINK_CHECK_CAP + 1);
     expect(c.leaving?.links).toHaveLength(LINK_CHECK_CAP);
     expect(c.truncated).toBe(true);

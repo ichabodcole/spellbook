@@ -110,7 +110,7 @@ export class TaskEngine {
 
   /** The tasks for the snapshot, newest first, with runtime progress on the ones that have it. */
   view(): TaskView[] {
-    return this.session.tasks().map((t) => {
+    return this.session.taskList.tasks().map((t) => {
       const progress = this.progress.get(t.id);
       return progress === undefined ? t : { ...t, progress };
     });
@@ -135,7 +135,7 @@ export class TaskEngine {
           ...this.runners.keys(),
         ]);
     }
-    const task = this.session.createTask(input);
+    const task = this.session.taskList.createTask(input);
     if (input.input !== undefined) this.inputs.set(task.id, input.input);
     this.hooks.emit("task.created", {
       task: task.id,
@@ -157,7 +157,7 @@ export class TaskEngine {
   /** `open` to `running`: someone (the agent, a runner) is on it. Idempotent once running. */
   start(id: string, by: Actor): Task {
     this.ownedByDaemon(id, by);
-    const { task, changed } = this.session.transitionTask(id, "running");
+    const { task, changed } = this.session.taskList.transitionTask(id, "running");
     if (changed) {
       this.hooks.emit("task.started", this.startedFields(task, by));
       this.hooks.changed();
@@ -170,13 +170,13 @@ export class TaskEngine {
    * naming what it is doing is the agent starting it).
    */
   setDetail(id: string, detail: string, by: Actor): Task {
-    const current = this.session.task(id);
+    const current = this.session.taskList.task(id);
     this.ownedByDaemon(id, by);
     // Checked before anything changes: a finished task's detail is its record.
     if (isFinished(current.status))
       throw new SessionError(`task ${id} is ${current.status}: its detail cannot change`, 409);
     if (current.status === "open") this.start(id, by);
-    const task = this.session.setTaskDetail(id, detail);
+    const task = this.session.taskList.setTaskDetail(id, detail);
     this.hooks.emit("task.progress", {
       task: id,
       title: task.title,
@@ -198,8 +198,8 @@ export class TaskEngine {
     by: Actor,
   ): { task: Task; already: boolean } {
     this.ownedByDaemon(id, by);
-    if (this.session.task(id).status === "open") this.start(id, by);
-    const { task, changed } = this.session.transitionTask(id, status, patch);
+    if (this.session.taskList.task(id).status === "open") this.start(id, by);
+    const { task, changed } = this.session.taskList.transitionTask(id, status, patch);
     if (!changed) return { task, already: true };
     this.progress.delete(id);
     if (status === "done") {
@@ -240,7 +240,7 @@ export class TaskEngine {
    * A finished task cannot be cancelled (a conflict); cancelling twice is fine.
    */
   cancel(id: string, by: Actor): { task: Task; already: boolean } {
-    const { task, from, changed } = this.session.transitionTask(id, "cancelled");
+    const { task, from, changed } = this.session.taskList.transitionTask(id, "cancelled");
     if (!changed) return { task, already: true };
     this.progress.delete(id);
     this.inputs.delete(id);
@@ -270,7 +270,7 @@ export class TaskEngine {
    * runner that keeps ticking after a cancel cannot resurrect it.
    */
   report(id: string, update: { progress?: number; detail?: string }): void {
-    const current = this.session.task(id);
+    const current = this.session.taskList.task(id);
     if (current.status !== "running") return;
     const fields: Record<string, unknown> = { task: id, title: current.title };
     if (update.progress !== undefined && Number.isFinite(update.progress)) {
@@ -279,7 +279,7 @@ export class TaskEngine {
       fields.progress = p;
     }
     if (update.detail !== undefined) {
-      const task = this.session.setTaskDetail(id, update.detail);
+      const task = this.session.taskList.setTaskDetail(id, update.detail);
       if (task.detail) fields.detail = task.detail;
     }
     if (!("progress" in fields) && !("detail" in fields)) return;
@@ -295,7 +295,7 @@ export class TaskEngine {
    */
   async abortAll(): Promise<void> {
     this.closing = true;
-    for (const t of this.session.tasks()) {
+    for (const t of this.session.taskList.tasks()) {
       if (t.by !== "daemon" || !t.kind || !this.runners.has(t.kind) || isFinished(t.status))
         continue;
       try {
@@ -319,7 +319,7 @@ export class TaskEngine {
    * an agent's `task-done` can never mark a render finished while it still runs.
    */
   private ownedByDaemon(id: string, by: Actor): void {
-    const task = this.session.task(id);
+    const task = this.session.taskList.task(id);
     if (task.by === "daemon" && by !== "daemon")
       throw new SessionError(
         `task ${id} is the daemon's (${task.kind ?? "a job"}): it settles itself`,
@@ -346,7 +346,7 @@ export class TaskEngine {
     const runner = this.runners.get(kind);
     if (!runner || this.closing || this.active.has(kind)) return;
     // The session lists newest first; the queue is served oldest first.
-    const next = [...this.session.tasks()]
+    const next = [...this.session.taskList.tasks()]
       .reverse()
       .find((t) => t.kind === kind && t.by === "daemon" && t.status === "open");
     if (!next) return;
@@ -357,7 +357,7 @@ export class TaskEngine {
     const kind = queued.kind as string;
     const controller = new AbortController();
     const task = this.start(queued.id, "daemon");
-    const settled = (): boolean => isFinished(this.session.task(task.id).status);
+    const settled = (): boolean => isFinished(this.session.taskList.task(task.id).status);
 
     const done = (async () => {
       try {

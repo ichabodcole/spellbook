@@ -58,7 +58,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("linkCheck", () => {
   test("the three sections, each entry with its file, line and link as written", () => {
-    const r = s.linkCheck();
+    const r = s.linkCheckPart.linkCheck();
     expect(r.count).toBe(3);
     expect(r.dangling.count).toBe(1);
     expect(r.dangling.links[0]).toMatchObject({
@@ -107,25 +107,25 @@ describe("linkCheck", () => {
   });
 
   test("it only reads: nothing is renamed and no file changes", () => {
-    s.linkCheck();
+    s.linkCheckPart.linkCheck();
     expect(existsSync(join(world, "locations", "00-overview.md"))).toBe(true);
     expect(existsSync(join(world, "locations", "locations-overview.md"))).toBe(false);
   });
 
   test("an unsaved edit counts, and backlinks still never see a scheme link", () => {
-    const { slug } = s.openPath(join(world, "locations", "the-glade.md"));
-    s.edit(
+    const { slug } = s.documents.openPath(join(world, "locations", "the-glade.md"));
+    s.documents.edit(
       slug,
       1,
       "# The Glade\n\n[gone](./nowhere.md) [Op](op:doc/x) [Back](./00-overview.md)\n",
     );
-    const r = s.linkCheck();
+    const r = s.linkCheckPart.linkCheck();
     expect(r.dangling.links.map((l) => [l.shown, l.line, l.raw])).toEqual([
       ["00-overview.md", 7, "./locations/ghost.md"],
       ["locations/the-glade.md", 3, "./nowhere.md"],
     ]);
     expect(r.unsupported.count).toBe(2);
-    const back = s.backlinks(join(world, "locations", "00-overview.md"));
+    const back = s.linkReports.backlinks(join(world, "locations", "00-overview.md"));
     expect(back.backlinks.map((b) => b.raw)).toEqual(["./00-overview.md"]);
   });
 
@@ -135,10 +135,10 @@ describe("linkCheck", () => {
       "# Overview\n\n[Glade](./locations/the-glade.md)\n",
     );
     rmSync(join(world, "locations", "00-overview.md"));
-    s.rescan(s.view().context[0]?.id ?? "");
-    const r = s.linkCheck();
+    s.contextPart.rescan(s.views.view().context[0]?.id ?? "");
+    const r = s.linkCheckPart.linkCheck();
     expect(r.count).toBe(0);
-    expect(s.checkup().filter((f) => f.subject === "link-check")).toEqual([]);
+    expect(s.views.checkup().filter((f) => f.subject === "link-check")).toEqual([]);
   });
 
   test.skipIf(!caseInsensitive)(
@@ -146,8 +146,10 @@ describe("linkCheck", () => {
     () => {
       mkdirSync(join(world, "other"));
       writeFileSync(join(world, "other", "THE-GLADE.md"), "# Another glade\n");
-      s.rescan(s.view().context[0]?.id ?? "");
-      const names = s.linkCheck().duplicates.names.map((n) => n.files.map((f) => f.shown));
+      s.contextPart.rescan(s.views.view().context[0]?.id ?? "");
+      const names = s.linkCheckPart
+        .linkCheck()
+        .duplicates.names.map((n) => n.files.map((f) => f.shown));
       expect(names).toContainEqual(["locations/the-glade.md", "other/THE-GLADE.md"]);
     },
   );
@@ -159,7 +161,7 @@ describe("linkCheck", () => {
   test("each section is cut at the cap and says so, with the whole count", () => {
     const many = Array.from({ length: LINK_CHECK_CAP + 3 }, (_, i) => `[x](op:doc/${i})`);
     writeFileSync(join(world, "locations", "the-glade.md"), `${many.join("\n")}\n`);
-    const r = s.linkCheck();
+    const r = s.linkCheckPart.linkCheck();
     expect(r.unsupported.count).toBe(LINK_CHECK_CAP + 4);
     expect(r.unsupported.links).toHaveLength(LINK_CHECK_CAP);
     expect(r.truncated).toBe(true);
@@ -168,8 +170,8 @@ describe("linkCheck", () => {
   test("shown paths sort naturally: doc-2 before doc-10", () => {
     for (const n of [10, 2, 1])
       writeFileSync(join(world, "locations", `doc-${n}.md`), "[x](./nowhere.md)\n");
-    s.rescan(s.view().context[0]?.id ?? "");
-    const shown = s.linkCheck().dangling.links.map((l) => l.shown);
+    s.contextPart.rescan(s.views.view().context[0]?.id ?? "");
+    const shown = s.linkCheckPart.linkCheck().dangling.links.map((l) => l.shown);
     expect(shown.filter((p) => p.startsWith("locations/doc-"))).toEqual([
       "locations/doc-1.md",
       "locations/doc-2.md",
@@ -180,7 +182,7 @@ describe("linkCheck", () => {
 
 describe("the doctor", () => {
   test("raises one finding per section, each naming the verb", () => {
-    const got = s.checkup().filter((f) => f.subject === "link-check");
+    const got = s.views.checkup().filter((f) => f.subject === "link-check");
     expect(got.map((f) => [f.kind, f.count])).toEqual([
       ["names.shared", 1],
       ["links.dangling", 1],
@@ -196,10 +198,10 @@ describe("the doctor", () => {
       join(world, "locations", "the-glade.md"),
       `${many.join("\n")}\n[late](x-devonthink://item/1)\n`,
     );
-    const r = s.linkCheck();
+    const r = s.linkCheckPart.linkCheck();
     expect(r.unsupported.links.some((l) => l.scheme === "x-devonthink")).toBe(false);
     expect(r.unsupported.schemes).toEqual(["op", "x-devonthink"]);
-    const f = s.checkup().find((x) => x.kind === "links.unsupported");
+    const f = s.views.checkup().find((x) => x.kind === "links.unsupported");
     expect(f?.message).toContain("(op:, x-devonthink:)");
   });
 });
@@ -214,20 +216,31 @@ describe("what the source editor's verifier found, on the kit's link check", () 
     );
     // A context lists its folder's documents when it is added.
     s = inContext(join(root, "sessions"), world);
-    const { slug } = s.openPath(join(world, "notes.md"));
+    const { slug } = s.documents.openPath(join(world, "notes.md"));
     for (const t of ["./locations/", "./locations", "locations"])
-      expect(s.resolveLink(t, slug)).toEqual({ state: "folder", path: join(world, "locations") });
-    expect(s.resolveLink("./v1.2", slug)).toEqual({ state: "folder", path: join(world, "v1.2") });
-    expect(s.linkCheck().dangling.links.map((l) => l.raw)).toEqual(["./locations/ghost.md"]);
+      expect(s.linkResolve.resolveLink(t, slug)).toEqual({
+        state: "folder",
+        path: join(world, "locations"),
+      });
+    expect(s.linkResolve.resolveLink("./v1.2", slug)).toEqual({
+      state: "folder",
+      path: join(world, "v1.2"),
+    });
+    expect(s.linkCheckPart.linkCheck().dangling.links.map((l) => l.raw)).toEqual([
+      "./locations/ghost.md",
+    ]);
     // A document of the dotted name wins without the slash, and only then.
     writeFileSync(join(world, "v1.2.md"), "# v1.2\n");
     s = inContext(join(root, "sessions"), world);
-    const again = s.openPath(join(world, "notes.md")).slug;
-    expect(s.resolveLink("./v1.2", again)).toEqual({
+    const again = s.documents.openPath(join(world, "notes.md")).slug;
+    expect(s.linkResolve.resolveLink("./v1.2", again)).toEqual({
       state: "in-context",
       path: join(world, "v1.2.md"),
     });
-    expect(s.resolveLink("./v1.2/", again)).toEqual({ state: "folder", path: join(world, "v1.2") });
+    expect(s.linkResolve.resolveLink("./v1.2/", again)).toEqual({
+      state: "folder",
+      path: join(world, "v1.2"),
+    });
   });
 
   test("a long prose description and a path too long for the disk never take the check down", () => {
@@ -248,13 +261,13 @@ describe("what the source editor's verifier found, on the kit's link check", () 
       ].join("\n"),
     );
     s = inContext(join(root, "sessions"), world);
-    const { slug } = s.openPath(join(world, "long.md"));
-    const r = s.linkCheck();
+    const { slug } = s.documents.openPath(join(world, "long.md"));
+    const r = s.linkCheckPart.linkCheck();
     expect(r.dangling.links.map((l) => [l.shown, l.line])).toEqual([
       ["00-overview.md", 7],
       ["long.md", 7],
     ]);
-    expect(s.resolveLink(`./${long}.md`, slug).state).toBe("missing");
+    expect(s.linkResolve.resolveLink(`./${long}.md`, slug).state).toBe("missing");
   });
 
   test("⛔ an edit that keeps the size and puts the mtime back is still seen", () => {
@@ -264,14 +277,18 @@ describe("what the source editor's verifier found, on the kit's link check", () 
     const then = new Date("2026-01-02T03:04:05Z");
     utimesSync(a, then, then);
     const before = statSync(a);
-    expect(s.linkCheck().dangling.links.map((l) => l.raw)).toContain("./gone-gone.md");
+    expect(s.linkCheckPart.linkCheck().dangling.links.map((l) => l.raw)).toContain(
+      "./gone-gone.md",
+    );
     // Same byte count, then the old mtime restored, as `touch -r` or a sync tool does.
     writeFileSync(a, "# A\n\n[b](./the-glade.md)\n");
     utimesSync(a, before.atime, before.mtime);
     expect(statSync(a).size).toBe(before.size);
     expect(statSync(a).mtimeMs).toBe(before.mtimeMs);
-    expect(s.linkCheck().dangling.links.map((l) => l.raw)).not.toContain("./gone-gone.md");
-    const back = s.backlinks(join(world, "locations", "the-glade.md"));
+    expect(s.linkCheckPart.linkCheck().dangling.links.map((l) => l.raw)).not.toContain(
+      "./gone-gone.md",
+    );
+    const back = s.linkReports.backlinks(join(world, "locations", "the-glade.md"));
     expect(back.backlinks.map((b) => b.raw)).toContain("./the-glade.md");
   });
 
@@ -282,14 +299,14 @@ describe("what the source editor's verifier found, on the kit's link check", () 
       "| Wiki link | Faint dashed | Derived from `[[wiki]]` links. Toggle with the [[wiki]] chip. |\n\nAnd `[x](./wiki.md)` in code.\n",
     );
     s = inContext(join(root, "sessions"), world);
-    const gone = s.linkCheck().dangling.links.filter((l) => l.shown === "spec.md");
+    const gone = s.linkCheckPart.linkCheck().dangling.links.filter((l) => l.shown === "spec.md");
     expect(gone.map((l) => [l.kind, l.context.slice(l.context.indexOf("Toggle"))])).toEqual([
       ["wiki", "Toggle with the [[wiki]] chip. |"],
     ]);
     writeFileSync(join(world, "wiki.md"), "# Wiki\n");
     s = inContext(join(root, "sessions"), world);
-    expect(s.backlinks(join(world, "wiki.md")).backlinks).toHaveLength(1);
-    const edges = s.linkGraph().edges.filter((e) => e.to === join(world, "wiki.md"));
+    expect(s.linkReports.backlinks(join(world, "wiki.md")).backlinks).toHaveLength(1);
+    const edges = s.linkReports.linkGraph().edges.filter((e) => e.to === join(world, "wiki.md"));
     expect(edges.map((e) => e.count)).toEqual([1]);
   });
 
@@ -301,12 +318,12 @@ describe("what the source editor's verifier found, on the kit's link check", () 
     const then = new Date("2026-01-02T03:04:05Z");
     utimesSync(h, then, then);
     const before = statSync(h);
-    expect(s.linkCheck().headings.count).toBe(0);
+    expect(s.linkCheckPart.linkCheck().headings.count).toBe(0);
     writeFileSync(h, "# Bbbbb\n");
     utimesSync(h, before.atime, before.mtime);
     expect(statSync(h).size).toBe(before.size);
     expect(statSync(h).mtimeMs).toBe(before.mtimeMs);
-    expect(s.linkCheck().headings.links.map((l) => l.raw)).toEqual([
+    expect(s.linkCheckPart.linkCheck().headings.links.map((l) => l.raw)).toEqual([
       "./locations/the-glade.md#aaaaa",
     ]);
   });
@@ -316,7 +333,7 @@ describe("what the source editor's verifier found, on the kit's link check", () 
       join(world, "locations", "the-glade.md"),
       "# The Glade\n\n[a](tel:123) [b](FTP://x) [c](javascript:void(0)) [w](HTTPS://x) [m](mailto:a@b.c)\n\n`[x](op:doc/1)`\n",
     );
-    const r = s.linkCheck();
+    const r = s.linkCheckPart.linkCheck();
     const here = r.unsupported.links.filter((l) => l.shown !== "00-overview.md");
     expect(here.map((l) => l.scheme)).toEqual(["tel", "ftp", "javascript"]);
   });

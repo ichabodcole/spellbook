@@ -50,7 +50,7 @@ const at = (rel: string) => join(world, rel);
 
 describe("linkGraph on a session", () => {
   test("nodes carry title, kind (the frontmatter type) and status; edges carry relations", () => {
-    const g = s.linkGraph();
+    const g = s.linkReports.linkGraph();
     const byPath = new Map(g.nodes.map((n) => [n.path, n]));
     expect(byPath.get(at("03-cosmology.md"))).toMatchObject({
       name: "03-cosmology.md",
@@ -91,34 +91,34 @@ describe("linkGraph on a session", () => {
   });
 
   test("a focus by path or held name, a kind filter, a folder, and the cut", () => {
-    const f = s.linkGraph({ focus: at("03-cosmology.md") });
+    const f = s.linkReports.linkGraph({ focus: at("03-cosmology.md") });
     expect(f.focus).toBe(at("03-cosmology.md"));
     expect(f.nodes.map((n) => [n.name, n.hop])).toEqual([
       ["03-cosmology.md", 0],
       ["the-cave.md", 1],
     ]);
-    const k = s.linkGraph({ kind: ["location"] });
+    const k = s.linkReports.linkGraph({ kind: ["location"] });
     expect(k.nodes.map((n) => n.name).sort()).toEqual(["the-cave.md", "the-stair.md"]);
-    const w = s.linkGraph({ within: at("locations") });
+    const w = s.linkReports.linkGraph({ within: at("locations") });
     expect(w.nodes.map((n) => n.name).sort()).toEqual(["the-cave.md", "the-stair.md"]);
     expect(w.edges.every((e) => e.rel.includes("mirrors"))).toBe(true);
-    const cut = s.linkGraph({ limit: 1 });
+    const cut = s.linkReports.linkGraph({ limit: 1 });
     expect(cut.nodes.map((n) => n.name)).toEqual(["the-cave.md"]);
     expect(cut).toMatchObject({ truncated: true, total: { nodes: 4 } });
   });
 
   test("reads a held document's ACTIVE version, and re-reads it after an edit", () => {
-    const { slug } = s.openPath(at("notes.md"));
-    expect(s.linkGraph({ focus: slug }).nodes.map((n) => n.name)).toEqual([
+    const { slug } = s.documents.openPath(at("notes.md"));
+    expect(s.linkReports.linkGraph({ focus: slug }).nodes.map((n) => n.name)).toEqual([
       "notes.md",
       "the-cave.md",
     ]);
-    const v = s.doc(slug).versions[0]?.path as string;
+    const v = s.views.doc(slug).versions[0]?.path as string;
     writeFileSync(
       v,
       "---\ntitle: Field notes\ntype: note\n---\nNow [the Stair](./locations/the-stair.md?rel=visits).\n",
     );
-    const g = s.linkGraph({ focus: slug });
+    const g = s.linkReports.linkGraph({ focus: slug });
     expect(g.nodes[0]).toMatchObject({ title: "Field notes", kind: "note" });
     expect(g.nodes.map((n) => n.name)).toEqual(["notes.md", "the-stair.md"]);
     expect(g.edges).toEqual([
@@ -127,35 +127,37 @@ describe("linkGraph on a session", () => {
   });
 
   test("a filter that matches nothing says so in warnings, and a clean one has none", () => {
-    expect(s.linkGraph().warnings).toBeUndefined();
-    expect(s.linkGraph({ kind: ["location"], rel: ["mirrors"] }).warnings).toBeUndefined();
-    const kind = s.linkGraph({ kind: ["nosuch"] });
+    expect(s.linkReports.linkGraph().warnings).toBeUndefined();
+    expect(
+      s.linkReports.linkGraph({ kind: ["location"], rel: ["mirrors"] }).warnings,
+    ).toBeUndefined();
+    const kind = s.linkReports.linkGraph({ kind: ["nosuch"] });
     expect(kind.total.nodes).toBe(0);
     expect(kind.warnings).toEqual([
       "kind: no document is of kind nosuch; the kinds are location, foundation",
       "the filter left no document",
     ]);
-    expect(s.linkGraph({ rel: ["nosuch"] }).warnings).toEqual([
+    expect(s.linkReports.linkGraph({ rel: ["nosuch"] }).warnings).toEqual([
       "rel: no link in view carries nosuch; the relations in view are mirrors, applies",
     ]);
-    expect(s.linkGraph({ within: join(root, "elsewhere") }).warnings).toEqual([
+    expect(s.linkReports.linkGraph({ within: join(root, "elsewhere") }).warnings).toEqual([
       `within: no document in the session is under ${join(root, "elsewhere")}`,
       "the filter left no document",
     ]);
   });
 
   test("a capitalised rel from the wire matches its lowercase relation, with no warning", () => {
-    const g = s.linkGraph({ rel: ["Mirrors"] });
+    const g = s.linkReports.linkGraph({ rel: ["Mirrors"] });
     expect(g.warnings).toBeUndefined();
     expect(g.edges.length).toBeGreaterThan(0);
     expect(g.edges.every((e) => e.rel.includes("mirrors"))).toBe(true);
   });
 
   test("refuses a focus outside the session, hops past three, a zero limit and a relative folder", () => {
-    expect(refusal(() => s.linkGraph({ focus: "nope.md" })).status).toBe(404);
-    expect(refusal(() => s.linkGraph({ hops: 4 })).status).toBe(400);
-    expect(refusal(() => s.linkGraph({ limit: 0 })).status).toBe(400);
-    expect(refusal(() => s.linkGraph({ within: "locations" })).status).toBe(400);
+    expect(refusal(() => s.linkReports.linkGraph({ focus: "nope.md" })).status).toBe(404);
+    expect(refusal(() => s.linkReports.linkGraph({ hops: 4 })).status).toBe(400);
+    expect(refusal(() => s.linkReports.linkGraph({ limit: 0 })).status).toBe(400);
+    expect(refusal(() => s.linkReports.linkGraph({ within: "locations" })).status).toBe(400);
   });
 });
 

@@ -145,8 +145,8 @@ async function shellUp() {
 }
 /** `solo.md` and the folder `set` in the context, each where it lives; before the mount. */
 function addDocs() {
-  daemon.session.addContext(join(docs, "solo.md"));
-  daemon.session.addContext(join(docs, "set"));
+  daemon.session.contextPart.addContext(join(docs, "solo.md"));
+  daemon.session.contextPart.addContext(join(docs, "set"));
 }
 const rowsUp = () => waitFor(() => !!buttonWith("solo.md", contextPane()), "the docs' rows");
 async function openDoc(path: string): Promise<DocView> {
@@ -338,7 +338,7 @@ describe("the refusal rule's edges", () => {
     });
 
   test("with the context column collapsed, an owned refusal is toasted under its title, once", async () => {
-    daemon.session.addContext(join(docs, "set"));
+    daemon.session.contextPart.addContext(join(docs, "set"));
     collapseContext();
     const m = await mount(<Host ownNotice />);
     await shellUp();
@@ -357,7 +357,7 @@ describe("the refusal rule's edges", () => {
   });
 
   test("with the column open, an owned refusal is the notice alone, shown once", async () => {
-    daemon.session.addContext(join(docs, "set"));
+    daemon.session.contextPart.addContext(join(docs, "set"));
     const m = await mount(<Host ownNotice />);
     await shellUp();
     await refuseLink();
@@ -370,7 +370,7 @@ describe("the refusal rule's edges", () => {
   });
 
   test("a link refusal has no timer: it closes on Escape, or when another document opens", async () => {
-    daemon.session.addContext(join(docs, "set"));
+    daemon.session.contextPart.addContext(join(docs, "set"));
     const m = await mount(<Host ownNotice />);
     await shellUp();
     // Escape lets it go.
@@ -422,7 +422,7 @@ describe("the refusal rule's edges", () => {
     // Laid out as a browser would, so the library can reopen the column at runtime.
     const stub = laidOut(1200);
     try {
-      daemon.session.addContext(join(docs, "set"));
+      daemon.session.contextPart.addContext(join(docs, "set"));
       collapseContext();
       const m = await mount(<Host ownNotice />);
       await shellUp();
@@ -439,7 +439,7 @@ describe("the refusal rule's edges", () => {
   });
 
   test("the same refusal again after its toast has gone is toasted again", async () => {
-    daemon.session.addContext(join(docs, "set"));
+    daemon.session.contextPart.addContext(join(docs, "set"));
     collapseContext();
     const m = await mount(<Host ownNotice />);
     await shellUp();
@@ -459,7 +459,7 @@ describe("the refusal rule's edges", () => {
   });
 
   test("the refusal let go while collapsed, its toast goes with it", async () => {
-    daemon.session.addContext(join(docs, "set"));
+    daemon.session.contextPart.addContext(join(docs, "set"));
     collapseContext();
     const m = await mount(<Host ownNotice />);
     await shellUp();

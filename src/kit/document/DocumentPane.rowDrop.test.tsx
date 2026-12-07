@@ -86,8 +86,8 @@ beforeEach(async () => {
   // The session's workspace is the folder that holds the set.
   daemon = fixtureDaemon({ tmp: join(root, "tmp"), workspace: join(root, "docs") });
   await daemon.start();
-  daemon.session.addContext(set);
-  daemon.session.addContext(other);
+  daemon.session.contextPart.addContext(set);
+  daemon.session.contextPart.addContext(other);
 });
 afterEach(async () => {
   await cleanup();

@@ -60,24 +60,25 @@ const live = (s: WorkspaceSession, entryId: string): boolean =>
  * one left behind would be a second, stale say about an entry that is gone.
  */
 function setHidden(s: WorkspaceSession, entryId: string, rels: readonly string[]): void {
-  s.updateApp((slot) => {
+  s.workspacePart.updateApp((slot) => {
     const next: HiddenLists = {};
     for (const [id, list] of Object.entries(hiddenLists(slot)))
       if (live(s, id) && id !== entryId && list.length > 0) next[id] = list;
     if (rels.length > 0 && live(s, entryId)) next[entryId] = [...rels];
     slot.hidden = next;
   });
-  if (live(s, entryId)) s.refilter(entryId);
+  if (live(s, entryId)) s.contextPart.refilter(entryId);
 }
 
 const hiddenOf = (s: WorkspaceSession, entryId: string): string[] => [
-  ...(hiddenLists(s.appSlot)[entryId] ?? []),
+  ...(hiddenLists(s.workspacePart.appSlot)[entryId] ?? []),
 ];
 
 /** The hidden lists of the entries in the context: what the agent reads (`appState`). */
 export function liveHiddenLists(s: WorkspaceSession): HiddenLists {
   const out: HiddenLists = {};
-  for (const [id, list] of Object.entries(hiddenLists(s.appSlot))) if (live(s, id)) out[id] = list;
+  for (const [id, list] of Object.entries(hiddenLists(s.workspacePart.appSlot)))
+    if (live(s, id)) out[id] = list;
   return out;
 }
 
@@ -87,10 +88,10 @@ export function liveHiddenLists(s: WorkspaceSession): HiddenLists {
  * list, a folder with everything under it.
  */
 export function hide(s: WorkspaceSession, rawPath: string): HideResult & { before: HideBefore } {
-  const at = s.shownAt(rawPath);
+  const at = s.contextPart.shownAt(rawPath);
   const hidden = hiddenOf(s, at.entryId);
   if (at.whole) {
-    const removed = s.removeContext(at.entryId);
+    const removed = s.contextPart.removeContext(at.entryId);
     // Its list goes with it (the undo puts it back).
     setHidden(s, at.entryId, []);
     return { path: at.abs, entry: at.entryId, removedEntry: true, before: { hidden, removed } };
@@ -131,14 +132,14 @@ export function removalAct(
   return {
     label,
     undo: () => {
-      s.restoreContext(at.entry, at.index);
+      s.contextPart.restoreContext(at.entry, at.index);
       if (hidden.length > 0) setHidden(s, id, hidden);
       after();
     },
     redo: () => {
       if (!live(s, id))
         throw new GoneError(`no context entry ${id}: it is no longer in the context`, 409);
-      at = s.removeContext(id);
+      at = s.contextPart.removeContext(id);
       setHidden(s, id, []);
       after();
     },
@@ -185,7 +186,7 @@ export const hideVerbs: Record<string, VerbHandler> = {
     if (typeof args.path !== "string" || args.path === "")
       throw new SessionError("hide needs a path", 400);
     const { before, ...r } = hide(ctx.session, fullPathOrDie(args.path, "hide"));
-    const shown = ctx.session.display(r.path);
+    const shown = ctx.session.places.display(r.path);
     // ⚠ The parenthetical has to be true (the shipped line's lesson): a ghost
     // is already gone from disk, and a folder is not a file.
     const gone = !existsSync(r.path);

@@ -44,7 +44,7 @@ function shipped(): Captured {
 
 function kitSession() {
   const kit = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, root);
-  kit.addContext(docs);
+  kit.contextPart.addContext(docs);
   return kit;
 }
 

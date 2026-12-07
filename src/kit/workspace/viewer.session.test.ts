@@ -40,15 +40,15 @@ const TWO = () => at("set/two.png");
 /** A session showing the set and the loose `solo.md`, each its own entry. */
 const twoEntries = () => {
   const s = WorkspaceSession.create(sessions, testApp);
-  const set = s.addContext(at("set"));
-  const solo = s.addContext(at("solo.md"));
+  const set = s.contextPart.addContext(at("set"));
+  const solo = s.contextPart.addContext(at("solo.md"));
   return { s, set: set.entry.id, solo: solo.entry.id };
 };
 
 describe("an image coming on screen", () => {
   test("puts the open document aside", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
     expect(screen(s)).toEqual({ openDoc: null, openImage: SKIP(), docAside: slug });
   });
@@ -61,7 +61,7 @@ describe("an image coming on screen", () => {
 
   test("a second image over the first keeps the same document aside", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
     s.openImage(TWO());
     expect(screen(s)).toEqual({ openDoc: null, openImage: TWO(), docAside: slug });
@@ -71,27 +71,27 @@ describe("an image coming on screen", () => {
 describe("a document coming on screen", () => {
   test("by its path puts the image away, and nothing stays aside", () => {
     const { s } = twoEntries();
-    s.openPath(at("solo.md"));
+    s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
-    const { slug } = s.openPath(at("set/a.md"));
+    const { slug } = s.documents.openPath(at("set/a.md"));
     expect(screen(s)).toEqual({ openDoc: slug, openImage: null, docAside: null });
   });
 
   test("by its slug does the same", () => {
     const { s } = twoEntries();
-    const a = s.openPath(at("set/a.md"));
-    const solo = s.openPath(at("solo.md"));
+    const a = s.documents.openPath(at("set/a.md"));
+    const solo = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
-    s.openSlug(a.slug);
+    s.documents.openSlug(a.slug);
     expect(screen(s)).toEqual({ openDoc: a.slug, openImage: null, docAside: null });
     expect(solo.slug).not.toBe(a.slug);
   });
 
   test("opened without focus leaves the screen as it was", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
-    s.openPath(at("set/a.md"), { focus: false });
+    s.documents.openPath(at("set/a.md"), { focus: false });
     expect(screen(s)).toEqual({ openDoc: null, openImage: SKIP(), docAside: slug });
   });
 });
@@ -99,7 +99,7 @@ describe("a document coming on screen", () => {
 describe("closing the image", () => {
   test("brings back the document it was opened over", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
     s.closeImage();
     expect(screen(s)).toEqual({ openDoc: slug, openImage: null, docAside: null });
@@ -107,9 +107,9 @@ describe("closing the image", () => {
 
   test("brings back the document even after a closeDoc of it while it was aside", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
-    s.closeDoc(slug);
+    s.saving.closeDoc(slug);
     expect(screen(s)).toEqual({ openDoc: null, openImage: SKIP(), docAside: slug });
     s.closeImage();
     expect(screen(s)).toEqual({ openDoc: slug, openImage: null, docAside: null });
@@ -117,10 +117,10 @@ describe("closing the image", () => {
 
   test("brings nothing back once the aside document is forgotten", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
     rmSync(at("solo.md"));
-    s.forgetDoc(slug);
+    s.reconcile.forgetDoc(slug);
     expect(screen(s)).toEqual({ openDoc: null, openImage: SKIP(), docAside: slug });
     s.closeImage();
     expect(screen(s)).toEqual({ openDoc: null, openImage: null, docAside: null });
@@ -128,9 +128,9 @@ describe("closing the image", () => {
 
   test("by removing the entry that shows it brings back the document aside", () => {
     const { s, set } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
-    s.removeContext(set);
+    s.contextPart.removeContext(set);
     expect(screen(s)).toEqual({ openDoc: slug, openImage: null, docAside: null });
   });
 });
@@ -138,10 +138,10 @@ describe("closing the image", () => {
 describe("what goes away closes without bringing anything back", () => {
   test("a trashed open image closes; the document stays aside for a later close", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
     rmSync(SKIP());
-    s.trashed(SKIP());
+    s.trash.trashed(SKIP());
     expect(screen(s)).toEqual({ openDoc: null, openImage: null, docAside: slug });
     s.closeImage();
     expect(screen(s)).toEqual({ openDoc: slug, openImage: null, docAside: null });
@@ -149,10 +149,10 @@ describe("what goes away closes without bringing anything back", () => {
 
   test("a trashed aside document is still held, so a close brings it back", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
     rmSync(at("solo.md"));
-    const r = s.trashed(at("solo.md"));
+    const r = s.trash.trashed(at("solo.md"));
     expect(r.closed).toBeNull();
     expect(screen(s)).toEqual({ openDoc: null, openImage: SKIP(), docAside: slug });
     s.closeImage();
@@ -161,36 +161,36 @@ describe("what goes away closes without bringing anything back", () => {
 
   test("a deleted open image closes and the document stays aside", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
-    s.removeCreated(SKIP(), false);
+    s.relinkOnMove.removeCreated(SKIP(), false);
     expect(screen(s)).toEqual({ openDoc: null, openImage: null, docAside: slug });
   });
 
   test("a deleted open document gives way to the first held, and the aside stays", () => {
     const { s } = twoEntries();
-    const first = s.openPath(at("set/a.md"));
-    const { slug } = s.openPath(at("set/part/b.md"));
-    s.removeCreated(at("set/part/b.md"), false);
+    const first = s.documents.openPath(at("set/a.md"));
+    const { slug } = s.documents.openPath(at("set/part/b.md"));
+    s.relinkOnMove.removeCreated(at("set/part/b.md"), false);
     expect(screen(s)).toEqual({ openDoc: first.slug, openImage: null, docAside: null });
     expect(slug).not.toBe(first.slug);
   });
 
   test("forgetting the open document gives way to the first held", () => {
     const { s } = twoEntries();
-    const first = s.openPath(at("set/a.md"));
-    const { slug } = s.openPath(at("solo.md"));
+    const first = s.documents.openPath(at("set/a.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     rmSync(at("solo.md"));
-    s.forgetDoc(slug);
+    s.reconcile.forgetDoc(slug);
     expect(screen(s)).toEqual({ openDoc: first.slug, openImage: null, docAside: null });
   });
 
   test("forgetting a document not on screen leaves the screen", () => {
     const { s } = twoEntries();
-    const gone = s.openPath(at("set/a.md"));
-    const { slug } = s.openPath(at("solo.md"));
+    const gone = s.documents.openPath(at("set/a.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     rmSync(at("set/a.md"));
-    s.forgetDoc(gone.slug);
+    s.reconcile.forgetDoc(gone.slug);
     expect(screen(s)).toEqual({ openDoc: slug, openImage: null, docAside: null });
   });
 });
@@ -198,9 +198,9 @@ describe("what goes away closes without bringing anything back", () => {
 describe("a move", () => {
   test("the open image follows a rename; the document stays aside", () => {
     const { s } = twoEntries();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     s.openImage(SKIP());
-    s.rename(SKIP(), "fox.png");
+    s.structure.rename(SKIP(), "fox.png");
     expect(screen(s)).toEqual({ openDoc: null, openImage: at("set/fox.png"), docAside: slug });
   });
 });

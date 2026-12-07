@@ -75,7 +75,7 @@ describe("the agent's version of a JSON document", () => {
     expect(JSON.stringify(act.body)).toContain(
       "v2 of location.json is not valid JSON, so it was not activated: line 2, column 21",
     );
-    expect(daemon?.session.doc("location").active).toBe(1);
+    expect(daemon?.session.views.doc("location").active).toBe(1);
 
     const merge = await cmd(base, { op: "merge", doc: "location", against: 2, hunks: [1] });
     expect(merge.status).toBe(409);
@@ -83,7 +83,7 @@ describe("the agent's version of a JSON document", () => {
       "taking change 1 from v2 into v1 of location.json would leave invalid JSON (line 2, column 21",
     );
     expect(JSON.stringify(merge.body)).toContain("fix v2, or take fewer changes");
-    expect(daemon?.session.readVersion("location", 1).text).toBe(VALID);
+    expect(daemon?.session.documents.readVersion("location", 1).text).toBe(VALID);
 
     // Fixed, it activates.
     writeFileSync(path, VALID.replace("location", "place"));

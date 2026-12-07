@@ -40,7 +40,7 @@ beforeEach(async () => {
   client = null;
   daemon = fixtureDaemon({ tmp: join(root, "tmp") });
   await daemon.start();
-  daemon.session.addContext(join(docs, "set"));
+  daemon.session.contextPart.addContext(join(docs, "set"));
 });
 afterEach(async () => {
   await daemon.stop().catch(() => {});

@@ -69,43 +69,43 @@ function gated() {
 
 describe("the session's transitions", () => {
   test("open to running to done, and open straight to cancelled", () => {
-    const a = session.createTask({ title: "A", by: "agent" });
+    const a = session.taskList.createTask({ title: "A", by: "agent" });
     expect(a.status).toBe("open");
-    expect(session.transitionTask(a.id, "running").task.status).toBe("running");
-    expect(session.transitionTask(a.id, "done", { outcome: "ok" }).task).toMatchObject({
+    expect(session.taskList.transitionTask(a.id, "running").task.status).toBe("running");
+    expect(session.taskList.transitionTask(a.id, "done", { outcome: "ok" }).task).toMatchObject({
       status: "done",
       outcome: "ok",
     });
-    const b = session.createTask({ title: "B", by: "human" });
-    expect(session.transitionTask(b.id, "cancelled").task.status).toBe("cancelled");
+    const b = session.taskList.createTask({ title: "B", by: "human" });
+    expect(session.taskList.transitionTask(b.id, "cancelled").task.status).toBe("cancelled");
   });
 
   test("the illegal moves are conflicts, and leave the task as it was", () => {
-    const t = session.createTask({ title: "T", by: "agent" });
+    const t = session.taskList.createTask({ title: "T", by: "agent" });
     // open cannot be done or failed without running
-    expect(refusal(() => session.transitionTask(t.id, "done")).status).toBe(409);
-    expect(refusal(() => session.transitionTask(t.id, "failed")).status).toBe(409);
-    session.transitionTask(t.id, "running");
+    expect(refusal(() => session.taskList.transitionTask(t.id, "done")).status).toBe(409);
+    expect(refusal(() => session.taskList.transitionTask(t.id, "failed")).status).toBe(409);
+    session.taskList.transitionTask(t.id, "running");
     // running cannot go back to open
-    expect(refusal(() => session.transitionTask(t.id, "open")).status).toBe(409);
-    session.transitionTask(t.id, "failed", { detail: "no" });
+    expect(refusal(() => session.taskList.transitionTask(t.id, "open")).status).toBe(409);
+    session.taskList.transitionTask(t.id, "failed", { detail: "no" });
     // nothing leaves a terminal status
     for (const to of ["open", "running", "done", "cancelled"] as const)
-      expect(refusal(() => session.transitionTask(t.id, to)).status, to).toBe(409);
-    expect(session.task(t.id)).toMatchObject({ status: "failed", detail: "no" });
+      expect(refusal(() => session.taskList.transitionTask(t.id, to)).status, to).toBe(409);
+    expect(session.taskList.task(t.id)).toMatchObject({ status: "failed", detail: "no" });
   });
 
   test("moving to the status a task is already in is a quiet no-op", () => {
-    const t = session.createTask({ title: "T", by: "agent", status: "running" });
-    expect(session.transitionTask(t.id, "running").changed).toBe(false);
-    session.transitionTask(t.id, "done");
-    const again = session.transitionTask(t.id, "done");
+    const t = session.taskList.createTask({ title: "T", by: "agent", status: "running" });
+    expect(session.taskList.transitionTask(t.id, "running").changed).toBe(false);
+    session.taskList.transitionTask(t.id, "done");
+    const again = session.taskList.transitionTask(t.id, "done");
     expect(again.changed).toBe(false);
   });
 
   test("a task has by, kind, parent and messageId, and updatedAt moves with its status", async () => {
-    const parent = session.createTask({ title: "Manage", by: "agent", status: "running" });
-    const child = session.createTask({
+    const parent = session.taskList.createTask({ title: "Manage", by: "agent", status: "running" });
+    const child = session.taskList.createTask({
       title: "Delegate",
       by: "agent",
       kind: "research",
@@ -120,33 +120,38 @@ describe("the session's transitions", () => {
     });
     expect(child.createdAt).toBe(child.updatedAt);
     await Bun.sleep(5);
-    session.transitionTask(child.id, "running");
-    expect(session.task(child.id).updatedAt > session.task(child.id).createdAt).toBe(true);
+    session.taskList.transitionTask(child.id, "running");
+    expect(
+      session.taskList.task(child.id).updatedAt > session.taskList.task(child.id).createdAt,
+    ).toBe(true);
   });
 
   test("a parent that is not a task is refused, and an empty title too", () => {
     expect(
-      refusal(() => session.createTask({ title: "x", by: "agent", parent: "t-nope" })).status,
+      refusal(() => session.taskList.createTask({ title: "x", by: "agent", parent: "t-nope" }))
+        .status,
     ).toBe(404);
-    expect(refusal(() => session.createTask({ title: "  ", by: "agent" })).status).toBe(400);
+    expect(refusal(() => session.taskList.createTask({ title: "  ", by: "agent" })).status).toBe(
+      400,
+    );
   });
 
   test("only a finished task can be removed", () => {
-    const t = session.createTask({ title: "T", by: "human" });
-    expect(refusal(() => session.removeTask(t.id)).message).toContain("cancel it");
-    session.transitionTask(t.id, "cancelled");
-    expect(session.removeTask(t.id).id).toBe(t.id);
-    const u = session.createTask({ title: "U", by: "human" });
-    const v = session.createTask({ title: "V", by: "human" });
-    session.transitionTask(v.id, "cancelled");
-    expect(session.clearFinishedTasks()).toBe(1);
-    expect(session.tasks().map((x) => x.id)).toEqual([u.id]);
+    const t = session.taskList.createTask({ title: "T", by: "human" });
+    expect(refusal(() => session.taskList.removeTask(t.id)).message).toContain("cancel it");
+    session.taskList.transitionTask(t.id, "cancelled");
+    expect(session.taskList.removeTask(t.id).id).toBe(t.id);
+    const u = session.taskList.createTask({ title: "U", by: "human" });
+    const v = session.taskList.createTask({ title: "V", by: "human" });
+    session.taskList.transitionTask(v.id, "cancelled");
+    expect(session.taskList.clearFinishedTasks()).toBe(1);
+    expect(session.taskList.tasks().map((x) => x.id)).toEqual([u.id]);
   });
 
   test("the list is newest first", () => {
-    const a = session.createTask({ title: "A", by: "human" });
-    const b = session.createTask({ title: "B", by: "human" });
-    expect(session.tasks().map((t) => t.id)).toEqual([b.id, a.id]);
+    const a = session.taskList.createTask({ title: "A", by: "human" });
+    const b = session.taskList.createTask({ title: "B", by: "human" });
+    expect(session.taskList.tasks().map((t) => t.id)).toEqual([b.id, a.id]);
   });
 });
 
@@ -180,7 +185,10 @@ describe("the engine: agent and human tasks", () => {
     // The agent naming what it is doing picks it up.
     engine.setDetail(t.id, "rendering section 1", "agent");
     expect(types()).toEqual(["task.created", "task.started", "task.progress"]);
-    expect(session.task(t.id)).toMatchObject({ status: "running", detail: "rendering section 1" });
+    expect(session.taskList.task(t.id)).toMatchObject({
+      status: "running",
+      detail: "rendering section 1",
+    });
   });
 
   test("finishing a queued task starts it first, so the transitions stay legal", () => {
@@ -188,7 +196,7 @@ describe("the engine: agent and human tasks", () => {
     const t = engine.create({ title: "Quick one", by: "human" });
     engine.finish(t.id, "done", { outcome: "done at once" }, "agent");
     expect(types()).toEqual(["task.created", "task.started", "task.done"]);
-    expect(session.task(t.id).status).toBe("done");
+    expect(session.taskList.task(t.id).status).toBe("done");
   });
 
   test("failing records the reason, says so on the stream and in the chat", () => {
@@ -313,7 +321,7 @@ describe("runners", () => {
     const g = gated();
     const engine = engineWith({ render: g.runner });
     const t = engine.create({ title: "Render intro", by: "daemon", kind: "render" });
-    expect(session.task(t.id).status).toBe("running");
+    expect(session.taskList.task(t.id).status).toBe("running");
     expect(types()).toEqual(["task.created", "task.started"]);
 
     g.calls[0]?.report({ progress: 0.25, detail: "section 1" });
@@ -324,11 +332,11 @@ describe("runners", () => {
     expect(engine.progressOf(t.id)).toBe(0.75);
     // The snapshot's task carries the runtime progress; the stored one never does.
     expect(engine.view()[0]?.progress).toBe(0.75);
-    expect(session.task(t.id)).not.toHaveProperty("progress");
+    expect(session.taskList.task(t.id)).not.toHaveProperty("progress");
 
     g.release(0, { outcome: "rendered 12s" });
     await engine.idle();
-    expect(session.task(t.id)).toMatchObject({ status: "done", outcome: "rendered 12s" });
+    expect(session.taskList.task(t.id)).toMatchObject({ status: "done", outcome: "rendered 12s" });
     expect(types().at(-1)).toBe("task.done");
     // Progress is gone with the task's running state.
     expect(engine.progressOf(t.id)).toBeUndefined();
@@ -348,7 +356,7 @@ describe("runners", () => {
     // A detail rides along in memory; the file did not change on any tick.
     g.calls[0]?.report({ progress: 0.5, detail: "halfway" });
     expect(readFileSync(join(session.dir, "manifest.json"), "utf8")).toBe(before);
-    expect(session.task(t.id).detail).toBe("halfway");
+    expect(session.taskList.task(t.id).detail).toBe("halfway");
     // ...and is written with the status change.
     g.release();
     await engine.idle();
@@ -361,7 +369,7 @@ describe("runners", () => {
     const t = engine.create({ title: "Render", by: "daemon", kind: "render" });
     g.fail(0, "ELEVENLABS_API_KEY is not set");
     await engine.idle();
-    expect(session.task(t.id)).toMatchObject({
+    expect(session.taskList.task(t.id)).toMatchObject({
       status: "failed",
       detail: "ELEVENLABS_API_KEY is not set",
     });
@@ -379,7 +387,7 @@ describe("runners", () => {
     engine.cancel(t.id, "human");
     expect(g.calls[0]?.signal.aborted).toBe(true);
     // Settled at once, before the runner has even returned.
-    expect(session.task(t.id).status).toBe("cancelled");
+    expect(session.taskList.task(t.id).status).toBe("cancelled");
     expect(events.at(-1)).toMatchObject({
       type: "task.cancelled",
       task: t.id,
@@ -388,7 +396,7 @@ describe("runners", () => {
     });
     await engine.idle();
     // The runner resolved (as an aborted one does) and that changed nothing.
-    expect(session.task(t.id).status).toBe("cancelled");
+    expect(session.taskList.task(t.id).status).toBe("cancelled");
     expect(types()).not.toContain("task.done");
     // A late tick from a runner that did not stop cannot resurrect it.
     const n = events.length;
@@ -411,7 +419,7 @@ describe("runners", () => {
     const t = engine.create({ title: "Render", by: "daemon", kind: "render" });
     engine.cancel(t.id, "human");
     await engine.idle();
-    expect(session.task(t.id).status).toBe("cancelled");
+    expect(session.taskList.task(t.id).status).toBe("cancelled");
     expect(types()).not.toContain("task.failed");
   });
 
@@ -421,23 +429,23 @@ describe("runners", () => {
     const first = engine.create({ title: "One", by: "daemon", kind: "render" });
     const second = engine.create({ title: "Two", by: "daemon", kind: "render" });
     const third = engine.create({ title: "Three", by: "daemon", kind: "render" });
-    expect(session.task(first.id).status).toBe("running");
-    expect(session.task(second.id).status).toBe("open");
-    expect(session.task(third.id).status).toBe("open");
+    expect(session.taskList.task(first.id).status).toBe("running");
+    expect(session.taskList.task(second.id).status).toBe("open");
+    expect(session.taskList.task(third.id).status).toBe("open");
     expect(g.calls).toHaveLength(1);
 
     g.release(0);
     await Bun.sleep(0);
-    expect(session.task(first.id).status).toBe("done");
-    expect(session.task(second.id).status).toBe("running");
-    expect(session.task(third.id).status).toBe("open");
+    expect(session.taskList.task(first.id).status).toBe("done");
+    expect(session.taskList.task(second.id).status).toBe("running");
+    expect(session.taskList.task(third.id).status).toBe("open");
     expect(g.calls).toHaveLength(2);
 
     g.release(1);
     await Bun.sleep(0);
     g.release(2);
     await engine.idle();
-    expect(session.tasks().map((t) => t.status)).toEqual(["done", "done", "done"]);
+    expect(session.taskList.tasks().map((t) => t.status)).toEqual(["done", "done", "done"]);
     // Oldest first.
     expect(g.calls.map((c) => c.task)).toEqual([first.id, second.id, third.id]);
   });
@@ -449,11 +457,11 @@ describe("runners", () => {
     const queued = engine.create({ title: "Two", by: "daemon", kind: "render" });
     const last = engine.create({ title: "Three", by: "daemon", kind: "render" });
     engine.cancel(queued.id, "human");
-    expect(session.task(queued.id).status).toBe("cancelled");
+    expect(session.taskList.task(queued.id).status).toBe("cancelled");
     expect(g.calls).toHaveLength(1); // no runner was ever started for it
     g.release(0);
     await Bun.sleep(0);
-    expect(session.task(last.id).status).toBe("running");
+    expect(session.taskList.task(last.id).status).toBe("running");
     expect(g.calls.map((c) => c.task)).not.toContain(queued.id);
     g.release(1);
     await engine.idle();
@@ -465,8 +473,8 @@ describe("runners", () => {
     const engine = engineWith({ render: a.runner, export: b.runner });
     const r = engine.create({ title: "Render", by: "daemon", kind: "render" });
     const e = engine.create({ title: "Export", by: "daemon", kind: "export" });
-    expect(session.task(r.id).status).toBe("running");
-    expect(session.task(e.id).status).toBe("running");
+    expect(session.taskList.task(r.id).status).toBe("running");
+    expect(session.taskList.task(e.id).status).toBe("running");
     a.release();
     b.release();
     await engine.idle();
@@ -506,7 +514,7 @@ describe("runners", () => {
     await engine.idle();
     expect(seen).toHaveLength(1);
     expect((engine as unknown as { inputs: Map<string, unknown> }).inputs.size).toBe(0);
-    expect(session.task(first.id).status).toBe("done");
+    expect(session.taskList.task(first.id).status).toBe("done");
   });
 
   test("a task made without input hands the runner none", async () => {
@@ -530,7 +538,7 @@ describe("runners", () => {
     const agent = engine.create({ title: "Agent's", by: "agent", kind: "render" });
     const human = engine.create({ title: "Human's", by: "human", kind: "render" });
     expect(g.calls).toHaveLength(0);
-    expect([agent, human].map((t) => session.task(t.id).status)).toEqual(["open", "open"]);
+    expect([agent, human].map((t) => session.taskList.task(t.id).status)).toEqual(["open", "open"]);
   });
 
   test("the text a runner sees is the task as it was when it started", async () => {
@@ -555,10 +563,10 @@ describe("runners", () => {
     const queued = engine.create({ title: "Queued", by: "daemon", kind: "render" });
     await engine.abortAll();
     expect(g.calls[0]?.signal.aborted).toBe(true);
-    expect(session.task(t.id).status).toBe("cancelled");
+    expect(session.taskList.task(t.id).status).toBe("cancelled");
     expect(events.find((e) => e.type === "task.cancelled" && e.by === "daemon")).toBeDefined();
     // The queue does not start the next job as the first aborts: it is cancelled too.
-    expect(session.task(queued.id).status).toBe("cancelled");
+    expect(session.taskList.task(queued.id).status).toBe("cancelled");
     expect(g.calls).toHaveLength(1);
   });
 
@@ -596,13 +604,13 @@ describe("a daemon's task is the daemon's", () => {
       expect(e.hint).toContain("only cancel is allowed");
     }
     // Nothing moved: the render is still running, and the queue is still waiting its turn.
-    expect(session.task(running.id).status).toBe("running");
-    expect(session.task(queued.id)).toMatchObject({ status: "open" });
-    expect(session.task(queued.id).detail).toBeUndefined();
+    expect(session.taskList.task(running.id).status).toBe("running");
+    expect(session.taskList.task(queued.id)).toMatchObject({ status: "open" });
+    expect(session.taskList.task(queued.id).detail).toBeUndefined();
     g.release(0);
     await Bun.sleep(0);
-    expect(session.task(running.id).status).toBe("done");
-    expect(session.task(queued.id).status).toBe("running");
+    expect(session.taskList.task(running.id).status).toBe("done");
+    expect(session.taskList.task(queued.id).status).toBe("running");
     g.release(1);
     await engine.idle();
   });
@@ -623,7 +631,7 @@ describe("a daemon's task is the daemon's", () => {
     expect(e.message).toContain('"mystery"');
     expect(e.choices).toEqual(["render"]);
     expect(refusal(() => engine.create({ title: "Kindless", by: "daemon" })).status).toBe(400);
-    expect(session.tasks()).toHaveLength(0);
+    expect(session.taskList.tasks()).toHaveLength(0);
     expect(events).toHaveLength(0);
   });
 
@@ -634,11 +642,11 @@ describe("a daemon's task is the daemon's", () => {
     engine.finish(t.id, "done", { outcome: "ok" }, "agent");
     const n = events.length;
     expect(refusal(() => engine.setDetail(t.id, "rewriting history", "agent")).status).toBe(409);
-    expect(session.task(t.id).detail).toBe("step one");
+    expect(session.taskList.task(t.id).detail).toBe("step one");
     expect(events).toHaveLength(n);
     const c = engine.create({ title: "C", by: "human" });
     engine.cancel(c.id, "human");
     expect(refusal(() => engine.setDetail(c.id, "x", "agent")).status).toBe(409);
-    expect(session.task(c.id).status).toBe("cancelled");
+    expect(session.taskList.task(c.id).status).toBe("cancelled");
   });
 });

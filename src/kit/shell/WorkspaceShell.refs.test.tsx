@@ -65,7 +65,7 @@ beforeEach(async () => {
   // The app's own role, as an app registers it: known, so no advisory.
   daemon = fixtureDaemon({ tmp: join(root, "tmp"), workspace, refRoles: ["guidance"] });
   await daemon.start();
-  daemon.session.addContext(set);
+  daemon.session.contextPart.addContext(set);
 });
 afterEach(async () => {
   await daemon.stop().catch(() => {});
@@ -390,7 +390,7 @@ describe("references added by hand", () => {
   });
 
   test("a list row's Add as reference holds its file", async () => {
-    daemon.session.addContext(loose);
+    daemon.session.contextPart.addContext(loose);
     const m = await mount(<Host />);
     await waitFor(() => client?.connection === "open", "the connection");
     const row = () =>

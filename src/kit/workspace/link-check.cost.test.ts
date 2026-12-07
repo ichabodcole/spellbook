@@ -26,7 +26,7 @@ test("a check walks the context a fixed number of times, and re-reads only what 
   const reads = spyOn(links, "extractLinks");
   try {
     const before = walks.mock.calls.length;
-    const r = s.linkCheck();
+    const r = s.linkCheckPart.linkCheck();
     expect(r.dangling.count).toBe(N);
     expect(r.unsupported.count).toBe(N);
     // One entry: `candidates` lists it once and the index once. Per link would be N and more.
@@ -36,7 +36,7 @@ test("a check walks the context a fixed number of times, and re-reads only what 
 
     // Again after one document changed: only that one is extracted again.
     fs.writeFileSync(join(docs, "many", "doc-7.md"), "# Doc 7, now with no links at all\n");
-    const again = s.linkCheck();
+    const again = s.linkCheckPart.linkCheck();
     expect(again.dangling.count).toBe(N - 1);
     expect(reads.mock.calls.length).toBe(N + 1);
   } finally {

@@ -141,7 +141,7 @@ const banner = () => q("[data-slot=file-gone]");
  * sized for a parallel run rather than testDom's 2 s default.
  */
 const GONE_MS = 10_000;
-const doc = () => daemon.session.doc("story");
+const doc = () => daemon.session.views.doc("story");
 
 /** Open the story and type into it, so it has an unsaved edit when the file goes. */
 async function openEdited() {

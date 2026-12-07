@@ -80,7 +80,7 @@ beforeEach(async () => {
   // The seeded folder is the session's workspace folder; the set inside it is added below.
   daemon = fixtureDaemon({ tmp: join(root, "tmp"), workspace: docs });
   await daemon.start();
-  daemon.session.addContext(set);
+  daemon.session.contextPart.addContext(set);
 });
 afterEach(async () => {
   await daemon.stop().catch(() => {});

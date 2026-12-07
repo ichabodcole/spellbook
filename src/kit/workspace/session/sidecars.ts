@@ -4,8 +4,8 @@
  * viewer shows of it (`imageDescription`, `withDescription`), and the sidecar
  * file a rename, move or Trash carries (`sidecarFileOf`). Tier 2 of the
  * session parts (docs/architecture/workspace-session.md); it takes the core
- * and `places`, and the facade's `activeText` (the documents', tier 3) as a
- * hook. It writes nothing.
+ * and `places`, and the documents' `activeText` (tier 3), which the session
+ * hands it as a hook. It writes nothing.
  */
 
 import { readFileSync } from "node:fs";

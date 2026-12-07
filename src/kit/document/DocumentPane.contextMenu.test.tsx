@@ -102,7 +102,7 @@ beforeEach(async () => {
   });
   daemon = fixtureDaemon({ tmp: join(root, "tmp"), workspace: join(root, "docs") });
   await daemon.start();
-  daemon.session.addContext(set);
+  daemon.session.contextPart.addContext(set);
 });
 afterEach(async () => {
   await cleanup();
@@ -397,8 +397,8 @@ describe("in the rendered view alone", () => {
         "the link written",
       );
       const slug = client?.state?.openDoc ?? "";
-      const d = daemon.session.doc(slug);
-      expect(daemon.session.readVersion(slug, d.active).text).toBe(
+      const d = daemon.session.views.doc(slug);
+      expect(daemon.session.documents.readVersion(slug, d.active).text).toBe(
         "# A\n\nsee the bakery [over there](./part/b.md)here\n",
       );
     } finally {
@@ -529,8 +529,8 @@ describe("away from the selection", () => {
         "the link written",
       );
       const slug = client?.state?.openDoc ?? "";
-      const d = daemon.session.doc(slug);
-      expect(daemon.session.readVersion(slug, d.active).text).toBe(
+      const d = daemon.session.views.doc(slug);
+      expect(daemon.session.documents.readVersion(slug, d.active).text).toBe(
         "# A\n\nsee the bakery [over there](./part/b.md)here\n",
       );
     } finally {
@@ -579,8 +579,8 @@ describe("away from the selection", () => {
           "the link written",
         );
         const slug = client?.state?.openDoc ?? "";
-        const d = daemon.session.doc(slug);
-        expect(daemon.session.readVersion(slug, d.active).text).toBe(
+        const d = daemon.session.views.doc(slug);
+        expect(daemon.session.documents.readVersion(slug, d.active).text).toBe(
           "# A\n\nsee the bakery here[over there](./part/b.md)\n",
         );
       } finally {
@@ -799,7 +799,7 @@ describe("round two, rendered", () => {
 describe("in a CRLF file, the menu's offsets stay in the daemon's count", () => {
   const daemonText = () => {
     const slug = client?.state?.openDoc ?? "";
-    return daemon.session.readVersion(slug, daemon.session.doc(slug).active).text;
+    return daemon.session.documents.readVersion(slug, daemon.session.views.doc(slug).active).text;
   };
 
   test("Insert a link at a caret after a CRLF line lands at the caret", async () => {

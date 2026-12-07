@@ -221,7 +221,7 @@ const click = async (el: Element | null) => {
 const editorText = () => q(".cm-content")?.textContent ?? "";
 const viewOf = () => EditorView.findFromDOM(q(".cm-editor") as HTMLElement) as EditorView;
 const versionFile = (n: number) => join(daemon.dir, "docs", "story", `v${n}.md`);
-const active = () => daemon.session.doc("story").active;
+const active = () => daemon.session.views.doc("story").active;
 
 async function openStory(
   slots?: DocumentPaneSlots,
@@ -281,7 +281,9 @@ describe("the document pane with no slots filled", () => {
     await typeInto(q("#version-label") as HTMLInputElement, "a second try");
     await click(button("Make v2 and edit it"));
     await waitFor(() => active() === 2, "v2 made and active");
-    expect(daemon.session.doc("story").versions.find((v) => v.n === 2)?.label).toBe("a second try");
+    expect(daemon.session.views.doc("story").versions.find((v) => v.n === 2)?.label).toBe(
+      "a second try",
+    );
     await waitFor(() => announced.includes("Now editing v2 · a second try"), "the announcement");
     await waitFor(() => q('button[aria-label^="Version 2"]') !== null, "the menu on v2");
 
@@ -298,7 +300,7 @@ describe("the document pane with no slots filled", () => {
     await openStory();
     const made = await cmd({ op: "version.new", doc: "story", label: "other" });
     writeFileSync(made.path as string, "First line, changed.\n\nSecond line.\n");
-    await waitFor(() => daemon.session.doc("story").versions.length === 2, "v2 made");
+    await waitFor(() => daemon.session.views.doc("story").versions.length === 2, "v2 made");
     await openVersionMenu();
     await click(button("Compare"));
     await waitFor(
@@ -318,7 +320,7 @@ describe("the document pane with no slots filled", () => {
   test("deleting a version asks first, with only the pane's own warning", async () => {
     await openStory();
     await cmd({ op: "version.new", doc: "story" });
-    await waitFor(() => daemon.session.doc("story").versions.length === 2, "v2 made");
+    await waitFor(() => daemon.session.views.doc("story").versions.length === 2, "v2 made");
     await openVersionMenu();
     await click(q('button[aria-label="Delete v2"]'));
     await waitFor(() => q('[data-slot="confirm-dialog"]') !== null, "the confirm");
@@ -328,7 +330,7 @@ describe("the document pane with no slots filled", () => {
       (b) => b.textContent === "Delete",
     );
     await click(confirm ?? null);
-    await waitFor(() => daemon.session.doc("story").versions.length === 1, "v2 deleted");
+    await waitFor(() => daemon.session.views.doc("story").versions.length === 1, "v2 deleted");
   });
 });
 
@@ -339,7 +341,7 @@ describe("compare, then another document", () => {
     for (const label of ["two", "three"]) {
       await cmd({ op: "version.new", doc: "story", label });
     }
-    await waitFor(() => daemon.session.doc("story").versions.length === 3, "v2 and v3 made");
+    await waitFor(() => daemon.session.views.doc("story").versions.length === 3, "v2 and v3 made");
     await cmd({ op: "activate", doc: "story", version: 1 });
     await waitFor(() => active() === 1, "v1 active");
     await click(q('button[aria-label="Compare with another version"]'));
@@ -500,7 +502,7 @@ describe("the pane's slots", () => {
     expect(span.querySelector("[data-widget]")?.textContent).toBe("wave");
 
     await cmd({ op: "version.new", doc: "story" });
-    await waitFor(() => daemon.session.doc("story").versions.length === 2, "v2 made");
+    await waitFor(() => daemon.session.views.doc("story").versions.length === 2, "v2 made");
     await openVersionMenu();
     await click(q('button[aria-label="Delete v2"]'));
     await waitFor(() => q('[data-slot="confirm-dialog"]') !== null, "the confirm");
@@ -1029,7 +1031,7 @@ describe("reader mode, rendered with both columns out of the way", () => {
     await writeUntilSeen(
       "the change on disk",
       () => writeFileSync(story, "Changed outside.\n"),
-      () => daemon.session.doc("story").outsideChanged,
+      () => daemon.session.views.doc("story").outsideChanged,
     );
     await waitFor(
       () => document.body.textContent?.includes("Changed on disk") === true,
@@ -1056,7 +1058,7 @@ describe("reader mode, rendered with both columns out of the way", () => {
     await openStory();
     const made = await cmd({ op: "version.new", doc: "story", label: "other" });
     writeFileSync(made.path as string, "First line, changed.\n\nSecond line.\n");
-    await waitFor(() => daemon.session.doc("story").versions.length === 2, "v2 made");
+    await waitFor(() => daemon.session.views.doc("story").versions.length === 2, "v2 made");
     await openVersionMenu();
     await click(button("Compare"));
     await waitFor(
@@ -1128,7 +1130,7 @@ describe("reader mode, rendered with both columns out of the way", () => {
       await writeUntilSeen(
         "the outside change",
         () => writeFileSync(story, "Changed outside.\n"),
-        () => daemon.session.doc("story").outsideChanged,
+        () => daemon.session.views.doc("story").outsideChanged,
       );
       await waitFor(() => doc()?.outsideChanged === true, "the outside change");
       expect(off(compareButton())).toBe(false);
@@ -1140,7 +1142,7 @@ describe("reader mode, rendered with both columns out of the way", () => {
       await writeUntilSeen(
         "the outside change",
         () => writeFileSync(story, "Changed outside.\n"),
-        () => daemon.session.doc("story").outsideChanged,
+        () => daemon.session.views.doc("story").outsideChanged,
       );
       await waitFor(() => doc()?.outsideChanged === true, "the outside change");
       await click(compareButton());
@@ -1148,14 +1150,14 @@ describe("reader mode, rendered with both columns out of the way", () => {
         () => document.body.textContent?.includes("Changed outside.") === true,
         "the comparison with the first outside text",
       );
-      const first = daemon.session.doc("story").outsideHash;
+      const first = daemon.session.views.doc("story").outsideHash;
       expect(first).toBeDefined();
       // A second outside change while the banner is up: the newer text is asked
       // about, and the comparison follows it without the human asking again.
       await writeUntilSeen(
         "the second outside change",
         () => writeFileSync(story, "Changed outside again.\n"),
-        () => daemon.session.doc("story").outsideHash !== first,
+        () => daemon.session.views.doc("story").outsideHash !== first,
       );
       await waitFor(
         () => document.body.textContent?.includes("Changed outside again.") === true,

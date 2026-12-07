@@ -171,7 +171,7 @@ describe("a restored session's old workspace, for an app with no home workspace"
     // Saved as a home app saves it: `opened` is its workspace.
     writeFileSync(join(opened, "kept.md"), "# Kept\n");
     const old = WorkspaceSession.create(fixtureSessionsRoot(), fixtureApp, undefined, opened);
-    old.addContext(join(docs, "set"));
+    old.contextPart.addContext(join(docs, "set"));
     daemon = fixtureDaemon({
       app: { ...fixtureApp, homeWorkspace: false, locationHint: HINT },
       restore: old.id,

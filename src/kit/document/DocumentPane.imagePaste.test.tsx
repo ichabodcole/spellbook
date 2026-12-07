@@ -95,7 +95,7 @@ beforeEach(async () => {
     imageArrivalMs: 30,
   });
   await daemon.start();
-  daemon.session.addContext(set);
+  daemon.session.contextPart.addContext(set);
 });
 afterEach(async () => {
   await cleanup();

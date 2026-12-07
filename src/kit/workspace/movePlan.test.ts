@@ -35,7 +35,7 @@ const at = (rel: string) => join(set, rel);
 const write = (rel: string, text: string) => writeFileSync(at(rel), text);
 const session = () => {
   const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, root);
-  s.addContext(set);
+  s.contextPart.addContext(set);
   return s;
 };
 
@@ -85,9 +85,9 @@ const refusal = (f: () => unknown): SessionError => {
 /** The plan, then the move: the plan's links and edges must be the move's. */
 function planThenMove(path: string, into: string, s: WorkspaceSession = session()) {
   const before = snapshot();
-  const plan = s.movePlan(path, into);
+  const plan = s.movePlanPart.movePlan(path, into);
   expect(snapshot()).toEqual(before);
-  const moved = s.move(path, into, { links: true });
+  const moved = s.structure.move(path, into, { links: true });
   expect(plan.to).toBe(moved.path);
   expect(plan.links).toEqual(moved.links ?? []);
   expect(plan.wiki).toEqual(moved.wiki ?? []);
@@ -97,7 +97,7 @@ function planThenMove(path: string, into: string, s: WorkspaceSession = session(
 
 const withSlot = () => {
   const s = session();
-  s.setLinkSlot(wikiSlot);
+  s.readIndex.setLinkSlot(wikiSlot);
   return s;
 };
 
@@ -204,11 +204,11 @@ describe("movePlan: the move's links, found before the move", () => {
     write("people/keeper.md", "[Glade](/places/glade.md) and [far](../../other/x.md)\n");
     writeFileSync(join(other, "x.md"), "# X\n");
     const s = session();
-    s.addContext(other);
+    s.contextPart.addContext(other);
     const before = snapshot();
-    const plan = s.movePlan(at("people"), other);
+    const plan = s.movePlanPart.movePlan(at("people"), other);
     expect(snapshot()).toEqual(before);
-    const moved = s.move(at("people"), other, { links: true });
+    const moved = s.structure.move(at("people"), other, { links: true });
     expect(plan.links).toEqual(moved.links ?? []);
     // Its root went with it: the link from the old root is broken, the one
     // out of the set by a relative path still lands.
@@ -225,16 +225,16 @@ describe("movePlan: the move's links, found before the move", () => {
       write("y.md", "# The world's Y\n");
       const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, root);
       if (order === "the set moved first") {
-        s.addContext(other);
-        s.addContext(set);
+        s.contextPart.addContext(other);
+        s.contextPart.addContext(set);
       } else {
-        s.addContext(set);
-        s.addContext(other);
+        s.contextPart.addContext(set);
+        s.contextPart.addContext(other);
       }
       const before = snapshot();
-      const plan = s.movePlan(other, at("places"));
+      const plan = s.movePlanPart.movePlan(other, at("places"));
       expect(snapshot()).toEqual(before);
-      const moved = s.move(other, at("places"), { links: true });
+      const moved = s.structure.move(other, at("places"), { links: true });
       expect(plan.links).toEqual(moved.links ?? []);
       expect(plan.wiki).toEqual(moved.wiki ?? []);
     });
@@ -251,12 +251,12 @@ describe("movePlan: the move's links, found before the move", () => {
     writeFileSync(join(other, "y.md"), "# Y\n");
     write("places/glade.md", "# Glade\n");
     const s = WorkspaceSession.create(join(root, "sessions"), testApp, undefined, ws);
-    s.addContext(set);
-    s.addContext(other);
+    s.contextPart.addContext(set);
+    s.contextPart.addContext(other);
     const before = snapshot();
-    const plan = s.movePlan(other, ws);
+    const plan = s.movePlanPart.movePlan(other, ws);
     expect(snapshot()).toEqual(before);
-    const moved = s.move(other, ws, { links: true });
+    const moved = s.structure.move(other, ws, { links: true });
     expect(plan.links).toEqual(moved.links ?? []);
     // `/y.md` still lands from the set's root, wherever it is; the relative
     // link out of the set does not.
@@ -301,7 +301,7 @@ describe("movePlan: the move's links, found before the move", () => {
     write("places/glade.md", "# Glade\n");
     write("people/keeper.md", "[Glade](/places/glade.md) and [me](/keeper.md)\n");
     const s = session();
-    s.addContext(join(root, "solo.md"));
+    s.contextPart.addContext(join(root, "solo.md"));
     const { plan, moved } = planThenMove(at("people"), root, s);
     expect(s.context.some((e) => e.root === moved.path && e.membership === "mirrored")).toBe(true);
     expect(plan.links.flatMap((d) => d.fixes.map((f) => [f.from, f.to]))).toEqual([
@@ -314,7 +314,7 @@ describe("movePlan: the move's links, found before the move", () => {
     write("b.md", "# B\n");
     mkdirSync(at("sub"));
     const s = withSlot();
-    const before = s.linkCheck().edges?.count;
+    const before = s.linkCheckPart.linkCheck().edges?.count;
     const { plan, moved } = planThenMove(at("b.md"), at("sub"), s);
     expect(plan.edges).toEqual([
       { kind: "related", source: at("a.md"), key: "related", raw: "./b.md" },
@@ -323,7 +323,7 @@ describe("movePlan: the move's links, found before the move", () => {
     expect(plan.links).toEqual([]);
     expect(plan.checked).toBe(1);
     expect(readFileSync(at("a.md"), "utf8")).toContain("related: ./b.md");
-    expect(s.linkCheck().edges?.count).toBe((before ?? 0) + 1);
+    expect(s.linkCheckPart.linkCheck().edges?.count).toBe((before ?? 0) + 1);
   });
 
   test("an app edge written in the moved document, and one that still lands, each as the move finds it", () => {
@@ -343,8 +343,8 @@ describe("movePlan: the move's links, found before the move", () => {
     write("b.md", "# B\n");
     mkdirSync(at("sub"));
     const s = session();
-    expect(s.movePlan(at("b.md"), at("sub")).edges).toEqual([]);
-    expect("edges" in s.move(at("b.md"), at("sub"), { links: true })).toBe(false);
+    expect(s.movePlanPart.movePlan(at("b.md"), at("sub")).edges).toEqual([]);
+    expect("edges" in s.structure.move(at("b.md"), at("sub"), { links: true })).toBe(false);
   });
 
   test("it refuses exactly what a move refuses, with the same status", () => {
@@ -360,8 +360,8 @@ describe("movePlan: the move's links, found before the move", () => {
       [at("places/glade.md"), at("people")], // a file of that name is there
     ];
     for (const [path, into] of cases) {
-      const planned = refusal(() => s.movePlan(path, into));
-      const moved = refusal(() => s.move(path, into));
+      const planned = refusal(() => s.movePlanPart.movePlan(path, into));
+      const moved = refusal(() => s.structure.move(path, into));
       expect([planned.status, planned.message]).toEqual([moved.status, moved.message]);
     }
     expect(existsSync(at("places/glade.md"))).toBe(true);
@@ -372,30 +372,30 @@ describe("forgetDoc: the answer to a document whose file is gone", () => {
   test("forgets a document whose file is gone, and says how many versions go with it", () => {
     write("solo.md", "# Solo\n");
     const s = session();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     rmSync(at("solo.md"));
-    const f = s.forgetDoc(slug);
+    const f = s.reconcile.forgetDoc(slug);
     expect(f).toMatchObject({ slug, name: "solo.md", original: at("solo.md"), versions: 1 });
-    expect(s.view().docs.map((d) => d.slug)).not.toContain(slug);
+    expect(s.views.view().docs.map((d) => d.slug)).not.toContain(slug);
   });
 
   test("refused while the file exists: the record and its history stay", () => {
     write("solo.md", "# Solo\n");
     const s = session();
-    const { slug } = s.openPath(at("solo.md"));
-    const e = refusal(() => s.forgetDoc(slug));
+    const { slug } = s.documents.openPath(at("solo.md"));
+    const e = refusal(() => s.reconcile.forgetDoc(slug));
     expect(e.status).toBe(409);
     expect(e.message).toContain("is still on disk");
-    expect(s.view().docs.map((d) => d.slug)).toContain(slug);
+    expect(s.views.view().docs.map((d) => d.slug)).toContain(slug);
   });
 
   test("the version files are left: nothing reads them, and nobody asked", () => {
     write("solo.md", "# Solo\n");
     const s = session();
-    const { slug } = s.openPath(at("solo.md"));
-    const v1 = s.doc(slug).versions[0]?.path as string;
+    const { slug } = s.documents.openPath(at("solo.md"));
+    const v1 = s.views.doc(slug).versions[0]?.path as string;
     rmSync(at("solo.md"));
-    s.forgetDoc(slug);
+    s.reconcile.forgetDoc(slug);
     expect(existsSync(v1)).toBe(true);
   });
 
@@ -403,38 +403,40 @@ describe("forgetDoc: the answer to a document whose file is gone", () => {
     write("sibling.md", "# Sibling\n");
     write("solo.md", "# Solo\n");
     const s = session();
-    s.openPath(at("sibling.md"));
-    const { slug } = s.openPath(at("solo.md"));
+    s.documents.openPath(at("sibling.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     expect(s.openDocSlug).toBe(slug);
     rmSync(at("solo.md"));
-    s.forgetDoc(slug);
+    s.reconcile.forgetDoc(slug);
     const open = s.openDocSlug;
     expect(open).not.toBe(slug);
-    expect(s.view().docs.some((d) => d.slug === open)).toBe(true);
+    expect(s.views.view().docs.some((d) => d.slug === open)).toBe(true);
   });
 
   test("the forgetting is kept: a session restored from disk no longer has the document", () => {
     write("solo.md", "# Solo\n");
     const s = session();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     rmSync(at("solo.md"));
-    s.forgetDoc(slug);
+    s.reconcile.forgetDoc(slug);
     const back = WorkspaceSession.restore(join(root, "sessions"), testApp, s.id);
-    expect(back.view().docs.map((d) => d.slug)).not.toContain(slug);
+    expect(back.views.view().docs.map((d) => d.slug)).not.toContain(slug);
   });
 
   test("an unknown document is a refusal", () => {
     const s = session();
-    expect(refusal(() => s.forgetDoc("nothing-like-this")).message).toContain("no document");
+    expect(refusal(() => s.reconcile.forgetDoc("nothing-like-this")).message).toContain(
+      "no document",
+    );
   });
 
   test("the slug is free again: the next file of that name takes it", () => {
     write("solo.md", "# Solo\n");
     const s = session();
-    const { slug } = s.openPath(at("solo.md"));
+    const { slug } = s.documents.openPath(at("solo.md"));
     rmSync(at("solo.md"));
-    s.forgetDoc(slug);
+    s.reconcile.forgetDoc(slug);
     write("solo.md", "# Solo again\n");
-    expect(s.openPath(at("solo.md")).slug).toBe(slug);
+    expect(s.documents.openPath(at("solo.md")).slug).toBe(slug);
   });
 });

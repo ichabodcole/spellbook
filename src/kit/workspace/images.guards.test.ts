@@ -207,7 +207,9 @@ describe("Close", () => {
     s.send({ op: "image.close" });
     await waitUntil("the document again", () => s.state.openDoc === "story");
     expect(s.state.openImage).toBeNull();
-    expect(daemon?.session.readVersion("story", 1).text).toBe("# Story\n\nUnsaved words.\n");
+    expect(daemon?.session.documents.readVersion("story", 1).text).toBe(
+      "# Story\n\nUnsaved words.\n",
+    );
   });
 
   test("with no document under it, or one closed meanwhile, leaves nothing open", async () => {

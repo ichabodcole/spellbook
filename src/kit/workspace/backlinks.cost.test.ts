@@ -27,7 +27,7 @@ test("the context's documents are listed a fixed number of times per answer, not
   const walks = spyOn(tree, "docPaths");
   try {
     const before = walks.mock.calls.length;
-    const r = s.backlinks(join(docs, "hub", "hub.md"));
+    const r = s.linkReports.backlinks(join(docs, "hub", "hub.md"));
     expect(r.count).toBe(N);
     // One entry here: `candidates` lists it once and the index once. Before the
     // fix this was one walk per resolved link, N and more.

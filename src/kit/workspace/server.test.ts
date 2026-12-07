@@ -235,11 +235,11 @@ describe("the daemon's surface", () => {
 
   test("the app's appState is part of the snapshot, built from its slot", async () => {
     const { s, d } = await start({
-      appState: (ctx) => ({ renders: ctx.session.appSlot.renders }),
+      appState: (ctx) => ({ renders: ctx.session.workspacePart.appSlot.renders }),
     });
     await s.waitFor((m) => m.op === "state");
     expect(s.state.appState).toEqual({ renders: [] });
-    d.session.updateApp((slot) => {
+    d.session.workspacePart.updateApp((slot) => {
       slot.renders = [{ id: "r1" }];
     });
     d.context.broadcast();
@@ -897,13 +897,13 @@ describe("restore", () => {
       (await import("./fixtures/app")).fixtureApp,
       id,
     );
-    const render = s.createTask({
+    const render = s.taskList.createTask({
       title: "Render one",
       by: "daemon",
       kind: "demo",
       status: "running",
     });
-    const agent = s.createTask({ title: "Tighten", by: "agent", status: "running" });
+    const agent = s.taskList.createTask({ title: "Tighten", by: "agent", status: "running" });
     expect(existsSync(dir)).toBe(true);
 
     const { t, s: surf } = await start({ restore: id });
@@ -1520,7 +1520,7 @@ describe("the app's own verbs and events", () => {
       expect(r.status, body).toBe(400);
       expect(((await r.json()) as { error: string }).error).toContain("JSON object");
     }
-    const before = d.session.messages().length;
+    const before = d.session.chats.messages().length;
     const cases: [Record<string, unknown> & { op: string }, RegExp][] = [
       [{ op: "say" }, /say: text must be non-empty text/],
       [{ op: "say", text: { x: 1 } }, /say: text must be non-empty text/],
@@ -1545,7 +1545,7 @@ describe("the app's own verbs and events", () => {
       expect(String(r.body.error), JSON.stringify(body)).toMatch(said);
     }
     // Nothing reached the conversation, and nothing was revealed.
-    expect(d.session.messages().length).toBe(before);
+    expect(d.session.chats.messages().length).toBe(before);
     expect(revealed).toEqual([]);
     // An optional field may be left out or null, and a good say still goes.
     expect((await cmd(base, { op: "say", text: "fine", about: null })).status).toBe(200);
@@ -1794,7 +1794,7 @@ describe("guards the review asked for", () => {
     expect(() => d.context.tasks.create({ title: "x", by: "daemon", kind: "mystery" })).toThrow(
       /"mystery"/,
     );
-    expect(d.session.tasks()).toHaveLength(0);
+    expect(d.session.taskList.tasks()).toHaveLength(0);
   });
 
   test("an unknown WebSocket op is answered with an error frame naming it and the ops there are", async () => {
@@ -1828,7 +1828,7 @@ describe("guards the review asked for", () => {
       hooks: {
         beforeVersionDelete: async (doc, version, ctx) => {
           // The hook is handed the running daemon's context, so an app reads the session from it.
-          expect(typeof ctx.session.appSlot).toBe("object");
+          expect(typeof ctx.session.workspacePart.appSlot).toBe("object");
           asked.push([doc, version]);
           return version === 2
             ? { allow: false, reason: "v2 has 1 render: its audio would go too" }
@@ -1876,7 +1876,9 @@ describe("guards the review asked for", () => {
         },
         afterVersionDelete: async (doc, version, ctx, call) => {
           // The version is already out of the session when the hook runs.
-          expect(ctx.session.findDoc(doc)?.versions.some((v) => v.n === version)).toBe(false);
+          expect(ctx.session.documents.findDoc(doc)?.versions.some((v) => v.n === version)).toBe(
+            false,
+          );
           after.push(`${doc}${version}:${call.by}`);
         },
       },
@@ -1961,7 +1963,9 @@ describe("guards the review asked for", () => {
     const { s } = await start({
       attentionMs: 60_000,
       appState: (ctx) => {
-        const path = ctx.session.findDoc("a") ? ctx.session.activePath("a") : null;
+        const path = ctx.session.documents.findDoc("a")
+          ? ctx.session.documents.activePath("a")
+          : null;
         return { head: path ? readFileSync(path, "utf8").split("\n")[0] : null };
       },
     });
@@ -2418,7 +2422,7 @@ describe("the workspace", () => {
       "old2",
       ws,
     );
-    old.addContext(join(docs, "set"));
+    old.contextPart.addContext(join(docs, "set"));
     const file = join(old.dir, "manifest.json");
     const m = JSON.parse(readFileSync(file, "utf8"));
     m.workspace = inSet("part");

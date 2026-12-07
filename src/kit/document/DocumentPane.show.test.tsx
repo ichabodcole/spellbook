@@ -142,7 +142,7 @@ async function openStory(mode?: ViewMode) {
   await waitFor(() => daemon.session.openDocSlug === "story", "the story open");
   const made = await cmd({ op: "version.new", doc: "story" });
   writeFileSync(made.path as string, TEXT.replace("the lantern is lit", "the lantern is out"));
-  await waitFor(() => daemon.session.doc("story").versions.length === 2, "v2 made");
+  await waitFor(() => daemon.session.views.doc("story").versions.length === 2, "v2 made");
   await settle();
 }
 
@@ -190,7 +190,7 @@ describe("the agent's show in the pane", () => {
     expect(composer.value).toBe("I was saying something");
     await settle(() => new Promise((r) => setTimeout(r, 400)));
     expect(view?.state.doc.toString()).toBe(TEXT);
-    expect(daemon.session.doc("story").dirty).toBe(false);
+    expect(daemon.session.views.doc("story").dirty).toBe(false);
     expect(readFileSync(story, "utf8")).toBe(TEXT);
     composer.remove();
   });

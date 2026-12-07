@@ -394,10 +394,10 @@ describe("a loose image's lifecycle", () => {
     const thumbs = join(d.session.dir, "thumbs");
     expect((await thumb(base, path)).status).toBe(200);
     expect(readdirSync(thumbs)).toHaveLength(1);
-    expect(d.session.imageStamps().size).toBe(1);
+    expect(d.session.media.imageStamps().size).toBe(1);
     s.send({ op: "context.remove", id: listedAt(s, path)?.id ?? "" });
     await waitUntil("pruned", () => readdirSync(thumbs).length === 0);
-    expect(d.session.imageStamps().size).toBe(0);
+    expect(d.session.media.imageStamps().size).toBe(0);
   });
 
   test("an in-place edit of a loose image is seen by its folder's watch, and the old thumbnail goes", async () => {

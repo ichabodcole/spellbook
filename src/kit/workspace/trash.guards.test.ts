@@ -19,13 +19,15 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 describe("what the Trash may not take", () => {
   test("a folder that is also a set of its own, or holds one, is refused", () => {
     const s = inContext(join(root, "sessions"), docs);
-    s.addContext(join(docs, "set", "part"));
-    expect(refusal(() => s.trashPreview(join(docs, "set", "part"))).message).toContain(
+    s.contextPart.addContext(join(docs, "set", "part"));
+    expect(refusal(() => s.trash.trashPreview(join(docs, "set", "part"))).message).toContain(
       "holds the set part",
     );
-    expect(refusal(() => s.trashPreview(join(docs, "set"))).message).toContain("holds the set");
+    expect(refusal(() => s.trash.trashPreview(join(docs, "set"))).message).toContain(
+      "holds the set",
+    );
     // A document in the nested set is still fine.
-    expect(s.trashPreview(join(docs, "set", "part", "b.md")).files).toBe(1);
+    expect(s.trash.trashPreview(join(docs, "set", "part", "b.md")).files).toBe(1);
   });
 
   test("a path through a linked folder that leads outside the set is refused", () => {
@@ -37,7 +39,7 @@ describe("what the Trash may not take", () => {
     // A scan never enters a linked folder, so nothing under one is shown: refused.
     symlinkSync(outside, home);
     const s = inContext(join(root, "sessions"), docs);
-    expect(refusal(() => s.trashPreview(precious)).message).toContain("is not shown");
+    expect(refusal(() => s.trash.trashPreview(precious)).message).toContain("is not shown");
     // A real folder, shown, then swapped for a link before a rescan: the
     // Trash's own check still finds where it leads.
     rmSync(home);
@@ -46,7 +48,7 @@ describe("what the Trash may not take", () => {
     const t = inContext(join(root, "sessions"), docs);
     rmSync(home, { recursive: true });
     symlinkSync(outside, home);
-    expect(refusal(() => t.trashPreview(precious)).message).toContain("outside");
+    expect(refusal(() => t.trash.trashPreview(precious)).message).toContain("outside");
   });
 
   test("the link itself may go, and says it is a link", () => {
@@ -55,7 +57,7 @@ describe("what the Trash may not take", () => {
     writeFileSync(join(outside, "precious.md"), "# Not the set's\n");
     symlinkSync(outside, join(docs, "set", "home"));
     const s = inContext(join(root, "sessions"), docs);
-    const p = s.trashPreview(join(docs, "set", "home"));
+    const p = s.trash.trashPreview(join(docs, "set", "home"));
     expect(p).toMatchObject({ link: true, dir: false, files: 1, folders: 0 });
   });
 
@@ -69,10 +71,10 @@ describe("what the Trash may not take", () => {
     m.workspace = join(docs, "set", "part");
     writeFileSync(file, JSON.stringify(m));
     const s = WorkspaceSession.restore(sessions, testApp, made.id);
-    expect(refusal(() => s.trashPreview(join(docs, "set", "part"))).message).toContain(
+    expect(refusal(() => s.trash.trashPreview(join(docs, "set", "part"))).message).toContain(
       "the workspace folder",
     );
-    expect(refusal(() => s.trashPreview(join(docs, "set"))).message).toContain(
+    expect(refusal(() => s.trash.trashPreview(join(docs, "set"))).message).toContain(
       "the workspace folder",
     );
   });
@@ -83,7 +85,7 @@ describe("what the Trash may not take", () => {
     // The workspace outside the set: its own imported/ folder would be inside it.
     const made = WorkspaceSession.create(sessions, testApp, undefined, root);
     // `add` refuses a set that shows the sessions (the one set guard)...
-    expect(refusal(() => made.addContext(docs)).message).toContain(
+    expect(refusal(() => made.contextPart.addContext(docs)).message).toContain(
       "holds the sessions' own folders",
     );
     // ...so the set comes in the way an old manifest brings it: the trash's
@@ -100,10 +102,10 @@ describe("what the Trash may not take", () => {
     writeFileSync(file, JSON.stringify(m));
     const s = WorkspaceSession.restore(sessions, testApp, made.id);
     expect(s.context.map((e) => e.root)).toEqual([docs]);
-    expect(refusal(() => s.trashPreview(sessions)).message).toMatch(/session/);
+    expect(refusal(() => s.trash.trashPreview(sessions)).message).toMatch(/session/);
     // The restore narrows the set (kit-legacy-sets-show-sessions), so the
     // session's folder is not even shown now; refused either way.
-    expect(refusal(() => s.trashPreview(join(sessions, made.id))).message).toMatch(
+    expect(refusal(() => s.trash.trashPreview(join(sessions, made.id))).message).toMatch(
       /among the sessions' own folders|is not shown in this session's context/,
     );
   });
@@ -113,16 +115,16 @@ describe("a gone document answers no link", () => {
   const linking = () => {
     writeFileSync(join(docs, "set", "a.md"), "# A\n\nSee [B](./part/b.md).\n");
     const s = inContext(join(root, "sessions"), docs);
-    s.openPath(join(docs, "set", "part", "b.md"));
+    s.documents.openPath(join(docs, "set", "part", "b.md"));
     return s;
   };
 
   test("a trashed link target makes the link dangle", () => {
     const s = linking();
-    expect(s.linkCheck().dangling.count).toBe(0);
+    expect(s.linkCheckPart.linkCheck().dangling.count).toBe(0);
     rmSync(join(docs, "set", "part", "b.md"));
-    s.trashed(join(docs, "set", "part", "b.md"));
-    const d = s.linkCheck().dangling;
+    s.trash.trashed(join(docs, "set", "part", "b.md"));
+    const d = s.linkCheckPart.linkCheck().dangling;
     expect(d.count).toBe(1);
     expect(d.links[0]?.raw).toBe("./part/b.md");
   });
@@ -130,7 +132,7 @@ describe("a gone document answers no link", () => {
   test("so does one deleted outside the app", () => {
     const s = linking();
     rmSync(join(docs, "set", "part", "b.md"));
-    s.originalsUnder(join(docs, "set", "part", "b.md"));
-    expect(s.linkCheck().dangling.count).toBe(1);
+    s.reconcile.originalsUnder(join(docs, "set", "part", "b.md"));
+    expect(s.linkCheckPart.linkCheck().dangling.count).toBe(1);
   });
 });

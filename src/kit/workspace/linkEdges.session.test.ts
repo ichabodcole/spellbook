@@ -45,27 +45,37 @@ const at = (rel: string) => join(world, rel);
 
 describe("without the slot, nothing changes", () => {
   test("the answers carry no edge fields at all", () => {
-    const g = s.linkGraph();
+    const g = s.linkReports.linkGraph();
     expect("edgeKinds" in g).toBe(false);
     expect(g.edges.every((e) => !("edge" in e))).toBe(true);
-    const b = s.backlinks(at("ruin.md"));
+    const b = s.linkReports.backlinks(at("ruin.md"));
     expect("edges" in b).toBe(false);
     expect("edgeCount" in b).toBe(false);
-    expect("edges" in s.linkCheck()).toBe(false);
+    expect("edges" in s.linkCheckPart.linkCheck()).toBe(false);
   });
 
   test("setting the slot to nothing answers byte for byte as before", () => {
-    const before = JSON.stringify([s.linkGraph(), s.backlinks(at("ruin.md")), s.linkCheck()]);
-    s.setLinkSlot({});
-    expect(JSON.stringify([s.linkGraph(), s.backlinks(at("ruin.md")), s.linkCheck()])).toBe(before);
+    const before = JSON.stringify([
+      s.linkReports.linkGraph(),
+      s.linkReports.backlinks(at("ruin.md")),
+      s.linkCheckPart.linkCheck(),
+    ]);
+    s.readIndex.setLinkSlot({});
+    expect(
+      JSON.stringify([
+        s.linkReports.linkGraph(),
+        s.linkReports.backlinks(at("ruin.md")),
+        s.linkCheckPart.linkCheck(),
+      ]),
+    ).toBe(before);
   });
 });
 
 describe("app edges with a kind", () => {
-  beforeEach(() => s.setLinkSlot({ edges: conceptEdges }));
+  beforeEach(() => s.readIndex.setLinkSlot({ edges: conceptEdges }));
 
   test("the graph carries them apart from body links, with the kinds counted", () => {
-    const g = s.linkGraph();
+    const g = s.linkReports.linkGraph();
     expect(g.edges).toContainEqual({
       from: at("glade.md"),
       to: at("ruin.md"),
@@ -87,22 +97,22 @@ describe("app edges with a kind", () => {
   });
 
   test("graph --edge keeps the kinds named, `link` naming the body links", () => {
-    const only = s.linkGraph({ edge: ["concept"] });
+    const only = s.linkReports.linkGraph({ edge: ["concept"] });
     expect(only.edges).toEqual([
       { from: at("glade.md"), to: at("ruin.md"), rel: [], count: 1, edge: "concept" },
     ]);
     // The legend still names what the filter hides.
     expect(only.edgeKinds?.map((k) => k.kind)).toEqual([BODY_LINKS, "concept"]);
-    const body = s.linkGraph({ edge: [BODY_LINKS] });
+    const body = s.linkReports.linkGraph({ edge: [BODY_LINKS] });
     expect(body.edges.some((e) => e.edge !== undefined)).toBe(false);
     expect(body.edges).toHaveLength(2);
-    expect(s.linkGraph({ edge: ["nope"] }).warnings).toContain(
+    expect(s.linkReports.linkGraph({ edge: ["nope"] }).warnings).toContain(
       "edge: no link is of kind nope; the edge kinds are link, concept",
     );
   });
 
   test("backlinks lists them apart, with the key that carries them, and filters by kind", () => {
-    const b = s.backlinks(at("ruin.md"));
+    const b = s.linkReports.backlinks(at("ruin.md"));
     expect(b.count).toBe(1);
     expect(b.backlinks.map((l) => l.raw)).toEqual(["./ruin.md?rel=near"]);
     expect(b.edges).toEqual([
@@ -117,16 +127,16 @@ describe("app edges with a kind", () => {
       },
     ]);
     expect(b.edgeCount).toBe(1);
-    const edgesOnly = s.backlinks(at("ruin.md"), { edge: ["concept"] });
+    const edgesOnly = s.linkReports.backlinks(at("ruin.md"), { edge: ["concept"] });
     expect(edgesOnly.backlinks).toEqual([]);
     expect(edgesOnly.edges).toHaveLength(1);
-    const linksOnly = s.backlinks(at("ruin.md"), { edge: [BODY_LINKS] });
+    const linksOnly = s.linkReports.backlinks(at("ruin.md"), { edge: [BODY_LINKS] });
     expect(linksOnly.backlinks).toHaveLength(1);
     expect(linksOnly.edges).toEqual([]);
   });
 
   test("the link check reports an edge nothing answers, counted, and filters by kind", () => {
-    const c = s.linkCheck();
+    const c = s.linkCheckPart.linkCheck();
     expect(c.edges).toEqual({
       count: 1,
       kinds: ["concept"],
@@ -150,10 +160,10 @@ describe("app edges with a kind", () => {
     // `[[@well]]` names nothing the kit can find: one dangling body link.
     expect(c.dangling.count).toBe(1);
     expect(c.count).toBe(2);
-    const edgesOnly = s.linkCheck({ edge: ["concept"] });
+    const edgesOnly = s.linkCheckPart.linkCheck({ edge: ["concept"] });
     expect(edgesOnly.dangling.count).toBe(0);
     expect(edgesOnly.count).toBe(1);
-    const linksOnly = s.linkCheck({ edge: [BODY_LINKS] });
+    const linksOnly = s.linkCheckPart.linkCheck({ edge: [BODY_LINKS] });
     expect(linksOnly.edges?.count).toBe(0);
     expect(linksOnly.dangling.count).toBe(1);
     expect(linksOnly.count).toBe(1);
@@ -161,41 +171,43 @@ describe("app edges with a kind", () => {
 
   test("an edge to itself is no edge, as a link to itself is none", () => {
     writeFileSync(at("ruin.md"), "---\nconcepts: [./ruin.md]\n---\n# The Ruin\n");
-    expect(s.linkGraph().edges.some((e) => e.from === e.to)).toBe(false);
-    expect(s.backlinks(at("ruin.md")).edges?.map((e) => e.source)).toEqual([at("glade.md")]);
+    expect(s.linkReports.linkGraph().edges.some((e) => e.from === e.to)).toBe(false);
+    expect(s.linkReports.backlinks(at("ruin.md")).edges?.map((e) => e.source)).toEqual([
+      at("glade.md"),
+    ]);
   });
 });
 
 describe("edges stay current with the frontmatter", () => {
-  beforeEach(() => s.setLinkSlot({ edges: conceptEdges }));
+  beforeEach(() => s.readIndex.setLinkSlot({ edges: conceptEdges }));
   const conceptTargets = () =>
-    s
+    s.linkReports
       .linkGraph({ edge: ["concept"] })
       .edges.map((e) => basename(e.to))
       .sort();
 
   test("the human's edit to a held document's active version", () => {
     expect(conceptTargets()).toEqual(["ruin.md"]);
-    const { slug } = s.openPath(at("glade.md"));
-    const d = s.findDoc(slug);
+    const { slug } = s.documents.openPath(at("glade.md"));
+    const d = s.documents.findDoc(slug);
     if (!d) throw new Error("not held");
-    s.edit(slug, d.active, "---\nconcepts: [./notes.md]\n---\n# The Glade\n");
+    s.documents.edit(slug, d.active, "---\nconcepts: [./notes.md]\n---\n# The Glade\n");
     expect(conceptTargets()).toEqual(["notes.md"]);
     // And through Save to the file, which is what an unheld reader sees.
-    s.save(slug);
+    s.saving.save(slug);
     expect(conceptTargets()).toEqual(["notes.md"]);
   });
 
   test("an agent's new version, once active", () => {
-    const { slug } = s.openPath(at("glade.md"));
-    const v = s.newVersion({
+    const { slug } = s.documents.openPath(at("glade.md"));
+    const v = s.documents.newVersion({
       doc: slug,
       body: "---\nconcepts: [./notes.md, ./ruin.md]\n---\n# The Glade\n",
       by: "agent",
     });
     // Not active yet: the graph reads the active version.
     expect(conceptTargets()).toEqual(["ruin.md"]);
-    s.activate({ doc: slug, version: v.version.n });
+    s.documents.activate({ doc: slug, version: v.version.n });
     expect(conceptTargets()).toEqual(["notes.md", "ruin.md"]);
   });
 
@@ -211,23 +223,27 @@ describe("edges stay current with the frontmatter", () => {
     utimesSync(file, st.atime, st.mtime);
     expect(statSync(file).size).toBe(st.size);
     expect(conceptTargets()).toEqual(["notes.md"]);
-    expect(s.backlinks(at("ruin.md")).edges).toEqual([]);
-    expect(s.backlinks(at("notes.md")).edges?.map((e) => e.key)).toEqual(["concepts[0]"]);
+    expect(s.linkReports.backlinks(at("ruin.md")).edges).toEqual([]);
+    expect(s.linkReports.backlinks(at("notes.md")).edges?.map((e) => e.key)).toEqual([
+      "concepts[0]",
+    ]);
   });
 });
 
 describe("the app's resolver", () => {
   test("is tried after the kit's, and only when the kit finds no file", () => {
     const asked: string[] = [];
-    s.setLinkSlot({
+    s.readIndex.setLinkSlot({
       resolve: (input) => {
         asked.push(input.target);
         return aliasResolver(input);
       },
     });
-    expect(s.backlinks(at("aliases/@well.md")).backlinks.map((l) => l.raw)).toEqual(["@well"]);
-    expect(s.linkCheck().dangling.count).toBe(0);
-    expect(s.resolveLink("@well", s.openPath(at("notes.md")).slug)).toEqual({
+    expect(s.linkReports.backlinks(at("aliases/@well.md")).backlinks.map((l) => l.raw)).toEqual([
+      "@well",
+    ]);
+    expect(s.linkCheckPart.linkCheck().dangling.count).toBe(0);
+    expect(s.linkResolve.resolveLink("@well", s.documents.openPath(at("notes.md")).slug)).toEqual({
       state: "in-context",
       path: at("aliases/@well.md"),
     });
@@ -236,8 +252,8 @@ describe("the app's resolver", () => {
   });
 
   test("a miss it cannot answer either says where both looked", () => {
-    s.setLinkSlot({ resolve: aliasResolver });
-    const r = s.resolveLink("@nobody", s.openPath(at("notes.md")).slug);
+    s.readIndex.setLinkSlot({ resolve: aliasResolver });
+    const r = s.linkResolve.resolveLink("@nobody", s.documents.openPath(at("notes.md")).slug);
     expect(r).toEqual({
       state: "missing",
       tried: [at("@nobody.md"), at("aliases/@nobody.md")],
@@ -245,18 +261,20 @@ describe("the app's resolver", () => {
   });
 
   test("one that throws answers nothing, and nothing else breaks", () => {
-    s.setLinkSlot({
+    s.readIndex.setLinkSlot({
       resolve: () => {
         throw new Error("boom");
       },
     });
-    expect(s.resolveLink("@well", s.openPath(at("notes.md")).slug).state).toBe("missing");
-    expect(s.linkCheck().dangling.count).toBe(1);
+    expect(
+      s.linkResolve.resolveLink("@well", s.documents.openPath(at("notes.md")).slug).state,
+    ).toBe("missing");
+    expect(s.linkCheckPart.linkCheck().dangling.count).toBe(1);
   });
 
   test("hands every target in one answer the same documents, with their frontmatter", () => {
     const seen = new Set<unknown>();
-    s.setLinkSlot({
+    s.readIndex.setLinkSlot({
       resolve: ({ documents }) => {
         const docs = documents();
         seen.add(docs);
@@ -265,7 +283,7 @@ describe("the app's resolver", () => {
       },
     });
     writeFileSync(at("more.md"), "[[@a]] [[@b]] [[@c]]\n");
-    s.linkCheck();
+    s.linkCheckPart.linkCheck();
     expect(seen.size).toBe(1);
   });
 });
@@ -298,51 +316,56 @@ describe("what an app hands over is checked, not trusted", () => {
         doc,
       ),
     ).toEqual([]);
-    s.setLinkSlot({
+    s.readIndex.setLinkSlot({
       edges: () => {
         throw new Error("boom");
       },
     });
-    expect(s.linkGraph().total.links).toBe(2);
+    expect(s.linkReports.linkGraph().total.links).toBe(2);
   });
 });
 
 describe("the slot's bounds", () => {
   test("setting the slot reads again what was read without it", () => {
     // Read once with no slot: every document is cached with no edges.
-    expect(s.linkGraph().edges.some((e) => e.edge !== undefined)).toBe(false);
-    s.setLinkSlot({ edges: conceptEdges });
-    expect(s.linkGraph({ edge: ["concept"] }).edges.map((e) => basename(e.to))).toEqual([
-      "ruin.md",
-    ]);
+    expect(s.linkReports.linkGraph().edges.some((e) => e.edge !== undefined)).toBe(false);
+    s.readIndex.setLinkSlot({ edges: conceptEdges });
+    expect(s.linkReports.linkGraph({ edge: ["concept"] }).edges.map((e) => basename(e.to))).toEqual(
+      ["ruin.md"],
+    );
   });
 
   test("a relative place from the resolver is dropped, never tried", () => {
-    s.setLinkSlot({
+    s.readIndex.setLinkSlot({
       resolve: (input) => [`aliases/${input.target}`, ...(aliasResolver(input) ?? [])],
     });
-    expect(s.resolveLink("@nobody", s.openPath(at("notes.md")).slug)).toEqual({
-      state: "missing",
-      tried: [at("@nobody.md"), at("aliases/@nobody.md")],
-    });
+    expect(s.linkResolve.resolveLink("@nobody", s.documents.openPath(at("notes.md")).slug)).toEqual(
+      {
+        state: "missing",
+        tried: [at("@nobody.md"), at("aliases/@nobody.md")],
+      },
+    );
   });
 
   test(`a resolver's places are capped at ${APP_RESOLVE_CAP} per target, the first kept`, () => {
-    const from = s.openPath(at("notes.md")).slug;
+    const from = s.documents.openPath(at("notes.md")).slug;
     const decoys = (n: number) => Array.from({ length: n }, (_, i) => at(`decoys/d${i}`));
     // 100,000 places: only the first APP_RESOLVE_CAP are tried.
-    s.setLinkSlot({ resolve: () => decoys(100_000) });
-    const r = s.resolveLink("@nobody", from);
+    s.readIndex.setLinkSlot({ resolve: () => decoys(100_000) });
+    const r = s.linkResolve.resolveLink("@nobody", from);
     expect(r.state === "missing" ? r.tried : r).toEqual([
       at("@nobody.md"),
       ...decoys(APP_RESOLVE_CAP).map((d) => `${d}.md`),
     ]);
     // The real one as the last place within the cap lands; one past it does not.
     const real = at("aliases/@well");
-    s.setLinkSlot({ resolve: () => [...decoys(APP_RESOLVE_CAP - 1), real] });
-    expect(s.resolveLink("@well", from)).toEqual({ state: "in-context", path: `${real}.md` });
-    s.setLinkSlot({ resolve: () => [...decoys(APP_RESOLVE_CAP), real] });
-    expect(s.resolveLink("@well", from).state).toBe("missing");
+    s.readIndex.setLinkSlot({ resolve: () => [...decoys(APP_RESOLVE_CAP - 1), real] });
+    expect(s.linkResolve.resolveLink("@well", from)).toEqual({
+      state: "in-context",
+      path: `${real}.md`,
+    });
+    s.readIndex.setLinkSlot({ resolve: () => [...decoys(APP_RESOLVE_CAP), real] });
+    expect(s.linkResolve.resolveLink("@well", from).state).toBe("missing");
   });
 
   test("backlinks say truncated when the edges alone pass the cap", () => {
@@ -350,8 +373,8 @@ describe("the slot's bounds", () => {
     for (let i = 0; i <= BACKLINK_CAP; i++)
       writeFileSync(join(world, "many", `m${i}.md`), "---\nconcepts: [../ruin.md]\n---\n# M\n");
     const t = inContext(join(root, "sessions-many"), world);
-    t.setLinkSlot({ edges: conceptEdges });
-    const b = t.backlinks(at("ruin.md"));
+    t.readIndex.setLinkSlot({ edges: conceptEdges });
+    const b = t.linkReports.backlinks(at("ruin.md"));
     // One body link (the glade's), far under the cap; the edges over it.
     expect(b.count).toBe(1);
     expect(b.edgeCount).toBe(BACKLINK_CAP + 2);

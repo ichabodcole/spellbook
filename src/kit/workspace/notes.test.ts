@@ -30,16 +30,17 @@ beforeEach(() => {
   docs = seedDocs(root);
   writeFileSync(join(docs, "release.md"), TEXT);
   s = inContextIn(sessions, docs);
-  slug = s.openPath(join(docs, "release.md")).slug;
+  slug = s.documents.openPath(join(docs, "release.md")).slug;
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const placed = (id: string) => s.notesOf({ doc: slug, all: true }).notes.find((n) => n.id === id);
+const placed = (id: string) =>
+  s.notes.notesOf({ doc: slug, all: true }).notes.find((n) => n.id === id);
 
 describe("the stored note", () => {
   test("a human's note from a selection stores the quote, its surroundings and an offset", () => {
     const at = TEXT.indexOf("Every change");
-    const { note } = s.addNote({
+    const { note } = s.notes.addNote({
       doc: slug,
       by: "human",
       range: { from: at, to: at + "Every change is announced".length },
@@ -75,7 +76,12 @@ describe("the stored note", () => {
   });
 
   test("an agent's note from a quote anchors to the first occurrence", () => {
-    const { note, how } = s.addNote({ doc: slug, by: "agent", quote: "Open questions", body: "x" });
+    const { note, how } = s.notes.addNote({
+      doc: slug,
+      by: "agent",
+      quote: "Open questions",
+      body: "x",
+    });
     expect(how).toBe("quote");
     expect(note.at).toBe(TEXT.indexOf("Open questions"));
     expect(note.by).toBe("agent");
@@ -83,41 +89,45 @@ describe("the stored note", () => {
 
   test("a quote the active version does not contain, an empty note and a bad range are refused", () => {
     expect(
-      refusal(() => s.addNote({ doc: slug, by: "agent", quote: "nowhere", body: "x" })).status,
+      refusal(() => s.notes.addNote({ doc: slug, by: "agent", quote: "nowhere", body: "x" }))
+        .status,
     ).toBe(404);
     expect(
-      refusal(() => s.addNote({ doc: slug, by: "agent", quote: "Release", body: "  " })).status,
-    ).toBe(400);
-    expect(
-      refusal(() => s.addNote({ doc: slug, by: "human", range: { from: 5, to: 5 }, body: "x" }))
+      refusal(() => s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "  " }))
         .status,
     ).toBe(400);
     expect(
-      refusal(() => s.addNote({ doc: slug, by: "human", range: { from: 0, to: 99999 }, body: "x" }))
-        .status,
+      refusal(() =>
+        s.notes.addNote({ doc: slug, by: "human", range: { from: 5, to: 5 }, body: "x" }),
+      ).status,
     ).toBe(400);
-    expect(refusal(() => s.addNote({ doc: slug, by: "agent", body: "x" })).status).toBe(400);
+    expect(
+      refusal(() =>
+        s.notes.addNote({ doc: slug, by: "human", range: { from: 0, to: 99999 }, body: "x" }),
+      ).status,
+    ).toBe(400);
+    expect(refusal(() => s.notes.addNote({ doc: slug, by: "agent", body: "x" })).status).toBe(400);
   });
 
   test("resolve stamps resolvedAt, reopen clears it, and the hidden ones return with `all`", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
-    const r = s.resolveNote({ doc: slug, id: note.id, resolved: true, by: "agent" });
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
+    const r = s.notes.resolveNote({ doc: slug, id: note.id, resolved: true, by: "agent" });
     expect(r.note.resolved).toBe(true);
     expect(new Date(String(r.note.resolvedAt)).toISOString()).toBe(String(r.note.resolvedAt));
-    expect(s.notesOf({ doc: slug }).notes).toHaveLength(0);
-    expect(s.notesOf({ doc: slug, all: true }).notes).toHaveLength(1);
-    const reopened = s.resolveNote({ doc: slug, id: note.id, resolved: false, by: "agent" });
+    expect(s.notes.notesOf({ doc: slug }).notes).toHaveLength(0);
+    expect(s.notes.notesOf({ doc: slug, all: true }).notes).toHaveLength(1);
+    const reopened = s.notes.resolveNote({ doc: slug, id: note.id, resolved: false, by: "agent" });
     expect(reopened.note.resolved).toBe(false);
     expect("resolvedAt" in reopened.note).toBe(false);
-    expect(s.notesOf({ doc: slug }).notes).toHaveLength(1);
+    expect(s.notes.notesOf({ doc: slug }).notes).toHaveLength(1);
   });
 
   test("a rewrite stamps when and who, so a human's rewrite can be told from the agent's", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
-    const agent = s.editNote({ doc: slug, id: note.id, body: "y", by: "agent" });
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
+    const agent = s.notes.editNote({ doc: slug, id: note.id, body: "y", by: "agent" });
     expect(agent.note).toMatchObject({ body: "y", editedBy: "agent" });
     expect(new Date(String(agent.note.editedAt)).toISOString()).toBe(String(agent.note.editedAt));
-    const human = s.editNote({ doc: slug, id: note.id, body: "z", by: "human" });
+    const human = s.notes.editNote({ doc: slug, id: note.id, body: "z", by: "human" });
     expect(human.note).toMatchObject({ body: "z", editedBy: "human" });
     // The passage is untouched: a rewrite changes what a note says, not what it is about.
     expect(human.note.quote).toBe("Release");
@@ -126,9 +136,14 @@ describe("the stored note", () => {
   // note-reply-cannot-overwrite: an agent answering the human's note with a
   // rewrite replaced their words. The rewrite is refused, naming the reply.
   test("the agent may not rewrite a note in the human's words: refused, naming the reply, the words kept", () => {
-    const { note } = s.addNote({ doc: slug, by: "human", quote: "Release", body: "go 6.0.0?" });
+    const { note } = s.notes.addNote({
+      doc: slug,
+      by: "human",
+      quote: "Release",
+      body: "go 6.0.0?",
+    });
     const e = refusal(() =>
-      s.editNote({ doc: slug, id: note.id, body: "agreed: 6.0.0", by: "agent" }),
+      s.notes.editNote({ doc: slug, id: note.id, body: "agreed: 6.0.0", by: "agent" }),
     );
     expect(e.status).toBe(409);
     expect(e.choices).toEqual(["note-reply", "note-resolve"]);
@@ -137,105 +152,121 @@ describe("the stored note", () => {
     expect(placed(note.id)).not.toHaveProperty("editedAt");
     expect(placed(note.id)).not.toHaveProperty("replacedBody");
     // The agent's own note, once the human has rewritten it, is in the human's words too.
-    const own = s.addNote({ doc: slug, by: "agent", quote: "Open questions", body: "mine" }).note;
-    s.editNote({ doc: slug, id: own.id, body: "the human's now", by: "human" });
+    const own = s.notes.addNote({
+      doc: slug,
+      by: "agent",
+      quote: "Open questions",
+      body: "mine",
+    }).note;
+    s.notes.editNote({ doc: slug, id: own.id, body: "the human's now", by: "human" });
     expect(
-      refusal(() => s.editNote({ doc: slug, id: own.id, body: "x", by: "agent" })).status,
+      refusal(() => s.notes.editNote({ doc: slug, id: own.id, body: "x", by: "agent" })).status,
     ).toBe(409);
     expect(placed(own.id)?.body).toBe("the human's now");
   });
 
   test("a reply to a note is the agent's message about it, and the note is untouched", () => {
-    const { note } = s.addNote({ doc: slug, by: "human", quote: "Release", body: "go 6.0.0?" });
+    const { note } = s.notes.addNote({
+      doc: slug,
+      by: "human",
+      quote: "Release",
+      body: "go 6.0.0?",
+    });
     const before = JSON.stringify(placed(note.id));
-    const r = s.replyToNote({ doc: slug, id: note.id, text: "  agreed: 6.0.0  " });
+    const r = s.notes.replyToNote({ doc: slug, id: note.id, text: "  agreed: 6.0.0  " });
     expect(r.message).toMatchObject({
       from: "agent",
       type: "message",
       text: "agreed: 6.0.0",
       about: { noteId: note.id },
     });
-    expect(s.messages().at(-1)).toEqual(r.message);
+    expect(s.chats.messages().at(-1)).toEqual(r.message);
     expect(JSON.stringify(placed(note.id))).toBe(before);
     // An unknown note and an empty reply are refused, so an answer never points at nothing.
-    const gone = refusal(() => s.replyToNote({ doc: slug, id: "nope", text: "x" }));
+    const gone = refusal(() => s.notes.replyToNote({ doc: slug, id: "nope", text: "x" }));
     expect(gone.status).toBe(404);
     expect(gone.choices).toEqual([note.id]);
-    expect(refusal(() => s.replyToNote({ doc: slug, id: note.id, text: " " })).status).toBe(400);
+    expect(refusal(() => s.notes.replyToNote({ doc: slug, id: note.id, text: " " })).status).toBe(
+      400,
+    );
   });
 
   test("the agent's rewrite of its own note keeps the words it replaced; the human's rewrite lets them go", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Release", body: "first" });
-    s.editNote({ doc: slug, id: note.id, body: "second", by: "agent" });
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "first" });
+    s.notes.editNote({ doc: slug, id: note.id, body: "second", by: "agent" });
     expect(placed(note.id)).toMatchObject({ body: "second", replacedBody: "first" });
     // A second rewrite still keeps the first words, not the one between.
-    s.editNote({ doc: slug, id: note.id, body: "third", by: "agent" });
+    s.notes.editNote({ doc: slug, id: note.id, body: "third", by: "agent" });
     expect(placed(note.id)?.replacedBody).toBe("first");
     // The human's rewrite lets them go.
-    s.editNote({ doc: slug, id: note.id, body: "mine", by: "human" });
+    s.notes.editNote({ doc: slug, id: note.id, body: "mine", by: "human" });
     expect(placed(note.id)).toMatchObject({ body: "mine", editedBy: "human" });
     expect(placed(note.id)).not.toHaveProperty("replacedBody");
   });
 
   test("the agent rewriting its note back to the words it replaced leaves nothing to put back", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Release", body: "first" });
-    s.editNote({ doc: slug, id: note.id, body: "second", by: "agent" });
-    s.editNote({ doc: slug, id: note.id, body: "first", by: "agent" });
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "first" });
+    s.notes.editNote({ doc: slug, id: note.id, body: "second", by: "agent" });
+    s.notes.editNote({ doc: slug, id: note.id, body: "first", by: "agent" });
     expect(placed(note.id)).toMatchObject({ body: "first", editedBy: "agent" });
     expect(placed(note.id)).not.toHaveProperty("replacedBody");
   });
 
   test("a rewrite that changes nothing is not a rewrite: nothing is stamped or stored", () => {
-    const { note } = s.addNote({ doc: slug, by: "human", quote: "Release", body: "same" });
-    const r = s.editNote({ doc: slug, id: note.id, body: "  same \n", by: "human" });
+    const { note } = s.notes.addNote({ doc: slug, by: "human", quote: "Release", body: "same" });
+    const r = s.notes.editNote({ doc: slug, id: note.id, body: "  same \n", by: "human" });
     expect(r.changed).toBe(false);
     expect(placed(note.id)).not.toHaveProperty("editedAt");
     expect(placed(note.id)).not.toHaveProperty("editedBy");
-    expect(s.editNote({ doc: slug, id: note.id, body: "other", by: "human" }).changed).toBe(true);
+    expect(s.notes.editNote({ doc: slug, id: note.id, body: "other", by: "human" }).changed).toBe(
+      true,
+    );
   });
 
   test("a reopen stamps when and who; a resolve leaves the reopen as it was", () => {
-    const { note } = s.addNote({ doc: slug, by: "human", quote: "Release", body: "x" });
-    s.resolveNote({ doc: slug, id: note.id, resolved: true, by: "agent" });
+    const { note } = s.notes.addNote({ doc: slug, by: "human", quote: "Release", body: "x" });
+    s.notes.resolveNote({ doc: slug, id: note.id, resolved: true, by: "agent" });
     expect(placed(note.id)?.reopenedAt).toBeUndefined();
-    const back = s.resolveNote({ doc: slug, id: note.id, resolved: false, by: "human" });
+    const back = s.notes.resolveNote({ doc: slug, id: note.id, resolved: false, by: "human" });
     expect(back.note.reopenedBy).toBe("human");
     expect(new Date(String(back.note.reopenedAt)).toISOString()).toBe(String(back.note.reopenedAt));
-    s.resolveNote({ doc: slug, id: note.id, resolved: true, by: "human" });
+    s.notes.resolveNote({ doc: slug, id: note.id, resolved: true, by: "human" });
     expect(placed(note.id)?.reopenedBy).toBe("human");
   });
 
   test("the stored facts of every document's notes, unplaced, for the waiting rule", () => {
-    const { note } = s.addNote({ doc: slug, by: "human", quote: "Release", body: "x" });
-    const facts = s.noteFacts().find((d) => d.slug === slug);
+    const { note } = s.notes.addNote({ doc: slug, by: "human", quote: "Release", body: "x" });
+    const facts = s.notes.noteFacts().find((d) => d.slug === slug);
     expect(facts?.notes.map((n) => n.id)).toEqual([note.id]);
     // Stored, not placed: no offsets read from the text.
     expect(facts?.notes[0]).not.toHaveProperty("from");
   });
 
   test("who rewrote and who reopened survive a restore", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
-    s.editNote({ doc: slug, id: note.id, body: "y", by: "agent" });
-    s.resolveNote({ doc: slug, id: note.id, resolved: true, by: "human" });
-    s.resolveNote({ doc: slug, id: note.id, resolved: false, by: "agent" });
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
+    s.notes.editNote({ doc: slug, id: note.id, body: "y", by: "agent" });
+    s.notes.resolveNote({ doc: slug, id: note.id, resolved: true, by: "human" });
+    s.notes.resolveNote({ doc: slug, id: note.id, resolved: false, by: "agent" });
     const r = (s.constructor as typeof WorkspaceSession).restore(sessions, s.app, s.id);
-    expect(r.notesOf({ doc: slug }).notes[0]).toMatchObject({
+    expect(r.notes.notesOf({ doc: slug }).notes[0]).toMatchObject({
       editedBy: "agent",
       reopenedBy: "agent",
     });
   });
 
   test("an unknown note is a 404 listing the notes there are", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
-    const e = refusal(() => s.resolveNote({ doc: slug, id: "nope", resolved: true, by: "agent" }));
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
+    const e = refusal(() =>
+      s.notes.resolveNote({ doc: slug, id: "nope", resolved: true, by: "agent" }),
+    );
     expect(e.status).toBe(404);
     expect(e.choices).toEqual([note.id]);
   });
 
   test("notes survive a restore with their anchors", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Release", body: "x" });
     const r = (s.constructor as typeof WorkspaceSession).restore(sessions, s.app, s.id);
-    expect(r.notesOf({ doc: slug }).notes[0]).toMatchObject({
+    expect(r.notes.notesOf({ doc: slug }).notes[0]).toMatchObject({
       id: note.id,
       quote: "Release",
       from: 2,
@@ -246,7 +277,7 @@ describe("the stored note", () => {
 describe("re-anchoring after an edit", () => {
   test("text inserted before the quote moves the note with it, and its lines follow", () => {
     const at = TEXT.indexOf("Every change");
-    const { note } = s.addNote({
+    const { note } = s.notes.addNote({
       doc: slug,
       by: "human",
       range: { from: at, to: at + "Every change is announced".length },
@@ -260,7 +291,7 @@ describe("re-anchoring after an edit", () => {
       "# Release notes\n",
       "# Release notes\n\nA new paragraph.\n\nAnother.\n",
     );
-    s.edit(slug, 1, edited);
+    s.documents.edit(slug, 1, edited);
 
     const after = placed(note.id);
     expect(after?.from).toBe(edited.indexOf("Every change"));
@@ -270,14 +301,14 @@ describe("re-anchoring after an edit", () => {
     expect(after?.fromLine).toBe(8);
     expect(after?.toLine).toBe(8);
     // The stored anchor is untouched: only the placement is derived.
-    const stored = s.notesOf({ doc: slug, all: true }).notes[0];
+    const stored = s.notes.notesOf({ doc: slug, all: true }).notes[0];
     expect(stored?.at).toBe(at);
     expect(stored?.quote).toBe("Every change is announced");
   });
 
   test("two identical passages are told apart by what surrounds them", () => {
     const second = TEXT.lastIndexOf("The daemon watches");
-    const { note } = s.addNote({
+    const { note } = s.notes.addNote({
       doc: slug,
       by: "human",
       range: { from: second, to: second + "The daemon watches".length },
@@ -285,20 +316,20 @@ describe("re-anchoring after an edit", () => {
     });
     // Insert text before both; the note must still pick the SECOND.
     const edited = `Preface.\n\n${TEXT}`;
-    s.edit(slug, 1, edited);
+    s.documents.edit(slug, 1, edited);
     const after = placed(note.id);
     expect(after?.from).toBe(edited.lastIndexOf("The daemon watches"));
     expect(after?.how).toBe("context");
   });
 
   test("when the surroundings change but the quote stays unique, it is found and says so", () => {
-    const { note } = s.addNote({
+    const { note } = s.notes.addNote({
       doc: slug,
       by: "agent",
       quote: "announced on the wire",
       body: "x",
     });
-    s.edit(
+    s.documents.edit(
       slug,
       1,
       TEXT.replace(
@@ -311,13 +342,13 @@ describe("re-anchoring after an edit", () => {
   });
 
   test("when the quote is gone the note is orphaned, not pinned somewhere plausible", () => {
-    const { note } = s.addNote({
+    const { note } = s.notes.addNote({
       doc: slug,
       by: "agent",
       quote: "announced on the wire",
       body: "x",
     });
-    s.edit(slug, 1, TEXT.replace("announced on the wire", "sent elsewhere"));
+    s.documents.edit(slug, 1, TEXT.replace("announced on the wire", "sent elsewhere"));
     expect(placed(note.id)).toMatchObject({
       from: null,
       to: null,
@@ -326,43 +357,43 @@ describe("re-anchoring after an edit", () => {
       toLine: null,
     });
     // It is still a note, and still on the document.
-    expect(s.notesOf({ doc: slug }).notes).toHaveLength(1);
+    expect(s.notes.notesOf({ doc: slug }).notes).toHaveLength(1);
   });
 
   test("a note is placed against the active version: activating another version re-places it", () => {
-    const { note } = s.addNote({
+    const { note } = s.notes.addNote({
       doc: slug,
       by: "agent",
       quote: "announced on the wire",
       body: "x",
     });
-    const v2 = s.newVersion({ doc: slug, by: "agent" }).version;
+    const v2 = s.documents.newVersion({ doc: slug, by: "agent" }).version;
     writeFileSync(v2.path, "# A different draft\n\nNothing alike.\n");
-    s.activate({ doc: slug, version: 2 });
+    s.documents.activate({ doc: slug, version: 2 });
     expect(placed(note.id)?.how).toBe("orphaned");
-    s.activate({ doc: slug, version: 1 });
+    s.documents.activate({ doc: slug, version: 1 });
     expect(placed(note.id)?.how).not.toBe("orphaned");
     // The note still names the version it was made on.
-    expect(s.notesOf({ doc: slug }).notes[0]?.version).toBe(1);
+    expect(s.notes.notesOf({ doc: slug }).notes[0]?.version).toBe(1);
   });
 
   test("an edit through merge re-anchors too: it lands on the active version", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Every change", body: "x" });
-    const v2 = s.newVersion({ doc: slug, by: "agent" }).version;
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Every change", body: "x" });
+    const v2 = s.documents.newVersion({ doc: slug, by: "agent" }).version;
     writeFileSync(v2.path, TEXT.replace("# Release notes", "# Release notes (draft)"));
-    const d = s.compare({ doc: slug, against: 2 }).diff;
-    s.merge({ doc: slug, against: 2, hunks: d.hunks.map((h) => h.id) });
-    expect(readFileSync(s.readVersion(slug, 1).path, "utf8")).toContain("(draft)");
+    const d = s.comparePart.compare({ doc: slug, against: 2 }).diff;
+    s.comparePart.merge({ doc: slug, against: 2, hunks: d.hunks.map((h) => h.id) });
+    expect(readFileSync(s.documents.readVersion(slug, 1).path, "utf8")).toContain("(draft)");
     expect(placed(note.id)?.from).toBe(
-      readFileSync(s.readVersion(slug, 1).path, "utf8").indexOf("Every change"),
+      readFileSync(s.documents.readVersion(slug, 1).path, "utf8").indexOf("Every change"),
     );
   });
 
   test("noteLines reports the lines now, or null when the passage is gone", () => {
-    const { note } = s.addNote({ doc: slug, by: "agent", quote: "Every change", body: "x" });
-    expect(s.noteLines(slug, note)).toEqual({ from: 4, to: 4 });
-    s.edit(slug, 1, "nothing left\n");
-    expect(s.noteLines(slug, note)).toBeNull();
+    const { note } = s.notes.addNote({ doc: slug, by: "agent", quote: "Every change", body: "x" });
+    expect(s.notes.noteLines(slug, note)).toEqual({ from: 4, to: 4 });
+    s.documents.edit(slug, 1, "nothing left\n");
+    expect(s.notes.noteLines(slug, note)).toBeNull();
   });
 });
 
@@ -378,12 +409,12 @@ describe("a note is never stored over text the human did not select", () => {
     writeFileSync(join(docs, "lone.md"), CR);
     // A session made after the file is, so the file is in its context.
     s = inContextIn(join(root, "sessions-lone"), docs);
-    cr = s.openPath(join(docs, "lone.md")).slug;
+    cr = s.documents.openPath(join(docs, "lone.md")).slug;
   });
 
   test("the wide range of the lone-CR bug is refused, names the act, and stores nothing", () => {
     const r = refusal(() =>
-      s.addNote({
+      s.notes.addNote({
         doc: cr,
         by: "human",
         range: { from: 9, to: CR.length },
@@ -394,14 +425,14 @@ describe("a note is never stored over text the human did not select", () => {
     expect(r.status).toBe(409);
     expect(r.message).toContain('"alpha"');
     expect(r.message).toContain("Select it in the raw view");
-    expect(s.notesOf({ doc: cr, all: true }).notes).toHaveLength(0);
+    expect(s.notes.notesOf({ doc: cr, all: true }).notes).toHaveLength(0);
   });
 
   test("a range somewhere else of the same length is refused too", () => {
     const at = CR.indexOf("beta.");
     expect(
       refusal(() =>
-        s.addNote({
+        s.notes.addNote({
           doc: cr,
           by: "human",
           range: { from: at, to: at + 5 },
@@ -414,7 +445,7 @@ describe("a note is never stored over text the human did not select", () => {
 
   test("the range that holds what was seen is stored, in the raw view's and the rendered view's words", () => {
     const at = CR.indexOf("alpha");
-    const { note } = s.addNote({
+    const { note } = s.notes.addNote({
       doc: cr,
       by: "human",
       range: { from: at, to: at + 5 },
@@ -423,9 +454,9 @@ describe("a note is never stored over text the human did not select", () => {
     });
     expect(note.quote).toBe("alpha");
     // Its lines are counted as the raw editor counts them: a lone `\r` ends one.
-    expect(s.noteLines(cr, note)).toEqual({ from: 3, to: 3 });
+    expect(s.notes.noteLines(cr, note)).toEqual({ from: 3, to: 3 });
     const bold = CR.indexOf("**bold** line");
-    const rendered = s.addNote({
+    const rendered = s.notes.addNote({
       doc: cr,
       by: "human",
       range: { from: bold, to: bold + "**bold** line".length },
@@ -436,7 +467,12 @@ describe("a note is never stored over text the human did not select", () => {
   });
 
   test("without `seen` (an older page) a range is taken as before", () => {
-    const { note } = s.addNote({ doc: cr, by: "human", range: { from: 9, to: 20 }, body: "x" });
+    const { note } = s.notes.addNote({
+      doc: cr,
+      by: "human",
+      range: { from: 9, to: 20 },
+      body: "x",
+    });
     expect(note.quote).toBe(CR.slice(9, 20));
   });
 });

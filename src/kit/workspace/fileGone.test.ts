@@ -284,28 +284,28 @@ describe("the session, without a daemon", () => {
     const sessions = join(root, "sessions");
     const s = inContext(sessions, docs);
     const file = join(docs, "solo.md");
-    s.openPath(file);
+    s.documents.openPath(file);
     rmSync(file);
     const back = WorkspaceSession.restore(sessions, testApp, basename(s.dir));
     expect(back.restoreReport.outside).toEqual([{ doc: "solo", original: file, missing: true }]);
-    const v = back.doc("solo");
+    const v = back.views.doc("solo");
     expect(v.missing).toBe("file");
     expect(v.outsideChanged).toBe(false);
     expect(v.dirty).toBe(false);
-    expect(refusal(() => back.revert("solo")).message).toContain("no file to revert to");
-    expect(refusal(() => back.save("solo")).status).toBe(409);
+    expect(refusal(() => back.reconcile.revert("solo")).message).toContain("no file to revert to");
+    expect(refusal(() => back.saving.save("solo")).status).toBe(409);
   });
 
   test("originalsUnder finds the documents under a deleted folder, once", () => {
     const s = inContext(join(root, "sessions"), docs);
-    s.openPath(join(docs, "set", "a.md"));
-    s.openPath(join(docs, "set", "part", "b.md"));
+    s.documents.openPath(join(docs, "set", "a.md"));
+    s.documents.openPath(join(docs, "set", "part", "b.md"));
     rmSync(join(docs, "set"), { recursive: true });
-    const evs = s.originalsUnder(join(docs, "set"));
+    const evs = s.reconcile.originalsUnder(join(docs, "set"));
     expect(evs.map((e) => e.kind === "original.missing" && [e.doc, e.folder])).toEqual([
       ["a", true],
       ["b", true],
     ]);
-    expect(s.originalsUnder(join(docs, "set"))).toEqual([]);
+    expect(s.reconcile.originalsUnder(join(docs, "set"))).toEqual([]);
   });
 });

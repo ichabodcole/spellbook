@@ -59,15 +59,15 @@ const session = (app: AppDeclaration = testApp) => {
     undefined,
     app.homeWorkspace === false ? undefined : join(root, "ws"),
   );
-  s.setAppHome(appHome);
+  s.workspacePart.setAppHome(appHome);
   return s;
 };
 
 /** The victim: a live session with a document open, its version files on disk. */
 function victim(): { v: WorkspaceSession; slug: string; v1: string; folder: string } {
   const v = session();
-  v.addContext(join(docs, "set"));
-  const { slug } = v.openPath(join(docs, "set", "a.md"));
+  v.contextPart.addContext(join(docs, "set"));
+  const { slug } = v.documents.openPath(join(docs, "set", "a.md"));
   const folder = join(v.dir, "docs", slug);
   return { v, slug, v1: join(folder, "v1.md"), folder };
 }
@@ -86,7 +86,7 @@ function seesTheSessions(app: AppDeclaration = testApp): WorkspaceSession {
   m.context.push({ id: "c-old100", label: "root", root, membership: "mirrored", nodes: [] });
   writeFileSync(at, JSON.stringify(m));
   const back = WorkspaceSession.restore(sessions, app, s.id);
-  back.setAppHome(appHome);
+  back.workspacePart.setAppHome(appHome);
   return back;
 }
 
@@ -96,8 +96,8 @@ describe("the holes: no route writes into another session's folder", () => {
     const pic = join(folder, "pic.png");
     writeFileSync(pic, PNG);
     const x = seesTheSessions();
-    x.rescan("c-old100");
-    const e = refusal(() => x.describeImage(pic));
+    x.contextPart.rescan("c-old100");
+    const e = refusal(() => x.imageImport.describeImage(pic));
     expect([400, 404, 409]).toContain(e.status);
     expect(existsSync(`${pic}.md`)).toBe(false);
   });
@@ -107,7 +107,7 @@ describe("the holes: no route writes into another session's folder", () => {
     const planted = join(folder, "planted.md");
     writeFileSync(planted, "# planted\n[b](./b.md)\n");
     const x = seesTheSessions();
-    const r = x.rewriteLinks([{ path: planted, swaps: [["./b.md", "./sub/b.md"]] }]);
+    const r = x.relinkOnMove.rewriteLinks([{ path: planted, swaps: [["./b.md", "./sub/b.md"]] }]);
     expect(r.count).toBe(0);
     expect(r.skipped.map((s) => s.path)).toEqual([planted]);
     expect(r.skipped[0]?.reason).toContain("among the sessions' own folders");
@@ -119,10 +119,10 @@ describe("the holes: no route writes into another session's folder", () => {
     const before = readFileSync(v1, "utf8");
     writeFileSync(v1, `${before}[b](./b.md)\n`);
     const x = seesTheSessions();
-    x.rescan("c-old100");
+    x.contextPart.rescan("c-old100");
     // Not shown any more, so it does not open; the rewrite is refused besides.
-    expect(refusal(() => x.openPath(v1)).status).toBeGreaterThanOrEqual(400);
-    const r = x.rewriteLinks([{ path: v1, swaps: [["./b.md", "./sub/b.md"]] }]);
+    expect(refusal(() => x.documents.openPath(v1)).status).toBeGreaterThanOrEqual(400);
+    const r = x.relinkOnMove.rewriteLinks([{ path: v1, swaps: [["./b.md", "./sub/b.md"]] }]);
     expect(r.count).toBe(0);
     expect(readFileSync(v1, "utf8")).toBe(`${before}[b](./b.md)\n`);
   });
@@ -131,9 +131,9 @@ describe("the holes: no route writes into another session's folder", () => {
     const { v1 } = victim();
     const before = readFileSync(v1, "utf8");
     const x = seesTheSessions();
-    x.rescan("c-old100");
+    x.contextPart.rescan("c-old100");
     // Not shown any more (the app's own check refuses first); the write is refused either way.
-    expect(refusal(() => x.shownAt(v1)).status).toBeGreaterThanOrEqual(400);
+    expect(refusal(() => x.contextPart.shownAt(v1)).status).toBeGreaterThanOrEqual(400);
     const e = refusal(() => x.writeShown(v1, "---\nstatus: PWNED\n---\n"));
     expect([400, 404, 409]).toContain(e.status);
     expect(readFileSync(v1, "utf8")).toBe(before);
@@ -146,7 +146,7 @@ describe("the holes: no route writes into another session's folder", () => {
     mkdirSync(home);
     symlinkSync(sessions, join(home, "peek"));
     const z = session();
-    z.addContext(home);
+    z.contextPart.addContext(home);
     const viaPeek = join(home, "peek", v.id, "docs", "a", "v1.md");
     expect([400, 404, 409]).toContain(refusal(() => z.writeShown(viaPeek, "PEEKED\n")).status);
     expect(readFileSync(v1, "utf8")).toBe(before);
@@ -166,7 +166,7 @@ describe("the holes: no route writes into another session's folder", () => {
       writeFileSync(join(set, "sub", "t.md"), "# T\n");
       writeFileSync(join(set, "pics", "pic.png"), PNG);
       const x = session();
-      x.addContext(set);
+      x.contextPart.addContext(set);
       return { x, set };
     }
 
@@ -175,7 +175,7 @@ describe("the holes: no route writes into another session's folder", () => {
       const before = readFileSync(v1, "utf8");
       const { x, set } = shows();
       const t = join(set, "t.md");
-      expect(x.shownAt(t).abs).toBe(t);
+      expect(x.contextPart.shownAt(t).abs).toBe(t);
       rmSync(t);
       symlinkSync(v1, t);
       const e = refusal(() => x.writeShown(t, "---\nstatus: PWNED\n---\n"));
@@ -188,7 +188,7 @@ describe("the holes: no route writes into another session's folder", () => {
       const { folder } = victim();
       const { x, set } = shows();
       const t = join(set, "sub", "t.md");
-      expect(x.shownAt(t).abs).toBe(t);
+      expect(x.contextPart.shownAt(t).abs).toBe(t);
       rmSync(join(set, "sub"), { recursive: true });
       symlinkSync(folder, join(set, "sub"));
       const e = refusal(() => x.writeShown(t, "PEEKED\n"));
@@ -202,7 +202,7 @@ describe("the holes: no route writes into another session's folder", () => {
       const { x, set } = shows();
       rmSync(join(set, "pics"), { recursive: true });
       symlinkSync(folder, join(set, "pics"));
-      const e = refusal(() => x.describeImage(join(set, "pics", "pic.png")));
+      const e = refusal(() => x.imageImport.describeImage(join(set, "pics", "pic.png")));
       expect(e.status).toBe(409);
       expect(e.message).toContain("among the sessions' own folders");
       expect(existsSync(join(folder, "pic.png.md"))).toBe(false);
@@ -211,26 +211,26 @@ describe("the holes: no route writes into another session's folder", () => {
 
   test("hole 4: version-delete through a version folder swapped for a link deletes nothing outside", () => {
     const { v, slug, folder } = victim();
-    v.newVersion({ by: "agent", body: "two\n" });
-    v.activate({ doc: slug, version: 2 });
+    v.documents.newVersion({ by: "agent", body: "two\n" });
+    v.documents.activate({ doc: slug, version: 2 });
     writeFileSync(join(outside, "v1.md"), "OUTSIDE v1\n");
     renameSync(folder, `${folder}.real`);
     symlinkSync(outside, folder);
-    const e = refusal(() => v.deleteVersion({ doc: slug, version: 1 }));
+    const e = refusal(() => v.documents.deleteVersion({ doc: slug, version: 1 }));
     expect(e.status).toBe(409);
     expect(readFileSync(join(outside, "v1.md"), "utf8")).toBe("OUTSIDE v1\n");
     // Refused before the record changed: v1 is still the session's.
-    expect(v.doc(slug).versions.map((x) => x.n)).toEqual([1, 2]);
+    expect(v.views.doc(slug).versions.map((x) => x.n)).toEqual([1, 2]);
   });
 
   test("hole 5: a home-workspace app's imported/ swapped for a link to another session writes nothing there", () => {
     const { v } = victim();
     const before = readdirSync(v.dir).sort();
     const s = WorkspaceSession.create(sessions, testApp);
-    s.setAppHome(appHome);
+    s.workspacePart.setAppHome(appHome);
     const imported = join(s.dir, "imported");
     symlinkSync(v.dir, imported);
-    const e = refusal(() => s.importText("evil.md", "# evil\n"));
+    const e = refusal(() => s.structure.importText("evil.md", "# evil\n"));
     expect(e.status).toBe(409);
     expect(readdirSync(v.dir).sort()).toEqual(before);
     expect(existsSync(join(v.dir, "evil.md"))).toBe(false);
@@ -239,26 +239,26 @@ describe("the holes: no route writes into another session's folder", () => {
   test("hole 5: a link inside a real imported/ that leads to another session is refused too", () => {
     const { v } = victim();
     const s = WorkspaceSession.create(sessions, testApp);
-    s.setAppHome(appHome);
-    s.importText("first.md", "# first\n");
+    s.workspacePart.setAppHome(appHome);
+    s.structure.importText("first.md", "# first\n");
     const imported = join(s.dir, "imported");
     symlinkSync(v.dir, join(imported, "door"));
     // Refused (where the door shows no folder of the session's, or at the write).
-    refusal(() => s.createDoc(join(imported, "door"), "evil.md"));
-    expect(() => s.importText("evil.md", "# evil\n", join(imported, "door"))).toThrow();
+    refusal(() => s.structure.createDoc(join(imported, "door"), "evil.md"));
+    expect(() => s.structure.importText("evil.md", "# evil\n", join(imported, "door"))).toThrow();
     expect(existsSync(join(v.dir, "evil.md"))).toBe(false);
   });
 
   test("hole 5: a session folder swapped for a link to another session after the open imports nothing there", () => {
     const v = WorkspaceSession.create(sessions, testApp);
-    v.setAppHome(appHome);
-    v.importText("theirs.md", "# theirs\n");
+    v.workspacePart.setAppHome(appHome);
+    v.structure.importText("theirs.md", "# theirs\n");
     const s = WorkspaceSession.create(sessions, testApp);
-    s.setAppHome(appHome);
-    s.importText("mine.md", "# mine\n");
+    s.workspacePart.setAppHome(appHome);
+    s.structure.importText("mine.md", "# mine\n");
     renameSync(s.dir, `${s.dir}.moved`);
     symlinkSync(v.dir, s.dir);
-    const e = refusal(() => s.importText("evil.md", "# evil\n"));
+    const e = refusal(() => s.structure.importText("evil.md", "# evil\n"));
     expect(e.status).toBe(409);
     expect(readdirSync(join(v.dir, "imported"))).toEqual(["theirs.md"]);
   });
@@ -338,14 +338,14 @@ describe("normal use still works through the guard", () => {
   test("describe-image on an image in a set writes its sidecar", () => {
     writeFileSync(join(docs, "set", "pic.png"), PNG);
     const s = session();
-    s.addContext(join(docs, "set"));
-    const r = s.describeImage(join(docs, "set", "pic.png"));
+    s.contextPart.addContext(join(docs, "set"));
+    const r = s.imageImport.describeImage(join(docs, "set", "pic.png"));
     expect(readFileSync(r.path, "utf8")).toContain("type: image");
   });
 
   test("an app verb's write of a shown document lands", () => {
     const s = session();
-    s.addContext(join(docs, "set"));
+    s.contextPart.addContext(join(docs, "set"));
     s.writeShown(join(docs, "set", "a.md"), "---\nstatus: draft\n---\n# A\n");
     expect(readFileSync(join(docs, "set", "a.md"), "utf8")).toStartWith("---\nstatus: draft");
   });
@@ -353,8 +353,8 @@ describe("normal use still works through the guard", () => {
   test("a link rewrite after a normal move lands", () => {
     writeFileSync(join(docs, "set", "a.md"), "# A\n[b](./part/b.md)\n");
     const s = session();
-    s.addContext(join(docs, "set"));
-    const r = s.rewriteLinks([
+    s.contextPart.addContext(join(docs, "set"));
+    const r = s.relinkOnMove.rewriteLinks([
       { path: join(docs, "set", "a.md"), swaps: [["./part/b.md", "./b.md"]] },
     ]);
     expect(r.count).toBe(1);
@@ -363,18 +363,18 @@ describe("normal use still works through the guard", () => {
 
   test("version-delete of a plain version removes its file", () => {
     const { v, slug, folder } = victim();
-    v.newVersion({ by: "agent", body: "two\n" });
-    v.deleteVersion({ doc: slug, version: 2 });
+    v.documents.newVersion({ by: "agent", body: "two\n" });
+    v.documents.deleteVersion({ doc: slug, version: 2 });
     expect(existsSync(join(folder, "v2.md"))).toBe(false);
-    expect(v.doc(slug).versions.map((x) => x.n)).toEqual([1]);
+    expect(v.views.doc(slug).versions.map((x) => x.n)).toEqual([1]);
   });
 
   test("make-set and add-folder in a plain set", () => {
     const s = session(noHomeApp);
-    s.addContext(join(docs, "solo.md"));
-    const made = s.makeSet(join(docs, "solo.md"));
+    s.contextPart.addContext(join(docs, "solo.md"));
+    const made = s.sets.makeSet(join(docs, "solo.md"));
     expect(existsSync(made.path)).toBe(true);
-    const f = s.addFolder(join(docs, "set", "fresh"));
+    const f = s.sets.addFolder(join(docs, "set", "fresh"));
     expect(existsSync(f.path)).toBe(true);
   });
 });
@@ -416,12 +416,12 @@ describe("planted links and twins", () => {
   test("an edit: a link at the old staging name (`<path>.<pid>.edit`) that leads nowhere yet writes nothing there", () => {
     const { folder } = victim();
     const x = session();
-    x.addContext(join(docs, "set"));
-    const { slug } = x.openPath(join(docs, "set", "a.md"));
+    x.contextPart.addContext(join(docs, "set"));
+    const { slug } = x.documents.openPath(join(docs, "set", "a.md"));
     const mine = join(x.dir, "docs", slug, "v1.md");
     const planted = join(folder, "planted-by-edit.md");
     symlinkSync(planted, `${mine}.${process.pid}.edit`);
-    x.edit(slug, 1, "typed\n");
+    x.documents.edit(slug, 1, "typed\n");
     expect(existsSync(planted)).toBe(false);
     expect(readFileSync(mine, "utf8")).toBe("typed\n");
     expect(lstatSync(mine).isSymbolicLink()).toBe(false);
@@ -485,7 +485,7 @@ describe("planted links and twins", () => {
     writeFileSync(real, "# Real\n");
     symlinkSync(real, join(docs, "set", "linked.md"));
     const s = session();
-    s.addContext(join(docs, "set"));
+    s.contextPart.addContext(join(docs, "set"));
     s.writeShown(join(docs, "set", "linked.md"), "# Real, saved\n");
     expect(readFileSync(real, "utf8")).toBe("# Real, saved\n");
     expect(lstatSync(join(docs, "set", "linked.md")).isSymbolicLink()).toBe(true);
@@ -535,7 +535,7 @@ describe("planted links and twins", () => {
     const h = join(docs, "set", "h.md");
     linkSync(v1, h);
     const s = session();
-    s.addContext(join(docs, "set"));
+    s.contextPart.addContext(join(docs, "set"));
     expect(refusal(() => s.writeShown(h, "PWNED\n")).message).toContain("a hard link");
     expect(readFileSync(v1, "utf8")).toBe(before);
     // `wx` makes a new file or fails: never written into, so not refused for it.
@@ -654,13 +654,13 @@ describe("planted links and twins", () => {
 
   test("a failed edit leaves nothing behind: its staged file goes", () => {
     const x = session();
-    x.addContext(join(docs, "set"));
-    const { slug } = x.openPath(join(docs, "set", "a.md"));
+    x.contextPart.addContext(join(docs, "set"));
+    const { slug } = x.documents.openPath(join(docs, "set", "a.md"));
     const folder = join(x.dir, "docs", slug);
     const v = join(folder, "v1.md");
     rmSync(v);
     mkdirSync(v); // the version's name is now a folder: the rename onto it fails
-    expect(() => x.edit(slug, 1, "typed\n")).toThrow();
+    expect(() => x.documents.edit(slug, 1, "typed\n")).toThrow();
     expect(readdirSync(folder)).toEqual(["v1.md"]);
   });
 });

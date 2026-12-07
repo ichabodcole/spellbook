@@ -70,7 +70,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const session = () => {
   const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-  s.addContext(set);
+  s.contextPart.addContext(set);
   return s;
 };
 
@@ -112,7 +112,7 @@ describe("one item in the tree", () => {
 
   test("a bundle added by itself is one listed item, never a set of its insides", () => {
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    const { entry } = s.addContext(well);
+    const { entry } = s.contextPart.addContext(well);
     expect(entry.membership).toBe("listed");
     expect(entry.root).toBe(set);
     expect(entry.nodes).toHaveLength(1);
@@ -123,26 +123,26 @@ describe("one item in the tree", () => {
 describe("opening and versions", () => {
   test("opening a bundle opens its main file, read as JSON, named for its bundle", () => {
     const s = session();
-    const { slug } = s.openPath(well);
+    const { slug } = s.documents.openPath(well);
     expect(slug).toBe("the-well");
-    const d = s.doc(slug);
+    const d = s.views.doc(slug);
     expect(d.original).toBe(join(well, "board.board"));
     expect(d.rel).toBe("The well.boardbundle/board.board");
     expect(d.ext).toBe(".board");
     // Shown by its bundle's title, never as the name every main file shares,
     // and the new one after a rename.
     expect(d.name).toBe("The well at the Glade");
-    s.rename(well, "Dry");
-    expect(s.doc(slug).name).toBe("Dry");
-    s.rename(join(set, "Dry.boardbundle"), "The well.boardbundle");
+    s.structure.rename(well, "Dry");
+    expect(s.views.doc(slug).name).toBe("Dry");
+    s.structure.rename(join(set, "Dry.boardbundle"), "The well.boardbundle");
     // Opening the main file by its own path lands on the same document.
-    expect(s.openPath(join(well, "board.board")).slug).toBe(slug);
+    expect(s.documents.openPath(join(well, "board.board")).slug).toBe(slug);
   });
 
   test("versions are of the main file only: assets are never copied into the session", () => {
     const s = session();
-    const { slug } = s.openPath(well);
-    s.newVersion({ doc: slug, by: "agent" });
+    const { slug } = s.documents.openPath(well);
+    s.documents.newVersion({ doc: slug, by: "agent" });
     const dir = join(s.docsDir, slug);
     expect(readdirSync(dir).sort()).toEqual(["v1.board", "v2.board"]);
     expect(readFileSync(join(dir, "v1.board"), "utf8")).toContain("lantern");
@@ -156,11 +156,11 @@ describe("opening and versions", () => {
 
   test("the main file is guarded as JSON: Save refuses text that does not parse", () => {
     const s = session();
-    const { slug } = s.openPath(well);
-    s.edit(slug, 1, '{"nodes": [}');
-    expect(refusal(() => s.save(slug)).message).toContain("JSON");
-    s.edit(slug, 1, '{"nodes":[],"edges":[]}\n');
-    s.save(slug);
+    const { slug } = s.documents.openPath(well);
+    s.documents.edit(slug, 1, '{"nodes": [}');
+    expect(refusal(() => s.saving.save(slug)).message).toContain("JSON");
+    s.documents.edit(slug, 1, '{"nodes":[],"edges":[]}\n');
+    s.saving.save(slug);
     expect(readFileSync(join(well, "board.board"), "utf8")).toBe('{"nodes":[],"edges":[]}\n');
   });
 });
@@ -168,7 +168,7 @@ describe("opening and versions", () => {
 describe("rename, move and duplicate act on the whole folder", () => {
   test("a rename names the folder and the title alike, and keeps every other key", () => {
     const s = session();
-    const r = s.rename(well, "The dry well");
+    const r = s.structure.rename(well, "The dry well");
     const to = join(set, "The dry well.boardbundle");
     expect(r).toMatchObject({
       path: to,
@@ -190,42 +190,44 @@ describe("rename, move and duplicate act on the whole folder", () => {
 
   test("a name given with the extension names the folder exactly; the title is its stem", () => {
     const s = session();
-    const r = s.rename(well, "dry.boardbundle");
+    const r = s.structure.rename(well, "dry.boardbundle");
     expect(r.path).toBe(join(set, "dry.boardbundle"));
     expect(info(r.path).title).toBe("dry");
   });
 
   test("the open main file follows its bundle, with its versions", () => {
     const s = session();
-    const { slug } = s.openPath(well);
-    s.rename(well, "Elsewhere");
-    expect(s.doc(slug).original).toBe(join(set, "Elsewhere.boardbundle", "board.board"));
-    s.move(join(set, "Elsewhere.boardbundle"), join(set, "part"));
-    expect(s.doc(slug).original).toBe(join(set, "part", "Elsewhere.boardbundle", "board.board"));
-    expect(s.doc(slug).versions).toHaveLength(1);
+    const { slug } = s.documents.openPath(well);
+    s.structure.rename(well, "Elsewhere");
+    expect(s.views.doc(slug).original).toBe(join(set, "Elsewhere.boardbundle", "board.board"));
+    s.structure.move(join(set, "Elsewhere.boardbundle"), join(set, "part"));
+    expect(s.views.doc(slug).original).toBe(
+      join(set, "part", "Elsewhere.boardbundle", "board.board"),
+    );
+    expect(s.views.doc(slug).versions).toHaveLength(1);
   });
 
   test("a folder is never renamed into a bundle, nor made as one", () => {
     const s = session();
-    expect(refusal(() => s.rename(join(set, "part"), "part.boardbundle")).message).toContain(
-      "make a new board",
-    );
-    expect(refusal(() => s.createFolder(set, "x.boardbundle")).status).toBe(400);
+    expect(
+      refusal(() => s.structure.rename(join(set, "part"), "part.boardbundle")).message,
+    ).toContain("make a new board");
+    expect(refusal(() => s.structure.createFolder(set, "x.boardbundle")).status).toBe(400);
     expect(existsSync(join(set, "part"))).toBe(true);
   });
 
   test("nothing is moved or made inside a bundle: it is not a folder to the tree", () => {
     const s = session();
-    expect(refusal(() => s.move(join(set, "a.md"), well)).status).toBe(400);
-    expect(refusal(() => s.createDoc(well)).status).toBe(400);
-    expect(refusal(() => s.createBundle(well, BOARD)).status).toBe(400);
-    expect(refusal(() => s.createBundle(join(well, "assets"), BOARD)).status).toBe(400);
+    expect(refusal(() => s.structure.move(join(set, "a.md"), well)).status).toBe(400);
+    expect(refusal(() => s.structure.createDoc(well)).status).toBe(400);
+    expect(refusal(() => s.structure.createBundle(well, BOARD)).status).toBe(400);
+    expect(refusal(() => s.structure.createBundle(join(well, "assets"), BOARD)).status).toBe(400);
     expect(existsSync(join(set, "a.md"))).toBe(true);
   });
 
   test("a duplicate copies the whole bundle beside it, named as Finder names a copy, its title too", () => {
     const s = session();
-    const r = s.duplicate(well);
+    const r = s.structure.duplicate(well);
     const to = join(set, "The well copy.boardbundle");
     expect(r).toMatchObject({ path: to, from: well, dir: true });
     expect(readFileSync(join(to, "assets", "fox.png"), "utf8")).toBe("not really a png");
@@ -237,17 +239,17 @@ describe("rename, move and duplicate act on the whole folder", () => {
 
   test("a document duplicates too; a folder, an image and a whole set do not", () => {
     const s = session();
-    expect(s.duplicate(join(set, "a.md"))).toMatchObject({
+    expect(s.structure.duplicate(join(set, "a.md"))).toMatchObject({
       path: join(set, "a copy.md"),
       dir: false,
     });
     expect(readFileSync(join(set, "a copy.md"), "utf8")).toContain("the well");
-    expect(refusal(() => s.duplicate(join(set, "part"))).status).toBe(400);
+    expect(refusal(() => s.structure.duplicate(join(set, "part"))).status).toBe(400);
     expect(existsSync(join(set, "part copy"))).toBe(false);
     writeFileSync(join(set, "fox.png"), "png");
-    s.rescan(s.context[0]?.id ?? "");
-    expect(refusal(() => s.duplicate(join(set, "fox.png"))).status).toBe(400);
-    expect(refusal(() => s.duplicate(set)).status).toBe(400);
+    s.contextPart.rescan(s.context[0]?.id ?? "");
+    expect(refusal(() => s.structure.duplicate(join(set, "fox.png"))).status).toBe(400);
+    expect(refusal(() => s.structure.duplicate(set)).status).toBe(400);
   });
 
   test("a relative link inside a duplicated bundle still reads relative, and leads inside the copy", () => {
@@ -255,7 +257,7 @@ describe("rename, move and duplicate act on the whole folder", () => {
     mkdirSync(join(well, "inner"));
     symlinkSync("../notes.md", join(well, "inner", "rel.md"));
     const s = session();
-    const copy = s.duplicate(well).path;
+    const copy = s.structure.duplicate(well).path;
     expect(readlinkSync(join(copy, "inner", "rel.md"))).toBe("../notes.md");
     expect(realpathSync(join(copy, "inner", "rel.md"))).toBe(realpathSync(join(copy, "notes.md")));
     writeFileSync(join(copy, "inner", "rel.md"), "# Changed in the copy\n");
@@ -266,13 +268,13 @@ describe("rename, move and duplicate act on the whole folder", () => {
     symlinkSync(join(root, "nowhere"), join(set, "The well copy.boardbundle"));
     symlinkSync(join(root, "nowhere.md"), join(set, "a copy.md"));
     const s = session();
-    expect(s.duplicate(well).path).toBe(join(set, "The well copy 2.boardbundle"));
-    expect(s.duplicate(join(set, "a.md")).path).toBe(join(set, "a copy 2.md"));
+    expect(s.structure.duplicate(well).path).toBe(join(set, "The well copy 2.boardbundle"));
+    expect(s.structure.duplicate(join(set, "a.md")).path).toBe(join(set, "a copy 2.md"));
     expect(lstatSync(join(set, "The well copy.boardbundle")).isSymbolicLink()).toBe(true);
     expect(lstatSync(join(set, "a copy.md")).isSymbolicLink()).toBe(true);
     // And a new item's default name passes one by too.
     symlinkSync(join(root, "nowhere-2.md"), join(set, "Untitled.md"));
-    expect(s.createDoc(set).path).toBe(join(set, "Untitled 2.md"));
+    expect(s.structure.createDoc(set).path).toBe(join(set, "Untitled 2.md"));
   });
 
   test("something that appears at a copy's name before it is made is refused and left there", () => {
@@ -289,7 +291,7 @@ describe("rename, move and duplicate act on the whole folder", () => {
       return real(p, o as fs.MakeDirectoryOptions);
     }) as typeof fs.mkdirSync);
     try {
-      const e = refusal(() => s.duplicate(well));
+      const e = refusal(() => s.structure.duplicate(well));
       expect(e.status).toBe(409);
       expect(e.message).toContain("EEXIST");
     } finally {
@@ -304,7 +306,7 @@ describe("rename, move and duplicate act on the whole folder", () => {
     chmodSync(locked, 0o000);
     try {
       const s = session();
-      const e = refusal(() => s.duplicate(well));
+      const e = refusal(() => s.structure.duplicate(well));
       expect(e.status).toBe(409);
       expect(e.message).toContain("EACCES");
       expect(existsSync(join(set, "The well copy.boardbundle"))).toBe(false);
@@ -318,17 +320,19 @@ describe("rename, move and duplicate act on the whole folder", () => {
     writeFileSync(join(set, "Ch 4.md"), "# Ch 4\n");
     const s = session();
     const ch = join(set, "Ch 4.md");
-    expect(s.duplicate(ch).path).toBe(join(set, "Ch 4 copy.md"));
-    expect(s.duplicate(ch).path).toBe(join(set, "Ch 4 copy 2.md"));
-    expect(s.duplicate(join(set, "Ch 4 copy.md")).path).toBe(join(set, "Ch 4 copy 3.md"));
-    expect(s.duplicate(join(set, "Ch 4 copy 2.md")).path).toBe(join(set, "Ch 4 copy 4.md"));
+    expect(s.structure.duplicate(ch).path).toBe(join(set, "Ch 4 copy.md"));
+    expect(s.structure.duplicate(ch).path).toBe(join(set, "Ch 4 copy 2.md"));
+    expect(s.structure.duplicate(join(set, "Ch 4 copy.md")).path).toBe(join(set, "Ch 4 copy 3.md"));
+    expect(s.structure.duplicate(join(set, "Ch 4 copy 2.md")).path).toBe(
+      join(set, "Ch 4 copy 4.md"),
+    );
     // The first free number after "copy" from 2: a gap is filled.
     rmSync(join(set, "Ch 4 copy 2.md"));
-    s.rescan(s.context[0]?.id ?? "");
-    expect(s.duplicate(ch).path).toBe(join(set, "Ch 4 copy 2.md"));
+    s.contextPart.rescan(s.context[0]?.id ?? "");
+    expect(s.structure.duplicate(ch).path).toBe(join(set, "Ch 4 copy 2.md"));
     // A bundle's copy of a copy, and its title.
-    const copy = s.duplicate(well).path;
-    const again = s.duplicate(copy).path;
+    const copy = s.structure.duplicate(well).path;
+    const again = s.structure.duplicate(copy).path;
     expect(again).toBe(join(set, "The well copy 2.boardbundle"));
     expect(info(again).title).toBe("The well at the Glade copy 2");
   });
@@ -338,10 +342,10 @@ describe("rename, move and duplicate act on the whole folder", () => {
     expect(long.length).toBe(250);
     writeFileSync(join(set, long), "# Long\n");
     const s = session();
-    const one = basename(s.duplicate(join(set, long)).path);
+    const one = basename(s.structure.duplicate(join(set, long)).path);
     expect(one.endsWith(" copy.md")).toBe(true);
     expect(Buffer.byteLength(one)).toBeLessThanOrEqual(255);
-    const two = basename(s.duplicate(join(set, long)).path);
+    const two = basename(s.structure.duplicate(join(set, long)).path);
     expect(two.endsWith(" copy 2.md")).toBe(true);
     expect(Buffer.byteLength(two)).toBeLessThanOrEqual(255);
   });
@@ -357,7 +361,7 @@ describe("rename, move and duplicate act on the whole folder", () => {
     const s = session();
     rmSync(join(set, "Linked.boardbundle"), { recursive: true });
     symlinkSync(real, join(set, "Linked.boardbundle"));
-    const e = refusal(() => s.duplicate(join(set, "Linked.boardbundle")));
+    const e = refusal(() => s.structure.duplicate(join(set, "Linked.boardbundle")));
     expect(e.status).toBe(409);
     expect(e.message).toContain("is a link");
     expect(readFileSync(join(real, "info.json"), "utf8")).toBe(before);
@@ -370,7 +374,7 @@ describe("rename, move and duplicate act on the whole folder", () => {
     const linked = writeBundle(set, "Linky", null);
     symlinkSync(outside, join(linked, "info.json"));
     const s = session();
-    const copy = s.duplicate(linked).path;
+    const copy = s.structure.duplicate(linked).path;
     expect(readFileSync(outside, "utf8")).toBe('{"title":"Outside"}\n');
     expect(lstatSync(join(copy, "info.json")).isSymbolicLink()).toBe(true);
   });
@@ -379,7 +383,7 @@ describe("rename, move and duplicate act on the whole folder", () => {
     const broken = '{"title": "Half", oops\n';
     writeFileSync(join(well, "info.json"), broken);
     const s = session();
-    const r = s.rename(well, "Elsewhere");
+    const r = s.structure.rename(well, "Elsewhere");
     expect(r.title).toBeUndefined();
     const to = join(set, "Elsewhere.boardbundle");
     expect(readFileSync(join(to, "info.json"), "utf8")).toBe(broken);
@@ -391,7 +395,7 @@ describe("rename, move and duplicate act on the whole folder", () => {
   test("a bundle with no info.json is not given one by a rename", () => {
     const s = session();
     const plain = join(set, "part", "untitled-board.boardbundle");
-    const r = s.rename(plain, "Named");
+    const r = s.structure.rename(plain, "Named");
     expect(existsSync(join(r.path, "info.json"))).toBe(false);
     expect(r.title).toBeUndefined();
   });
@@ -400,12 +404,12 @@ describe("rename, move and duplicate act on the whole folder", () => {
 describe("nothing inside a bundle is an entry of its own", () => {
   test("adding a folder or a file inside a bundle adds the bundle", () => {
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    const { entry } = s.addContext(join(well, "assets"));
+    const { entry } = s.contextPart.addContext(join(well, "assets"));
     expect(entry).toMatchObject({ membership: "listed", root: set });
     expect(entry.nodes[0]).toMatchObject({ kind: "bundle", rel: "The well.boardbundle" });
-    expect(s.addContext(join(well, "info.json")).added).toBe(false);
+    expect(s.contextPart.addContext(join(well, "info.json")).added).toBe(false);
     expect(s.context).toHaveLength(1);
-    expect(refusal(() => s.createDoc(join(well, "assets"))).status).toBe(400);
+    expect(refusal(() => s.structure.createDoc(join(well, "assets"))).status).toBe(400);
     expect(existsSync(join(well, "assets", "Untitled.md"))).toBe(false);
   });
 
@@ -416,23 +420,27 @@ describe("nothing inside a bundle is an entry of its own", () => {
     mkdirSync(notes);
     writeFileSync(join(notes, "n.md"), "# N\n");
     const s = WorkspaceSession.create(sessions, testApp, undefined, inside);
-    s.addContext(notes);
+    s.contextPart.addContext(notes);
     const refused = (fn: () => unknown) => {
       const e = refusal(fn);
       expect(e.status).toBe(409);
       expect(e.message).toContain("inside the board The well at the Glade");
     };
     const before = readdirSync(inside).sort();
-    refused(() => s.createDoc(inside));
-    refused(() => s.createFolder(inside));
-    refused(() => s.createBundle(inside, BOARD));
-    refused(() => s.importText("dropped.md", "# Dropped\n"));
+    refused(() => s.structure.createDoc(inside));
+    refused(() => s.structure.createFolder(inside));
+    refused(() => s.structure.createBundle(inside, BOARD));
+    refused(() => s.structure.importText("dropped.md", "# Dropped\n"));
     refused(() =>
-      s.importImage("fox.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), {
-        onTaken: "keep-both",
-      }),
+      s.imageImport.importImage(
+        "fox.png",
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        {
+          onTaken: "keep-both",
+        },
+      ),
     );
-    refused(() => s.move(join(notes, "n.md"), inside));
+    refused(() => s.structure.move(join(notes, "n.md"), inside));
     expect(readdirSync(inside).sort()).toEqual(before);
     expect(existsSync(join(notes, "n.md"))).toBe(true);
   });
@@ -451,9 +459,9 @@ describe("the guard through links", () => {
       expect(e.status).toBe(409);
       expect(e.message).toContain("inside the board X");
     };
-    refused(() => s.createDoc(join(set, "lnk")));
-    refused(() => s.createFolder(join(set, "lnk")));
-    refused(() => s.move(join(set, "a.md"), join(set, "lnk")));
+    refused(() => s.structure.createDoc(join(set, "lnk")));
+    refused(() => s.structure.createFolder(join(set, "lnk")));
+    refused(() => s.structure.move(join(set, "a.md"), join(set, "lnk")));
     expect(readdirSync(join(x, "assets")).sort()).toEqual(before);
     expect(existsSync(join(set, "a.md"))).toBe(true);
   });
@@ -471,18 +479,22 @@ describe("the guard through links", () => {
       expect(e.status).toBe(409);
       expect(e.message).toContain("inside the board X");
     };
-    refused(() => s.createDoc(wslink));
-    refused(() => s.createBundle(wslink, BOARD));
+    refused(() => s.structure.createDoc(wslink));
+    refused(() => s.structure.createBundle(wslink, BOARD));
     refused(() =>
-      s.importImage("fox2.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), {
-        onTaken: "keep-both",
-      }),
+      s.imageImport.importImage(
+        "fox2.png",
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        {
+          onTaken: "keep-both",
+        },
+      ),
     );
     expect(readdirSync(join(x, "assets")).sort()).toEqual(before);
     // Setting it says so at once, by its name and through the link alike.
     const t = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    refused(() => t.setWorkspace(wslink));
-    refused(() => t.setWorkspace(join(x, "assets")));
+    refused(() => t.workspacePart.setWorkspace(wslink));
+    refused(() => t.workspacePart.setWorkspace(join(x, "assets")));
     expect(t.workspace).toBe(ws);
   });
 
@@ -493,10 +505,10 @@ describe("the guard through links", () => {
     const link = join(root, "assets-link");
     symlinkSync(join(x, "assets"), link);
     const s = WorkspaceSession.create(sessions, testApp, undefined, ws);
-    const { entry } = s.addContext(link);
+    const { entry } = s.contextPart.addContext(link);
     expect(entry).toMatchObject({ membership: "listed", root: other });
     expect(entry.nodes[0]).toMatchObject({ kind: "bundle", title: "X" });
-    expect(refusal(() => s.createDoc(link)).status).toBe(400);
+    expect(refusal(() => s.structure.createDoc(link)).status).toBe(400);
   });
 });
 
@@ -504,34 +516,34 @@ describe("names", () => {
   test("a new item's default name takes the first free number from 2, filling a gap", () => {
     writeFileSync(join(set, "Untitled 3.md"), "");
     const s = session();
-    expect(s.createDoc(set).path).toBe(join(set, "Untitled.md"));
-    expect(s.createDoc(set).path).toBe(join(set, "Untitled 2.md"));
-    expect(s.createDoc(set).path).toBe(join(set, "Untitled 4.md"));
-    expect(s.createBundle(set, BOARD).path).toBe(join(set, "Untitled.boardbundle"));
-    expect(s.createBundle(set, BOARD).path).toBe(join(set, "Untitled 2.boardbundle"));
+    expect(s.structure.createDoc(set).path).toBe(join(set, "Untitled.md"));
+    expect(s.structure.createDoc(set).path).toBe(join(set, "Untitled 2.md"));
+    expect(s.structure.createDoc(set).path).toBe(join(set, "Untitled 4.md"));
+    expect(s.structure.createBundle(set, BOARD).path).toBe(join(set, "Untitled.boardbundle"));
+    expect(s.structure.createBundle(set, BOARD).path).toBe(join(set, "Untitled 2.boardbundle"));
   });
 
   test("a huge number beside a default name never keeps it counting", () => {
     writeFileSync(join(set, "Untitled.md"), "");
     writeFileSync(join(set, "Untitled 9007199254740992.md"), "");
     const s = session();
-    expect(s.createDoc(set).path).toBe(join(set, "Untitled 2.md"));
+    expect(s.structure.createDoc(set).path).toBe(join(set, "Untitled 2.md"));
   });
 
   test("a rename never doubles an extension", () => {
     const s = session();
     writeFileSync(join(set, "notes.md"), "# Notes\n");
     writeFileSync(join(set, "other.md"), "# Other\n");
-    s.rescan(s.context[0]?.id ?? "");
-    expect(s.rename(join(set, "notes.md"), "notes.md").path).toBe(join(set, "notes.md"));
-    expect(s.rename(join(set, "other.md"), "other.MD").path).toBe(join(set, "other.MD"));
-    const dry = s.rename(well, "dry.boardbundle");
+    s.contextPart.rescan(s.context[0]?.id ?? "");
+    expect(s.structure.rename(join(set, "notes.md"), "notes.md").path).toBe(join(set, "notes.md"));
+    expect(s.structure.rename(join(set, "other.md"), "other.MD").path).toBe(join(set, "other.MD"));
+    const dry = s.structure.rename(well, "dry.boardbundle");
     expect(dry.path).toBe(join(set, "dry.boardbundle"));
     expect(info(dry.path).title).toBe("dry");
-    const cased = s.rename(dry.path, "Dry.BoardBundle");
+    const cased = s.structure.rename(dry.path, "Dry.BoardBundle");
     expect(cased.path).toBe(join(set, "Dry.BoardBundle"));
     expect(info(cased.path).title).toBe("Dry");
-    const plain = s.rename(cased.path, "plain");
+    const plain = s.structure.rename(cased.path, "plain");
     expect(plain.path).toBe(join(set, "plain.boardbundle"));
     expect(info(plain.path).title).toBe("plain");
   });
@@ -540,7 +552,7 @@ describe("names", () => {
 describe("a new bundle", () => {
   test("made in a set: its folder, info.json and an empty main file, and nothing else", () => {
     const s = session();
-    const r = s.createBundle(set, BOARD);
+    const r = s.structure.createBundle(set, BOARD);
     const abs = join(set, "Untitled.boardbundle");
     expect(r.path).toBe(abs);
     expect(readdirSync(abs).sort()).toEqual(["board.board", "info.json"]);
@@ -551,14 +563,14 @@ describe("a new bundle", () => {
       title: "Untitled",
     });
     // A second one takes a free name, and its title says so.
-    const two = s.createBundle(set, BOARD);
+    const two = s.structure.createBundle(set, BOARD);
     expect(two.path).toBe(join(set, "Untitled 2.boardbundle"));
     expect(info(two.path).title).toBe("Untitled 2");
   });
 
   test("made in the workspace, it is listed there as one item", () => {
     const s = session();
-    const r = s.createBundle(ws, BOARD);
+    const r = s.structure.createBundle(ws, BOARD);
     const entry = s.context.find((e) => e.root === ws);
     expect(entry?.membership).toBe("listed");
     expect(entry?.nodes).toEqual([
@@ -571,7 +583,7 @@ describe("a new bundle", () => {
       },
     ]);
     // And it is renamed as the one item it is.
-    s.rename(r.path, "Notes for later");
+    s.structure.rename(r.path, "Notes for later");
     expect(s.context.find((e) => e.root === ws)?.nodes[0]).toMatchObject({
       rel: "Notes for later.boardbundle",
       title: "Notes for later",
@@ -580,16 +592,18 @@ describe("a new bundle", () => {
 
   test("an unknown type, or a folder outside the session, is refused", () => {
     const s = session();
-    expect(refusal(() => s.createBundle(set, ".nopebundle")).status).toBe(400);
-    expect(refusal(() => s.createBundle(join(root, "elsewhere"), BOARD)).status).toBe(400);
+    expect(refusal(() => s.structure.createBundle(set, ".nopebundle")).status).toBe(400);
+    expect(refusal(() => s.structure.createBundle(join(root, "elsewhere"), BOARD)).status).toBe(
+      400,
+    );
   });
 });
 
 describe("the Trash, search and the watcher", () => {
   test("a bundle's Trash preview names it as one item, with the documents held inside it", () => {
     const s = session();
-    s.openPath(well);
-    expect(s.trashPreview(well)).toMatchObject({
+    s.documents.openPath(well);
+    expect(s.trash.trashPreview(well)).toMatchObject({
       path: well,
       dir: true,
       files: 3,
@@ -601,42 +615,47 @@ describe("the Trash, search and the watcher", () => {
 
   test("search reads inside a bundle's main file, though the tree hides it, and names the bundle", () => {
     const s = session();
-    const text = s.search({ query: "lantern" });
+    const text = s.searchPart.search({ query: "lantern" });
     const hit = text.results.find((r) => r.path === join(well, "board.board"));
     expect(hit).toMatchObject({
       kind: "text",
       bundle: { path: well, name: "The well at the Glade", label: "board" },
     });
     // By name: the bundle's title, not the name every main file shares.
-    const named = s.search({ query: "Glade" });
+    const named = s.searchPart.search({ query: "Glade" });
     expect(
       named.results.some((r) => r.kind === "name" && r.path === join(well, "board.board")),
     ).toBe(true);
     // Assets and info.json are not documents.
-    expect(s.search({ query: "vermilion" }).results).toEqual([]);
+    expect(s.searchPart.search({ query: "vermilion" }).results).toEqual([]);
   });
 
   test("a change to any file inside a bundle is reported as a change to the bundle", () => {
     const s = session();
     writeFileSync(join(well, "assets", "fox.png"), "changed");
-    expect(s.onFileEvent(join(well, "assets", "fox.png"))).toEqual({
+    expect(s.reconcile.onFileEvent(join(well, "assets", "fox.png"))).toEqual({
       kind: "bundle",
       path: well,
       file: join(well, "assets", "fox.png"),
     });
     // A new title is read into the row with it.
     writeFileSync(join(well, "info.json"), '{"version":1,"type":"board","title":"Renamed"}\n');
-    expect(s.onFileEvent(join(well, "info.json"))).toMatchObject({ kind: "bundle", path: well });
+    expect(s.reconcile.onFileEvent(join(well, "info.json"))).toMatchObject({
+      kind: "bundle",
+      path: well,
+    });
     expect(flat(nodesOf(s)).find((n) => n.rel === "The well.boardbundle")).toMatchObject({
       title: "Renamed",
     });
     // The watcher's echo of the session's own act is not news: a new bundle's files.
-    const made = s.createBundle(set, BOARD).path;
-    expect(s.onFileEvent(join(made, "info.json"))).toBeNull();
+    const made = s.structure.createBundle(set, BOARD).path;
+    expect(s.reconcile.onFileEvent(join(made, "info.json"))).toBeNull();
     // An unopened main file is the bundle's change too; an opened one is a document's.
-    expect(s.onFileEvent(join(well, "board.board"))).toMatchObject({ kind: "bundle" });
-    s.openPath(well);
+    expect(s.reconcile.onFileEvent(join(well, "board.board"))).toMatchObject({ kind: "bundle" });
+    s.documents.openPath(well);
     writeFileSync(join(well, "board.board"), '{"nodes":[],"edges":[]}\n');
-    expect(s.onFileEvent(join(well, "board.board"))).toMatchObject({ kind: "original.reloaded" });
+    expect(s.reconcile.onFileEvent(join(well, "board.board"))).toMatchObject({
+      kind: "original.reloaded",
+    });
   });
 });
