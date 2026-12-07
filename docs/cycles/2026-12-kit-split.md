@@ -6,7 +6,7 @@ description:
   behaviour unchanged, so later kit work and ports land on small files.
 tags: [kit, refactor]
 status: stable
-lifecycle: active
+lifecycle: closed
 started: 2026-11-24
 appetite:
   Stop when session.ts and server.ts are under the 1,200-line limit with their
@@ -14,6 +14,7 @@ appetite:
   the R, V, W and P steps carry over if they have not started.
 after: []
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
+closed: 2026-12-07
 ---
 
 # Split the kit
@@ -71,7 +72,26 @@ vocabulary items, which wait on S5.
 
 ## Outcome
 
-_Written at close._
+Every step landed with behaviour unchanged: 43 items, none carried over, and the
+R, V, W and P lanes finished too. `server.ts` is 920 lines and `session.ts` 818
+(Biome's count 762), both with their overrides removed; `verbs.ts` is 331, and
+`protocol.ts` a 38-line barrel. CI was green on `c91f1370` and `713cc7a0`; the
+last step (`cc61479d`) passed the local gate and waits on the next push for
+Linux CI.
+
+Two things changed from the plan. S11 could not reach 1,200 by trimming
+comments, because Biome's count skips most lines inside `/** … */`, so its
+definition of done was narrowed and the gap filed as `session-drop-delegates`.
+That item was added at the end, after Cole asked whether the delegates did any
+work: they hid nothing and kept no rule, so they were dropped, which parts our
+session from Story Studio's (shared on kit-parity, message 75). What was
+learned: the reviews' planted faults showed each step's own DoD tests caught a
+minority of faults and the adversarial differentials most of them, so every step
+filed its pre-existing test gaps (34 items under `feature/kit-split`, in
+triage); and a rename that compiles is not proof, since `closeDoc` exists on two
+parts. From D7 to D9 the local gate was red with timeouts under fseventsd load,
+checked by rerunning each file alone against the base; it was green again from
+session-drop-delegates on.
 
 ## Sessions
 
