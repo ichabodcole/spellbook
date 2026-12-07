@@ -2,41 +2,59 @@
 type: item
 title: "Drop the session's delegates: callers use the parts"
 description:
-  Callers reach session.documents.save() and the like directly, so session.ts
-  falls under 1,200 lines and its override goes.
-status: draft
-lifecycle: triage
+  Callers call the part that does the work (session.documents.save() in place of
+  session.save()); the session keeps its lifecycle, its parts and the few
+  methods with logic of their own, and falls under 1,200 lines.
+status: stable
+lifecycle: active
 id: 01a21eed-fc13-7160-bbbc-3377be195992
 kind: chore
 generated: { by: claude-opus-5-5, at: 2026-11-27 }
 parent: feature/kit-split
 from: items/kit-split-s11/item.md
+cycle: 2026-12-kit-split
 ---
 
 # Drop the session's delegates: callers use the parts
 
-After S11, `session.ts` is the lifecycle plus about 130 one-line delegates, and
-the parts are public `readonly` fields. Biome counts the delegates at four to
-six lines each once formatted. That is why `session.ts` still needs an override
-after S11: measured on develop after S10, removing every comment would still
-leave Biome's count at about 1,290 once the views move.
+After the split, `session.ts` is the lifecycle, about 20 public `readonly`
+parts, and 106 methods that only pass a call on (`save` returns
+`this.saving.save(slug, opts)`). Biome counts each at four to six lines, which
+is why the file still needs an override at 1,468.
 
-Dropping the delegates would have callers write `session.documents.save(…)` in
-place of `session.save(…)`. That means `server.ts`, the verbs and many tests,
-and it changes the session's public surface. Ruled out of S11 on 2026-11-27 for
-that reason, and filed here to decide on its own.
+**Why they go** (Cole, 2026-12-07). They are left over from the split, whose
+rule was to keep every caller working, and they do no work of their own:
 
-Open questions for whoever shapes it:
+- They hide nothing: the parts are public, and the daemon parts moved in the
+  D-steps already call them directly.
+- They offer nothing the parts don't: one method for one method.
+- No caller is outside this repo; Story Studio has its own copy of the kit.
+- Agents never see them: an agent reaches the session through the CLI and the
+  daemon.
 
-- Does every delegate go, or only those whose part a caller already holds?
-- Is the app-facing surface (what Story Studio and the plugins call) kept as
-  delegates while the daemon's own calls move to the parts?
+Keeping them leaves two names for every call (`session.save()` in `server.ts`,
+`session.documents.save()` in the daemon parts). This parts from Story Studio's
+session, which keeps its delegates; a ported line that calls a dropped delegate
+fails to compile and is renamed to the part.
+
+**What stays on the session:**
+
+- The lifecycle (`create`, `restore`, `listSaved`, `keepDroppedWorkspace`,
+  `settleOwnPlaceSets`, `stop` and the like).
+- The pass-throughs that read the private `core` or `writes` (9; Cole ruled both
+  stay private), such as `openDocSlug`.
+- The methods with logic of their own across parts: `openImage`, `closeImage`,
+  `imageView`, `writeShown`. Each stays, or moves into a part where one fits;
+  the session record says which.
 
 ## Definition of done
 
-- [ ] `session.ts` is under 1,200 lines and its override is removed.
-- [ ] Every caller of a dropped delegate calls the part's method, with arguments
-      and results unchanged.
+- [ ] Every pure pass-through that does not read `core` or `writes` is gone, and
+      its callers (the daemon, the verbs, Scriptorium and the tests) call the
+      part's method, with arguments and results unchanged.
+- [ ] No test's expectations change; only the name it calls.
+- [ ] `session.ts` is under 1,200 lines by Biome's count and its override is
+      removed.
 - [ ] The gate passes (`bun run gate`).
 
 ## Related Documents
