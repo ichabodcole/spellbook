@@ -66,13 +66,17 @@ order the parts can be lifted in follows the tiers.
 
 A part owns the fields and manifest keys its row lists, and only that part
 writes them. Other parts may read them. `session.ts` stays at its path as the
-**facade**: `create`, `restore`, `listSaved`, building the parts, and every
-public member as a delegate while callers still use it. Since S11 each part is
-also a public `readonly` field on the session (`session.documents`), under the
-name the facade gives it. Where a pure sibling module of `workspace/` has the
-same topic (`movePlan.ts` is the pure planner; `session/movePlan.ts` holds the
-session's move preview; `tasks.ts` is the daemon's task engine,
-`session/tasks.ts` the task list and its verbs), the folder says which is which.
+**facade**: `create`, `restore`, `listSaved`, building the parts, the members
+that read the private core or `writes`, and the four methods with logic across
+parts (`openImage`, `closeImage`, `imageView`, `writeShown`). Since S11 each
+part is a public `readonly` field on the session (`session.documents`), under
+the name the facade gives it, and callers call the part
+(`session.saving.save(slug)`): the one-line delegates the split kept for its
+callers were dropped once every caller had moved (session-drop-delegates). Where
+a pure sibling module of `workspace/` has the same topic (`movePlan.ts` is the
+pure planner; `session/movePlan.ts` holds the session's move preview; `tasks.ts`
+is the daemon's task engine, `session/tasks.ts` the task list and its verbs),
+the folder says which is which.
 
 The planned parts. A name in _italics_ is ours and not Story Studio's; their
 parts we don't have are in the last column.
@@ -120,10 +124,12 @@ this.writes = new Writes(this.core, this.places);
 A part receives the core as `core` (`constructor(private readonly core: State)`)
 and reads and changes the record as `this.core.m`; `writes` also takes `places`.
 The facade keeps the three as fields (`this.core`, `this.places`, `this.writes`,
-private until S11 made every part public) and calls them directly; each public
-member that moved (`id`, `docsDir`, `hasHome`, `workspace`, `own`, `markEnded`,
-`persist`, `display`, `isWorkspace`, `shownFolderOrDie`, `namedAsContext`,
-`revealTarget`, `isOwnWrite`, `OWN_BUNDLE_ECHO_MS`) is a one-line delegate.
+private until S11 made `places` public) and calls them directly. The members
+that moved out of the core and `writes` (`id`, `docsDir`, `hasHome`,
+`workspace`, `own`, `markEnded`, `persist`, `isOwnWrite`, `OWN_BUNDLE_ECHO_MS`)
+stay on the facade as one-line delegates, since both fields are private; what
+moved to `places` (`display`, `shownFolderOrDie`, `revealTarget` and the rest)
+is called on `session.places`.
 
 | Part        | Owns                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -162,8 +168,10 @@ this.taskList = new Tasks(this.core, { persist: () => this.persist() });
 | `chats.ts` | 2    | `m.chat`: `addMessage`, `messages`.                                                                                                           |
 | `tasks.ts` | 3    | `m.tasks`: `createTask`, `task`, `transitionTask`, `setTaskDetail`, `removeTask`, `clearFinishedTasks`, `tasks`, and the private `taskOrDie`. |
 
-Each public verb keeps a one-line delegate on the facade. The facade's field for
-the task list is `taskList`, since `tasks()` is one of the verbs.
+Each public verb kept a one-line delegate on the facade until
+session-drop-delegates; callers now call `session.chats` and `session.taskList`.
+The facade's field for the task list is `taskList`, since `tasks()` was one of
+the verbs.
 
 - **`tasks` moved whole at S4, though it is tier 3.** The write-up's S7 row says
   "`tasks` if not in S4", in case the verbs needed `documents` or another part
@@ -247,12 +255,13 @@ check's class is `LinkChecker`, since `LinkCheck` is the report's type.
 | `linkCheck.ts`   | 5    | `linkCheck`, whole (about 500 lines of one method).                                                                                                                                                                                                                                                                                                                                                                      |
 | `linkReports.ts` | 5    | `linkGraph`, `backlinks`, `outlinks`, `summaries`, `cardSummaries`, `linksAmong`, `documentText`, with `summariesOf` and `subjectText`.                                                                                                                                                                                                                                                                                  |
 
-Each public verb keeps a one-line delegate on the facade, with its comment. The
-facade's own callers of the read side (the move preview, relink, `pinEdges`, the
-doctor's counts) call the parts. `linkSlot`, `linkCheckOpts` and `headingCache`
-are not private: `linkResolve` reads the slot's resolver, the link check reads
-`linkCheckOpts` and prunes `headingCache`. No moved code writes a file, the
-ledger or the record.
+Each public verb kept a one-line delegate on the facade, with its comment, until
+session-drop-delegates; callers now call the part. The facade's own callers of
+the read side (the move preview, relink, `pinEdges`, the doctor's counts) call
+the parts. `linkSlot`, `linkCheckOpts` and `headingCache` are not private:
+`linkResolve` reads the slot's resolver, the link check reads `linkCheckOpts`
+and prunes `headingCache`. No moved code writes a file, the ledger or the
+record.
 
 Where S5 left the write-up's map, by dependency direction:
 
@@ -421,9 +430,10 @@ through the facade's `persist` hook, as `tasks` does. The facade field for
 stays lazy**: `notes.ts` keeps `loadNoteGuard`'s
 `await import("../../document/projection.ts")` and imports `NOT_PLACED` from
 `notPlaced.ts`; `session.ts` re-exports `loadNoteGuard`, so the daemon and
-`noteGuard.lazy.test.ts` import it from where they did. The facade's `addNote`
-delegate stays the daemon's way in, so `DocumentPane.contextMenu.test.tsx`,
-which replaces `daemon.session.addNote`, still sees every call.
+`noteGuard.lazy.test.ts` import it from where they did. The daemon's way in is
+the part, `session.notes.addNote` (`daemon/agentOps.ts`), so
+`DocumentPane.contextMenu.test.tsx` replaces `daemon.session.notes.addNote` to
+see every call.
 
 Where S7 left the write-up's map, by dependency direction:
 
@@ -794,29 +804,31 @@ to a public verb went to the part behind it (`this.profileCheck()` to
 open image's view (`imageView`) stays with the images on the facade, so `views`
 reaches it through a hook. Within tier 5, `views` takes `linkCheck`, one way.
 The other members under the views banner (`search`, the link reports, the
-profiles and the rest) were already one-line delegates and stay on the facade.
-`failAfterBind.ts` replaces `checkup` on the facade's prototype; the daemon
-calls the facade's `checkup`, so it still sees the planted failure. No test was
-repointed.
+profiles and the rest) were already one-line delegates, and went with the rest
+at session-drop-delegates. `failAfterBind.ts` replaced `checkup` on the facade's
+prototype; since the daemon calls `session.views.checkup`, it now replaces
+`Views.prototype.checkup`, so the daemon still sees the planted failure.
 
 **The parts are public, except the core and `writes`.** Every other part field
 on the session is a public `readonly` field: `session.documents`,
 `session.notes`, `session.views`, so daemon code can call the part directly. The
 fields keep their names. `contextPart`, `workspacePart`, `movePlanPart`,
 `comparePart`, `profilesPart`, `relationsPart`, `searchPart`, `linkCheckPart`
-and `taskList` exist because the plain name is a public member (`context`,
-`workspace`, `movePlan()`, …). `readonly` stops a caller replacing a part, not
-changing what the part holds, so the two whose contents carry the session's
-rules stay private: the core (`State`), whose `m` is the manifest and whose
-`persist()` would skip the facade's `persist` hook, and `writes`, the own-write
-record the watcher reads to tell our writes from someone else's. The tests that
-need `core.m` cast past `private` (`ownPlaces.test.ts`,
-`viewer.session.test.ts`). Story Studio keeps more private (the core, `writes`,
-`viewer`, `placing`, the read index, search and others); ours opens the rest
-because nothing in them lets a caller forge state another part trusts. Ruled by
-Cole, 2026-11-27, at S11's review. The delegates stay while callers use them;
-dropping them is its own item
-([session-drop-delegates](../items/session-drop-delegates.md)).
+and `taskList` exist because the plain name was a public member when they were
+named (`context`, `workspace`, `movePlan()`, …); of those, only the getters
+`context` and `workspace` are still members of the session. `readonly` stops a
+caller replacing a part, not changing what the part holds, so the two whose
+contents carry the session's rules stay private: the core (`State`), whose `m`
+is the manifest and whose `persist()` would skip the facade's `persist` hook,
+and `writes`, the own-write record the watcher reads to tell our writes from
+someone else's. The tests that need `core.m` cast past `private`
+(`ownPlaces.test.ts`, `viewer.session.test.ts`). Story Studio keeps more private
+(the core, `writes`, `viewer`, `placing`, the read index, search and others);
+ours opens the rest because nothing in them lets a caller forge state another
+part trusts. Ruled by Cole, 2026-11-27, at S11's review. The delegates stayed
+while callers used them, and were then dropped
+([session-drop-delegates](../items/session-drop-delegates.md)): callers call the
+part.
 
 **The facade's comments.** A comment on `session.ts` stays when it states a
 contract or a reason the code cannot show, and is cut when it restates the
@@ -842,6 +854,14 @@ and in `documents.ts` (`findDoc`'s above `heldPaths`, `deleteVersion`'s above
 `checkDeletable`), moved to the member they describe. Biome does not count the
 lines inside a JSDoc block, so the trim took `wc -l` from 2,283 to 1,691 and
 left Biome's count, 1,628, where the views move had put it.
+
+Since session-drop-delegates the delegates to public parts, and their comments,
+are gone. The facade keeps the lifecycle, the members that read the private core
+or `writes`, and `openImage`, `closeImage`, `imageView` and `writeShown`, with
+the images banner above them; the banners whose members all left went with them,
+since each part's header carries its rules (the Trash's and structure's
+included). Biome counts `session.ts` at 762 lines, under the house limit, so its
+override is gone.
 
 ```text
 tier 5  linkCheck  linkReports  relinkOnMove  structure  imageImport  movePlan  sets  views
