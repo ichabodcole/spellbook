@@ -7,7 +7,7 @@ description:
   unchanged and a Biome limit that keeps them split.
 tags: [kit, refactor]
 status: draft
-lifecycle: backlog
+lifecycle: active
 generated: { by: claude-opus-5-5, at: 2026-11-24 }
 ---
 
