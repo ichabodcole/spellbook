@@ -11,7 +11,7 @@ generated: { by: claude-opus-5-5, at: 2026-11-24 }
 
 # glamour open no longer holds the CLI's stderr — 2026-11-24
 
-A fix alongside [Split the kit](../../../cycles/2026-12-kit-split.md).
+A fix alongside [Split the kit](../../../cycles/_archive/2026-12-kit-split.md).
 
 ## Context
 

@@ -34,8 +34,9 @@ the next cycle to the build. A second agent filed the
 and [cli-yaml-off-start-path](../../cli-yaml-off-start-path/item.md), each
 blocked by the step before it, and re-pointed the nine items that waited on this
 research to the step that moves their code. The lead drafted the
-[kit-split cycle](../../../cycles/2026-12-kit-split.md); Cole approved it with
-the five spell fixes alongside. It stays `planned` until this cycle closes.
+[kit-split cycle](../../../cycles/_archive/2026-12-kit-split.md); Cole approved
+it with the five spell fixes alongside. It stays `planned` until this cycle
+closes.
 
 Story Studio answered the same day (message 73): six parts added since their
 cycle and none renamed; copy their tier test and architecture page from their

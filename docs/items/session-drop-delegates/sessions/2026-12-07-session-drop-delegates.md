@@ -11,7 +11,8 @@ generated: { by: claude-opus-5-5, at: 2026-12-07 }
 
 # The session's delegates dropped — 2026-12-07
 
-Part of [Split the kit](../../../cycles/2026-12-kit-split.md), its last step.
+Part of [Split the kit](../../../cycles/_archive/2026-12-kit-split.md), its last
+step.
 
 ## Context
 

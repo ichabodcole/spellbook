@@ -92,7 +92,7 @@ Closed 2026-11-24 by Cole's call.
   follow-up items filed: the Story Studio UX port (17 items and the
   `scriptorium-inbox` feature), session vocabularies (two build items) and the
   kit split (the `kit-split` feature, 37 items, and the next cycle,
-  [Split the kit](2026-12-kit-split.md)). The fourth,
+  [Split the kit](_archive/2026-12-kit-split.md)). The fourth,
   [frontmatter-chip-editing](../items/frontmatter-chip-editing/item.md), is
   researched but awaits Cole's review. Cole left it for later, so it leaves the
   cycle (`ready`), and its write-up waits on the unmerged branch

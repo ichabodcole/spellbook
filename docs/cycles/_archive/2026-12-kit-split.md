@@ -31,9 +31,10 @@ theirs.
 ## Scope
 
 Approved by Cole on 2026-11-24, the optional fixes included. The plan is
-[the kit-split write-up](../items/kit-split-oversized-modules/write-up.md); its
-steps are filed under [feature/kit-split](../features/kit-split/feature.md),
-each blocked by the one before in its chain.
+[the kit-split write-up](../../items/kit-split-oversized-modules/write-up.md);
+its steps are filed under
+[feature/kit-split](../../features/kit-split/feature.md), each blocked by the
+one before in its chain.
 
 **Lane A, the session and the daemon (in order):**
 
@@ -49,20 +50,20 @@ each blocked by the one before in its chain.
 - **W1 to W5**: WorkspaceShell, W1 first.
 - **P1 to P6**: DocumentPane.
 - **R1, V1 to V4**: `protocol.ts` and `verbs.ts`, and
-  [cli-yaml-off-start-path](../items/cli-yaml-off-start-path/item.md).
+  [cli-yaml-off-start-path](../../items/cli-yaml-off-start-path/item.md).
 
 Two lanes at most (Cole's call 8). Each step lands with behaviour unchanged and
 no test's expectations changed.
 
 **Fixes alongside** (none touches a file the split moves):
 
-- [grapevine-hold-has-no-way-out](../items/grapevine-hold-has-no-way-out/item.md),
-  [grapevine-paused-daemon-reads-as-gone](../items/grapevine-paused-daemon-reads-as-gone/item.md),
-  [grapevine-small-hint-miscounts](../items/grapevine-small-hint-miscounts/item.md):
+- [grapevine-hold-has-no-way-out](../../items/grapevine-hold-has-no-way-out/item.md),
+  [grapevine-paused-daemon-reads-as-gone](../../items/grapevine-paused-daemon-reads-as-gone/item.md),
+  [grapevine-small-hint-miscounts](../../items/grapevine-small-hint-miscounts/item.md):
   the grapevine spell, all `ready`.
-- [bounty-latest-pointer-and-list-title](../items/bounty-latest-pointer-and-list-title/item.md)
+- [bounty-latest-pointer-and-list-title](../../items/bounty-latest-pointer-and-list-title/item.md)
   and
-  [glamour-daemon-holds-cli-stderr](../items/glamour-daemon-holds-cli-stderr/item.md),
+  [glamour-daemon-holds-cli-stderr](../../items/glamour-daemon-holds-cli-stderr/item.md),
   both `ready`.
 
 Out of scope, deliberately: kit bugs and features, including the nine items
