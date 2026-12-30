@@ -1,6 +1,6 @@
 ---
 name: scriptorium
-description:
+description: >-
   A co-present markdown editor — you and the user work on real documents in a
   shared browser surface. Use when they want to work on documents WITH you:
   "open these notes so we can go through them", "let's revise this doc
